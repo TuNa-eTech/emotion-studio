@@ -1,0 +1,4 @@
+# The version Rune pins at the revision in Cargo.toml. Bump both together.
+[toolchain]
+channel = "1.99.1"
+components = ["clippy", "rustfmt"]

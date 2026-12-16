@@ -1,0 +1,5 @@
+/target
+/out
+# Local files of the graft code index
+/graft
+/.ignore

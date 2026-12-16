@@ -1,0 +1,15 @@
+[package]
+name = "emotion-studio"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+emotion-project.workspace = true
+emotion-render.workspace = true
+rune.workspace = true
+rune-kit.workspace = true
+
+[features]
+# Rune's headless flags (`--snap`, `--script`, `--tree`) in release builds. Debug builds have them.
+tooling = ["rune/tooling"]

@@ -1,0 +1,31 @@
+[workspace]
+resolver = "3"
+members = ["crates/project", "crates/render", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+emotion-project = { path = "crates/project" }
+emotion-render = { path = "crates/render" }
+
+fframes = { version = "=1.5.0", features = ["compile-time-svgtree"] }
+fframes_skia_renderer = "=1.5.0"
+
+# Rune is pre-release: every Rune line must use the same URL and rev.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263" }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263" }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Rendering in an unoptimised build is too slow to judge playback.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Copies every preview pixel, too slow when unoptimised.
+[profile.dev.package.emotion-render]
+opt-level = 2
