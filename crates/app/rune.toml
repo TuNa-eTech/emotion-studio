@@ -1,4 +1,4 @@
-# `rune dev` settings (see rune-cli's README). Run it from this directory: `just dev`.
+# `rune dev` settings (see rune-cli's README). `cargo xtask dev` runs it from this directory.
 [dev]
 bin = "emotion-studio"
 features = []

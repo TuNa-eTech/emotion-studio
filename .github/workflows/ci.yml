@@ -19,7 +19,7 @@ env:
   CARGO_NET_GIT_FETCH_WITH_CLI: true
 
 jobs:
-  # Cheap checks on Linux: formatting, Rune pins, and the platform-free `project` crate.
+  # Cheap checks on Linux: formatting, Rune pins, licences, and the platform-free crates.
   quick:
     runs-on: ubuntu-latest
     steps:
@@ -38,8 +38,8 @@ jobs:
       - run: rune pins check
       - name: Licences (no GPL encoders), advisories, sources
         uses: EmbarkStudios/cargo-deny-action@v2
-      - run: cargo clippy -p emotion-project --all-targets -- -D warnings
-      - run: cargo test -p emotion-project
+      - run: cargo clippy -p emotion-project -p xtask --all-targets -- -D warnings
+      - run: cargo test -p emotion-project -p xtask
 
   # The app only builds on macOS so far (Metal backend).
   macos-check:

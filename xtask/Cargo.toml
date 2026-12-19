@@ -1,0 +1,15 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Multi-step development tasks: `cargo xtask` (alias in .cargo/config.toml). Keep it light: it
+# must build in seconds and never depend on Rune, fframes or the app crates.
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+xshell = "0.2"

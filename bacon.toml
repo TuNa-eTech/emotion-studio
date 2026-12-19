@@ -1,5 +1,5 @@
-# `bacon` re-runs a job on every save and shows only the first errors: `just watch`, then press
-# c (clippy), t (tests), d (document tests) or the key shown in its footer.
+# `bacon` re-runs a job on every save and shows only the first errors. Run `bacon` (clippy),
+# `bacon test` or `bacon document`, or switch jobs with c, t and d.
 default_job = "clippy"
 
 [jobs.clippy]

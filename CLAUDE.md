@@ -6,19 +6,20 @@ Emotion Studio is a desktop app for making videos, written in Rust. [fframes](ht
 
 ## Commands
 
-Recipes live in `justfile` (`just` lists them); `.cargo/config.toml` has cargo aliases for the same runs.
+Only cargo is needed. One-command shortcuts are aliases in `.cargo/config.toml`; tasks with several steps are Rust in `xtask/` (`cargo xtask` lists them).
 
 ```sh
-just setup                 # once: brew libraries, `rune` CLI at the pinned rev, cargo-nextest
-just dev                   # `rune dev` in crates/app: hot-patch with dx 0.7.10 (`just setup-hot`), else restart on save
-just run                   # release build (--autoplay starts playback); `cargo studio` does the same
-just playback              # play 8 s in a window, print dropped frames, quit
-just snap                  # render the UI to out/app.png without a window
-just watch [clippy|test|document]  # bacon: re-run on save without launching the app
-just check | test | lint   # lint = fmt --check, clippy -D warnings, rune pins check, cargo deny
-just snapshots             # review changed insta snapshots
-just measure               # frame times, export, preview against export (needs ffmpeg)
-just bundle                # dist profile + `rune bundle` -> dist/*.dmg, *.zip
+cargo xtask setup          # once: brew libraries, `rune` CLI at the pinned rev, nextest, bacon, insta, deny
+cargo xtask dev            # `rune dev` in crates/app: hot-patch with dx 0.7.10 (`cargo xtask setup-hot`), else restart on save
+cargo studio               # release build (`cargo studio -- --autoplay` starts playback)
+cargo playback             # play 8 s in a window, print dropped frames, quit
+cargo snap                 # render the UI to out/app.png without a window
+bacon [test|document]      # re-run clippy or tests on save without launching the app
+cargo xtask lint           # fmt --check, clippy -D warnings, rune pins check, cargo deny (`cargo lint` is clippy alone)
+cargo xtask ci             # lint, then `cargo nextest run --workspace`
+cargo insta review         # review changed snapshots
+cargo measure              # frame times, export, preview against export (needs ffmpeg)
+cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
 
 - Judge playback in release builds only. `release` is incremental for fast local rebuilds; `dist` (thin LTO, one codegen unit, stripped) is for shipped builds and runs in CI.
@@ -38,7 +39,7 @@ just bundle                # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 
 `.github/workflows/ci.yml` runs on every push:
 
-- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project`.
+- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project` and `xtask`.
 - `macos-check`: clippy and tests for the workspace, plus a UI snapshot artifact.
 - `macos-bundle`: `dist` build, packaged by `rune bundle` (ad-hoc signed unless the `APPLE_SIGN_IDENTITY` secret is set) and uploaded as an artifact for 14 days. Nothing is published: distribution is not decided.
 
@@ -48,6 +49,7 @@ just bundle                # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 crates/app      Rune window: preview, transport bar, timeline
 crates/render   Project -> fframes: PreviewEngine (live) and export (file)
 crates/project  the document: plain serde data, no UI or fframes dependency
+xtask           `cargo xtask` development tasks; never depends on the crates above
 ```
 
 - `Project` is the source of truth. Rune's `TimelineState` is a mirror built from it. A finished clip drag arrives as `TimelineDragTransaction::Commit`, changes a copy of the project, and the new `Arc<Project>` goes to the preview.
@@ -57,7 +59,7 @@ crates/project  the document: plain serde data, no UI or fframes dependency
 
 ## Rune
 
-- It is pre-release and has no tagged versions. Every Rune line in `Cargo.toml` and `.rune-pin.json` must use the same `rev`: bump with `just bump-rune <rev>` (`rune pins sync`), then match `rust-toolchain.toml` to Rune's own. CI reads the rev from `.rune-pin.json`.
+- It is pre-release and has no tagged versions. Every Rune line in `Cargo.toml` and `.rune-pin.json` must use the same `rev`: bump with `cargo xtask bump-rune <rev>`, which runs `rune pins sync` and copies Rune's toolchain channel into `rust-toolchain.toml`. CI reads the rev from `.rune-pin.json`.
 - Upstream does not take pull requests, only issues.
 - Read the docs at the pinned revision: `crates/rune/README.md`, and `crates/rune-kit-core/src/timeline` for the timeline.
 - Timeline tracks refuse overlapping clips unless `allow_overlap(true)` is set. A `Project` allows them.

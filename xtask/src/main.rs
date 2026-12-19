@@ -1,0 +1,202 @@
+//! Development tasks that take more than one cargo command: `cargo xtask <task>`.
+//!
+//! One-command shortcuts (`cargo studio`, `cargo snap`, ...) are aliases in `.cargo/config.toml`.
+//! Tasks run from the workspace root, wherever cargo is called from.
+
+use std::path::{Path, PathBuf};
+use std::{env, process::ExitCode};
+
+use anyhow::{Context, Result, bail};
+use xshell::{Shell, cmd};
+
+const HELP: &str = "\
+Usage: cargo xtask <task> [args]
+
+Tasks:
+  setup             brew libraries for fframes, rune CLI at the pinned rev, dev tools
+  setup-hot         Dioxus CLI 0.7.10, which turns `dev` into live hot-patching
+  dev [args]        rune dev in crates/app: patch or restart the app on save
+  lint              fmt --check, clippy -D warnings, rune pins check, cargo deny
+  ci                lint, then every test (what CI runs on macOS)
+  bundle            dist build + rune bundle -> dist/*.dmg, dist/*.zip
+  bump-rune <rev>   move every Rune pin to <rev> and match rust-toolchain.toml
+
+Aliases (.cargo/config.toml):
+  cargo studio [-- args]   release build of the app (judge playback here)
+  cargo playback           play 8 s, print dropped frames, quit
+  cargo snap               UI to out/app.png without a window
+  cargo measure            frame times, export, preview against export
+  cargo lint               clippy -D warnings
+";
+
+const RUNE_GIT: &str = "https://github.com/anomalyco/rune";
+const BREW_PACKAGES: &[&str] = &[
+    "pkg-config",
+    "ffmpeg",
+    "x264",
+    "x265",
+    "opus",
+    "nasm",
+    "ninja",
+];
+const DEV_TOOLS: &[&str] = &["cargo-nextest", "bacon", "cargo-insta", "cargo-deny"];
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let task = args.next();
+    let rest: Vec<String> = args.collect();
+
+    let sh = Shell::new()?;
+    sh.change_dir(workspace_root());
+
+    match task.as_deref() {
+        None | Some("help" | "-h" | "--help") => print!("{HELP}"),
+        Some("setup") => setup(&sh)?,
+        Some("setup-hot") => {
+            cmd!(sh, "cargo install --locked dioxus-cli --version 0.7.10").run()?
+        }
+        Some("dev") => {
+            require("rune", "cargo xtask setup")?;
+            let _dir = sh.push_dir("crates/app");
+            cmd!(sh, "rune dev {rest...}").run()?;
+        }
+        Some("lint") => lint(&sh)?,
+        Some("ci") => {
+            lint(&sh)?;
+            require("cargo-nextest", "cargo xtask setup")?;
+            cmd!(sh, "cargo nextest run --workspace").run()?;
+        }
+        Some("bundle") => {
+            require("rune", "cargo xtask setup")?;
+            cmd!(sh, "cargo build --profile dist -p emotion-studio").run()?;
+            cmd!(sh, "rune bundle --manifest-path crates/app/Cargo.toml --bin-path target/dist/emotion-studio --out-dir dist").run()?;
+        }
+        Some("bump-rune") => {
+            let [rev] = rest.as_slice() else {
+                bail!("usage: cargo xtask bump-rune <40-character Rune commit>");
+            };
+            bump_rune(&sh, rev)?;
+        }
+        Some(other) => bail!("unknown task `{other}`\n\n{HELP}"),
+    }
+    Ok(())
+}
+
+fn setup(sh: &Shell) -> Result<()> {
+    let rev = pinned_rune_rev(sh)?;
+    cmd!(sh, "brew install {BREW_PACKAGES...}").run()?;
+    cmd!(
+        sh,
+        "cargo install --locked --git {RUNE_GIT} --rev {rev} rune-cli"
+    )
+    .run()?;
+    cmd!(sh, "cargo install --locked {DEV_TOOLS...}").run()?;
+    cmd!(sh, "rune doctor").run()?;
+    Ok(())
+}
+
+fn lint(sh: &Shell) -> Result<()> {
+    require("rune", "cargo xtask setup")?;
+    require("cargo-deny", "cargo xtask setup")?;
+    cmd!(sh, "cargo fmt --all --check").run()?;
+    cmd!(sh, "cargo clippy --workspace --all-targets -- -D warnings").run()?;
+    cmd!(sh, "rune pins check").run()?;
+    cmd!(sh, "cargo deny check").run()?;
+    Ok(())
+}
+
+/// Moves every Rune dependency to `rev` with `rune pins sync`, then copies Rune's toolchain
+/// channel at that revision into rust-toolchain.toml, as CLAUDE.md requires.
+fn bump_rune(sh: &Shell, rev: &str) -> Result<()> {
+    if rev.len() != 40 || !rev.bytes().all(|b| b.is_ascii_hexdigit()) {
+        bail!("`{rev}` is not a full 40-character commit id");
+    }
+    require("rune", "cargo xtask setup")?;
+    cmd!(sh, "rune pins sync --rev {rev}").run()?;
+
+    let url = format!("https://raw.githubusercontent.com/anomalyco/rune/{rev}/rust-toolchain.toml");
+    let theirs = cmd!(sh, "curl -fsSL {url}").read()?;
+    let channel =
+        toolchain_channel(&theirs).context("Rune's rust-toolchain.toml has no channel")?;
+
+    let ours = sh.read_file("rust-toolchain.toml")?;
+    let current = toolchain_channel(&ours).context("rust-toolchain.toml has no channel")?;
+    if current == channel {
+        println!("rust-toolchain.toml already on {channel}");
+    } else {
+        let updated = ours.replace(
+            &format!("channel = \"{current}\""),
+            &format!("channel = \"{channel}\""),
+        );
+        sh.write_file("rust-toolchain.toml", updated)?;
+        println!("rust-toolchain.toml: {current} -> {channel}");
+    }
+    Ok(())
+}
+
+/// The Rune revision every Rune dependency is pinned to, from `.rune-pin.json`.
+fn pinned_rune_rev(sh: &Shell) -> Result<String> {
+    let pin: serde_json::Value = serde_json::from_str(&sh.read_file(".rune-pin.json")?)
+        .context(".rune-pin.json is not valid JSON")?;
+    let rev = pin["rev"].as_str().context(".rune-pin.json has no `rev`")?;
+    Ok(rev.to_owned())
+}
+
+/// The value of `channel = "..."` in a rust-toolchain.toml.
+fn toolchain_channel(toml: &str) -> Option<&str> {
+    toml.lines().find_map(|line| {
+        let value = line
+            .trim()
+            .strip_prefix("channel")?
+            .trim()
+            .strip_prefix('=')?;
+        value.trim().strip_prefix('"')?.strip_suffix('"')
+    })
+}
+
+/// Fails with an install hint when `program` is not on PATH.
+fn require(program: &str, install: &str) -> Result<()> {
+    let found = env::var_os("PATH")
+        .is_some_and(|path| env::split_paths(&path).any(|dir| dir.join(program).is_file()));
+    if !found {
+        bail!("`{program}` is not installed; run `{install}`");
+    }
+    Ok(())
+}
+
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives inside the workspace")
+        .to_path_buf()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_toolchain_channel() {
+        let toml = "# comment\n[toolchain]\nchannel = \"1.99.1\"\ncomponents = [\"clippy\"]\n";
+        assert_eq!(toolchain_channel(toml), Some("1.99.1"));
+        assert_eq!(toolchain_channel("[toolchain]\n"), None);
+    }
+
+    #[test]
+    fn reads_the_pinned_rune_rev() {
+        let sh = Shell::new().unwrap();
+        sh.change_dir(workspace_root());
+        let rev = pinned_rune_rev(&sh).unwrap();
+        assert_eq!(rev.len(), 40);
+    }
+}

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/project", "crates/render", "crates/app"]
+members = ["crates/project", "crates/render", "crates/app", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,7 +41,7 @@ serde_json = "1"
 # Errors: `thiserror` for typed errors in libraries, `anyhow` for the app, examples and tools.
 thiserror = "2"
 anyhow = "1"
-# Logging: `RUST_LOG=emotion_render=debug just dev` filters at run time.
+# Logging: `RUST_LOG=emotion_render=debug cargo xtask dev` filters at run time.
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
 
