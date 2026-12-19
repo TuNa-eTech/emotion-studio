@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Rune is pinned by hand (`cargo xtask bump-rune`); only GitHub Actions are bumped automatically.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly

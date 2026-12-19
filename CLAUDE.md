@@ -6,18 +6,42 @@ Emotion Studio is a desktop app for making videos, written in Rust. [fframes](ht
 
 ## Commands
 
+Only cargo is needed. One-command shortcuts are aliases in `.cargo/config.toml`; tasks with several steps are Rust in `xtask/` (`cargo xtask` lists them).
+
 ```sh
-cargo run --release -p emotion-studio                 # open the app (--autoplay starts playback)
-cargo run --release -p emotion-studio -- --playback-test  # play 8 s in a window, print dropped frames, quit
-cargo test -p emotion-project                         # one crate; add a test name to run one test
-cargo clippy -p emotion-studio --all-targets -- -D warnings
-cargo run --release -p emotion-render --example measure   # frame times, export, preview against export
+cargo xtask setup          # once: brew libraries, `rune` CLI at the pinned rev, nextest, bacon, insta, deny
+cargo xtask dev            # `rune dev` in crates/app: hot-patch with dx 0.7.10 (`cargo xtask setup-hot`), else restart on save
+cargo studio               # release build (`cargo studio -- --autoplay` starts playback)
+cargo playback             # play 8 s in a window, print dropped frames, quit
+cargo snap                 # render the UI to out/app.png without a window
+bacon [test|document]      # re-run clippy or tests on save without launching the app
+cargo xtask lint           # fmt --check, clippy -D warnings, rune pins check, cargo deny (`cargo lint` is clippy alone)
+cargo xtask ci             # lint, then `cargo nextest run --workspace`
+cargo insta review         # review changed snapshots
+cargo measure              # frame times, export, preview against export (needs ffmpeg)
+cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
 
-- `measure` writes `out/demo.mp4` and needs the `ffmpeg` command.
-- Judge playback in release builds only.
-- Check the UI without opening a window: `cargo run -p emotion-studio -- --snap out/app.png --scene middle`. Rune's other headless flags (`--tree`, `--script`, `--list-scenes`) work too. Release builds need `--features tooling` for them.
+- Judge playback in release builds only. `release` is incremental for fast local rebuilds; `dist` (thin LTO, one codegen unit, stripped) is for shipped builds and runs in CI.
+- `rune dev` patches function bodies in the files listed in `crates/app/rune.toml`. Other edits rebuild and relaunch from `Studio::new`.
+- Rune's headless flags (`--snap`, `--tree`, `--script`, `--list-scenes`) work in debug builds; release builds need `--features tooling`.
 - `rust-toolchain.toml` pins the Rust version Rune uses. The first build downloads FFmpeg and Skia. fframes also needs the system packages listed in its README.
+
+## Libraries
+
+- Rune and `rune-kit` list their features by hand in the root `Cargo.toml` (no `default-features`): Rune's defaults add a web browser, PDF preview, spellcheck and other platforms; `rune-kit`'s add 80 syntax lexers and every studio widget. Turn a feature on there when a panel needs it.
+- Look in Rune before adding a crate. `media` (on) has `NativeSurface`, `MultiTrackMixer` (audio playback), `ThumbnailStripPool` and `WaveformBuilder` (timeline strips), `probe_media` (import) and `ShuttleState` (JKL scrubbing). Rune also has `file_dialog`, `message_dialog`, `prefs` (settings as JSON), `native_menu`, `clipboard` and `task` (background work). `rune-kit` has `shell::Dock`/`SplitView`/`Sidebar`, `TabStrip`, `Table`, `Tree`, `Dialog`, `Menu`, `Toast` and the `sortable`, `chart` and `media-viewer` widgets.
+- Shared crates are declared once in `[workspace.dependencies]`: `thiserror` (library errors), `anyhow` (app, examples), `tracing` + `tracing-subscriber` (logs; `RUST_LOG` filters), `insta` and `proptest` (tests). Add one to a crate with `name.workspace = true`.
+- `crates/project/tests/document.rs` snapshots the demo project's JSON: a change there changes the saved file format.
+- `deny.toml` bans fframes' `h264`/`h265` features (GPL) and checks licences, advisories and sources.
+
+## CI
+
+`.github/workflows/ci.yml` runs on every push:
+
+- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project` and `xtask`.
+- `macos-check`: clippy and tests for the workspace, plus a UI snapshot artifact.
+- `macos-bundle`: `dist` build, packaged by `rune bundle` (ad-hoc signed unless the `APPLE_SIGN_IDENTITY` secret is set) and uploaded as an artifact for 14 days. Nothing is published: distribution is not decided.
 
 ## Architecture
 
@@ -25,6 +49,7 @@ cargo run --release -p emotion-render --example measure   # frame times, export,
 crates/app      Rune window: preview, transport bar, timeline
 crates/render   Project -> fframes: PreviewEngine (live) and export (file)
 crates/project  the document: plain serde data, no UI or fframes dependency
+xtask           `cargo xtask` development tasks; never depends on the crates above
 ```
 
 - `Project` is the source of truth. Rune's `TimelineState` is a mirror built from it. A finished clip drag arrives as `TimelineDragTransaction::Commit`, changes a copy of the project, and the new `Arc<Project>` goes to the preview.
@@ -34,7 +59,7 @@ crates/project  the document: plain serde data, no UI or fframes dependency
 
 ## Rune
 
-- It is pre-release and has no tagged versions. Every Rune line in `Cargo.toml` must use the same `rev`. When bumping it, also match `rust-toolchain.toml` to Rune's own.
+- It is pre-release and has no tagged versions. Every Rune line in `Cargo.toml` and `.rune-pin.json` must use the same `rev`: bump with `cargo xtask bump-rune <rev>`, which runs `rune pins sync` and copies Rune's toolchain channel into `rust-toolchain.toml`. CI reads the rev from `.rune-pin.json`.
 - Upstream does not take pull requests, only issues.
 - Read the docs at the pinned revision: `crates/rune/README.md`, and `crates/rune-kit-core/src/timeline` for the timeline.
 - Timeline tracks refuse overlapping clips unless `allow_overlap(true)` is set. A `Project` allows them.

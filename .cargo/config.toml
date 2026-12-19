@@ -1,0 +1,13 @@
+# One-command shortcuts, as Rune's own workspace does. Tasks with several steps (setup, dev, lint,
+# bundle, bump-rune) are in xtask/: `cargo xtask` lists them.
+[alias]
+xtask = "run --quiet -p xtask --"
+studio = "run --release -p emotion-studio"
+playback = "run --release -p emotion-studio -- --playback-test"
+snap = "run -p emotion-studio -- --snap out/app.png --scene middle"
+measure = "run --release -p emotion-render --example measure"
+lint = "clippy --workspace --all-targets -- -D warnings"
+
+[net]
+# Rune is a large git dependency; the git CLI fetches it faster and honours proxies and mirrors.
+git-fetch-with-cli = true

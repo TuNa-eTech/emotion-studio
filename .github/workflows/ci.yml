@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
+
+jobs:
+  # Cheap checks on Linux: formatting, Rune pins, licences, and the platform-free crates.
+  quick:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: quick
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rune
+          key: rune-cli-${{ runner.os }}-${{ hashFiles('.rune-pin.json') }}
+      - name: Install rune CLI at the revision in .rune-pin.json
+        run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
+      - run: cargo fmt --all --check
+      - run: rune pins check
+      - name: Licences (no GPL encoders), advisories, sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+      - run: cargo clippy -p emotion-project -p xtask --all-targets -- -D warnings
+      - run: cargo test -p emotion-project -p xtask
+
+  # The app only builds on macOS so far (Metal backend).
+  macos-check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for fframes
+        run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - name: UI snapshot
+        run: cargo run -p emotion-studio -- --snap out/app.png --scene middle
+        continue-on-error: true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-snapshot
+          path: out/app.png
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # The shipped build: `dist` profile, packaged by `rune bundle` as .app.zip and .dmg.
+  macos-bundle:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for fframes
+        run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dist
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/rune
+          key: rune-cli-${{ runner.os }}-${{ hashFiles('.rune-pin.json') }}
+      - name: Install rune CLI at the revision in .rune-pin.json
+        run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
+      - run: cargo build --profile dist -p emotion-studio
+      - name: Bundle
+        # Ad-hoc signed unless the APPLE_SIGN_IDENTITY secret is set.
+        env:
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          rune bundle --manifest-path crates/app/Cargo.toml \
+            --bin-path target/dist/emotion-studio \
+            --build-version "${{ github.run_number }}" \
+            --out-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emotion-studio-macos-${{ github.sha }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.bundle.json
+          if-no-files-found: error
+          retention-days: 14
