@@ -1,0 +1,6 @@
+# `rune dev` settings (see rune-cli's README). Run it from this directory: `just dev`.
+[dev]
+bin = "emotion-studio"
+features = []
+# Edits to function bodies in these files patch the running app; any other edit rebuilds and restarts.
+patch = ["src/view.rs", "src/timeline.rs", "src/studio.rs"]

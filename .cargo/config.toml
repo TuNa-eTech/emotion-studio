@@ -1,0 +1,11 @@
+# Shortcuts that need no extra tools. `just` (see justfile) wraps these and the `rune` CLI.
+[alias]
+studio = "run --release -p emotion-studio"
+playback = "run --release -p emotion-studio -- --playback-test"
+snap = "run -p emotion-studio -- --snap out/app.png --scene middle"
+measure = "run --release -p emotion-render --example measure"
+lint = "clippy --workspace --all-targets -- -D warnings"
+
+[net]
+# Rune is a large git dependency; the git CLI fetches it faster and honours proxies and mirrors.
+git-fetch-with-cli = true

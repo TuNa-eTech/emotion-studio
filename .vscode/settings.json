@@ -1,0 +1,7 @@
+{
+  // rust-analyzer builds into its own target dir, so it never blocks `cargo run` or `rune dev`.
+  "rust-analyzer.cargo.targetDir": true,
+  "rust-analyzer.check.command": "clippy",
+  "rust-analyzer.check.allTargets": true,
+  "files.watcherExclude": { "**/target/**": true, "**/out/**": true, "**/dist/**": true }
+}
