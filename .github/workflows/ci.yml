@@ -23,7 +23,7 @@ jobs:
   quick:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: rustup toolchain install || rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -45,7 +45,7 @@ jobs:
   macos-check:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System libraries for fframes
         run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
       - run: rustup toolchain install || rustup show
@@ -69,7 +69,7 @@ jobs:
   macos-bundle:
     runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: System libraries for fframes
         run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
       - run: rustup toolchain install || rustup show
