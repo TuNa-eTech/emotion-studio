@@ -8,11 +8,11 @@ rune_rev := `sed -n 's/.*"rev": *"\([0-9a-f]\{40\}\)".*/\1/p' .rune-pin.json`
 default:
     @just --list
 
-# One-time setup: system libraries for fframes, the `rune` CLI at the pinned revision, cargo-nextest.
+# One-time setup: system libraries for fframes, the `rune` CLI at the pinned revision, dev tools.
 setup:
     brew install pkg-config ffmpeg x264 x265 opus nasm ninja
     cargo install --locked --git https://github.com/anomalyco/rune --rev {{rune_rev}} rune-cli
-    cargo install --locked cargo-nextest
+    cargo install --locked cargo-nextest bacon cargo-insta cargo-deny
     rune doctor
 
 # Optional: Dioxus CLI 0.7.10 turns `just dev` into live hot-patching instead of restart-on-save.
@@ -39,6 +39,14 @@ snap scene="middle":
 measure:
     cargo run --release -p emotion-render --example measure
 
+# Clippy, tests or document tests on every save, without running the app (see bacon.toml).
+watch job="clippy":
+    bacon {{job}}
+
+# Review changed insta snapshots.
+snapshots:
+    cargo insta review
+
 # Type-check everything, fast.
 check:
     cargo check --workspace --all-targets
@@ -53,6 +61,7 @@ lint:
     cargo fmt --all --check
     cargo clippy --workspace --all-targets -- -D warnings
     rune pins check
+    cargo deny check
 
 # What CI runs on every push.
 ci: lint test

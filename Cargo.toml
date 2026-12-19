@@ -15,11 +15,39 @@ fframes = { version = "=1.5.0", features = ["compile-time-svgtree"] }
 fframes_skia_renderer = "=1.5.0"
 
 # Rune is pre-release: every Rune line must use the same URL and rev.
-rune = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263" }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263" }
+# Features are listed by hand: Rune's defaults add a web browser, PDF preview, spellcheck and
+# Linux/Windows backends, which slow every build and this app does not use.
+rune = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263", default-features = false, features = [
+    "metal-backend", "metal-wgsl-compiler",       # GPU on macOS
+    "text-full", "embedded-fonts", "text-edit",   # text, Inter fallback, text inputs
+    "png", "jpeg", "svg", "svg-raster",           # images and icons
+    "media", "macos-media",                       # NativeSurface (preview), audio mixer, thumbnails, waveforms
+    "accessibility", "a11y-tree",
+    "desktop-shell", "macos-standard-menus",
+    "devtools", "headless", "json",               # --snap/--tree/--script in debug builds, prefs
+] }
+# Only the widgets this editor needs; `studio` and `syntax` (80 lexers) are off.
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0162e7f33b956d165263", default-features = false, features = [
+    "timeline",      # clip timeline (with zoom-pan)
+    "media-viewer",  # asset and frame viewers
+    "sortable",      # drag-reorder lists: layers, tracks
+    "chart",         # audio meters, render stats
+    "serde",         # save DockLayout and other headless state
+] }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Errors: `thiserror` for typed errors in libraries, `anyhow` for the app, examples and tools.
+thiserror = "2"
+anyhow = "1"
+# Logging: `RUST_LOG=emotion_render=debug just dev` filters at run time.
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
+
+# Tests: snapshots of documents and UI trees, and generated inputs for edit invariants.
+insta = { version = "1", features = ["json"] }
+proptest = "1"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

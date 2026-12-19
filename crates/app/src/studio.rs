@@ -41,7 +41,7 @@ impl Studio {
                 id += 1;
                 let number = frame.frame;
                 if let Err(error) = picture.push_bytes(to_surface(frame), id) {
-                    eprintln!("preview frame {number}: {error}");
+                    tracing::warn!(frame = number, %error, "preview frame was not shown");
                 }
                 if headless {
                     let _ = sender.send(number);

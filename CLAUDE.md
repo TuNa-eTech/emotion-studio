@@ -14,7 +14,9 @@ just dev                   # `rune dev` in crates/app: hot-patch with dx 0.7.10 
 just run                   # release build (--autoplay starts playback); `cargo studio` does the same
 just playback              # play 8 s in a window, print dropped frames, quit
 just snap                  # render the UI to out/app.png without a window
-just check | test | lint   # lint = fmt --check, clippy -D warnings, rune pins check
+just watch [clippy|test|document]  # bacon: re-run on save without launching the app
+just check | test | lint   # lint = fmt --check, clippy -D warnings, rune pins check, cargo deny
+just snapshots             # review changed insta snapshots
 just measure               # frame times, export, preview against export (needs ffmpeg)
 just bundle                # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
@@ -24,11 +26,19 @@ just bundle                # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 - Rune's headless flags (`--snap`, `--tree`, `--script`, `--list-scenes`) work in debug builds; release builds need `--features tooling`.
 - `rust-toolchain.toml` pins the Rust version Rune uses. The first build downloads FFmpeg and Skia. fframes also needs the system packages listed in its README.
 
+## Libraries
+
+- Rune and `rune-kit` list their features by hand in the root `Cargo.toml` (no `default-features`): Rune's defaults add a web browser, PDF preview, spellcheck and other platforms; `rune-kit`'s add 80 syntax lexers and every studio widget. Turn a feature on there when a panel needs it.
+- Look in Rune before adding a crate. `media` (on) has `NativeSurface`, `MultiTrackMixer` (audio playback), `ThumbnailStripPool` and `WaveformBuilder` (timeline strips), `probe_media` (import) and `ShuttleState` (JKL scrubbing). Rune also has `file_dialog`, `message_dialog`, `prefs` (settings as JSON), `native_menu`, `clipboard` and `task` (background work). `rune-kit` has `shell::Dock`/`SplitView`/`Sidebar`, `TabStrip`, `Table`, `Tree`, `Dialog`, `Menu`, `Toast` and the `sortable`, `chart` and `media-viewer` widgets.
+- Shared crates are declared once in `[workspace.dependencies]`: `thiserror` (library errors), `anyhow` (app, examples), `tracing` + `tracing-subscriber` (logs; `RUST_LOG` filters), `insta` and `proptest` (tests). Add one to a crate with `name.workspace = true`.
+- `crates/project/tests/document.rs` snapshots the demo project's JSON: a change there changes the saved file format.
+- `deny.toml` bans fframes' `h264`/`h265` features (GPL) and checks licences, advisories and sources.
+
 ## CI
 
 `.github/workflows/ci.yml` runs on every push:
 
-- `quick` (Linux): `cargo fmt --check`, `rune pins check`, clippy and tests for `project`.
+- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project`.
 - `macos-check`: clippy and tests for the workspace, plus a UI snapshot artifact.
 - `macos-bundle`: `dist` build, packaged by `rune bundle` (ad-hoc signed unless the `APPLE_SIGN_IDENTITY` secret is set) and uploaded as an artifact for 14 days. Nothing is published: distribution is not decided.
 

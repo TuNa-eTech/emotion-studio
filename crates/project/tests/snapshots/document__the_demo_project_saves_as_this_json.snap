@@ -1,0 +1,1282 @@
+---
+source: crates/project/tests/document.rs
+expression: "Project::demo()"
+---
+{
+  "title": "Demo",
+  "fps": 30,
+  "duration": 300,
+  "background": "#0b1020",
+  "tracks": [
+    {
+      "id": "background",
+      "name": "Background"
+    },
+    {
+      "id": "shapes",
+      "name": "Shapes"
+    },
+    {
+      "id": "titles",
+      "name": "Titles"
+    },
+    {
+      "id": "overlay",
+      "name": "Overlay"
+    }
+  ],
+  "clips": [
+    {
+      "id": "glow",
+      "track": "background",
+      "label": "glow",
+      "start": 0,
+      "duration": 300,
+      "content": {
+        "Glow": {
+          "x": 480.0,
+          "y": 320.0,
+          "radius": 620.0,
+          "color": "#6366f1"
+        }
+      },
+      "motion": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          700.0,
+          260.0
+        ]
+      ],
+      "fade": 0
+    },
+    {
+      "id": "glow 2",
+      "track": "background",
+      "label": "glow 2",
+      "start": 90,
+      "duration": 210,
+      "content": {
+        "Glow": {
+          "x": 1500.0,
+          "y": 820.0,
+          "radius": 520.0,
+          "color": "#ec4899"
+        }
+      },
+      "motion": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          -600.0,
+          -200.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "title",
+      "track": "titles",
+      "label": "title",
+      "start": 15,
+      "duration": 130,
+      "content": {
+        "Text": {
+          "x": 960.0,
+          "y": 520.0,
+          "size": 150.0,
+          "fill": "#ffffff",
+          "text": "Emotion Studio"
+        }
+      },
+      "motion": [
+        [
+          0.0,
+          40.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "subtitle",
+      "track": "titles",
+      "label": "subtitle",
+      "start": 160,
+      "duration": 130,
+      "content": {
+        "Text": {
+          "x": 960.0,
+          "y": 560.0,
+          "size": 96.0,
+          "fill": "#e0e7ff",
+          "text": "Rune + fframes"
+        }
+      },
+      "motion": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          -40.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "counter",
+      "track": "overlay",
+      "label": "counter",
+      "start": 0,
+      "duration": 300,
+      "content": {
+        "FrameCounter": {
+          "x": 64.0,
+          "y": 1020.0,
+          "size": 40.0,
+          "fill": "#c7d2fe"
+        }
+      },
+      "motion": [
+        [
+          0.0,
+          0.0
+        ],
+        [
+          0.0,
+          0.0
+        ]
+      ],
+      "fade": 0
+    },
+    {
+      "id": "tile-0",
+      "track": "shapes",
+      "label": "tile 0",
+      "start": 0,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 120.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-1",
+      "track": "shapes",
+      "label": "tile 1",
+      "start": 4,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 292.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-2",
+      "track": "shapes",
+      "label": "tile 2",
+      "start": 8,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 464.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-3",
+      "track": "shapes",
+      "label": "tile 3",
+      "start": 12,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 636.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-4",
+      "track": "shapes",
+      "label": "tile 4",
+      "start": 16,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 808.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-5",
+      "track": "shapes",
+      "label": "tile 5",
+      "start": 20,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 980.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-6",
+      "track": "shapes",
+      "label": "tile 6",
+      "start": 24,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1152.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-7",
+      "track": "shapes",
+      "label": "tile 7",
+      "start": 28,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1324.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-8",
+      "track": "shapes",
+      "label": "tile 8",
+      "start": 32,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1496.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-9",
+      "track": "shapes",
+      "label": "tile 9",
+      "start": 36,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1668.0,
+          "y": 90.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-10",
+      "track": "shapes",
+      "label": "tile 10",
+      "start": 40,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 120.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-11",
+      "track": "shapes",
+      "label": "tile 11",
+      "start": 44,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 292.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-12",
+      "track": "shapes",
+      "label": "tile 12",
+      "start": 48,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 464.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-13",
+      "track": "shapes",
+      "label": "tile 13",
+      "start": 52,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 636.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-14",
+      "track": "shapes",
+      "label": "tile 14",
+      "start": 56,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 808.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-15",
+      "track": "shapes",
+      "label": "tile 15",
+      "start": 60,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 980.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-16",
+      "track": "shapes",
+      "label": "tile 16",
+      "start": 64,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1152.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-17",
+      "track": "shapes",
+      "label": "tile 17",
+      "start": 68,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1324.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-18",
+      "track": "shapes",
+      "label": "tile 18",
+      "start": 72,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1496.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-19",
+      "track": "shapes",
+      "label": "tile 19",
+      "start": 76,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1668.0,
+          "y": 340.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-20",
+      "track": "shapes",
+      "label": "tile 20",
+      "start": 80,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 120.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-21",
+      "track": "shapes",
+      "label": "tile 21",
+      "start": 84,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 292.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-22",
+      "track": "shapes",
+      "label": "tile 22",
+      "start": 88,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 464.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-23",
+      "track": "shapes",
+      "label": "tile 23",
+      "start": 92,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 636.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-24",
+      "track": "shapes",
+      "label": "tile 24",
+      "start": 96,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 808.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-25",
+      "track": "shapes",
+      "label": "tile 25",
+      "start": 100,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 980.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-26",
+      "track": "shapes",
+      "label": "tile 26",
+      "start": 104,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1152.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-27",
+      "track": "shapes",
+      "label": "tile 27",
+      "start": 108,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1324.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-28",
+      "track": "shapes",
+      "label": "tile 28",
+      "start": 112,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1496.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-29",
+      "track": "shapes",
+      "label": "tile 29",
+      "start": 116,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1668.0,
+          "y": 590.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-30",
+      "track": "shapes",
+      "label": "tile 30",
+      "start": 120,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 120.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-31",
+      "track": "shapes",
+      "label": "tile 31",
+      "start": 124,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 292.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-32",
+      "track": "shapes",
+      "label": "tile 32",
+      "start": 128,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 464.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-33",
+      "track": "shapes",
+      "label": "tile 33",
+      "start": 132,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 636.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-34",
+      "track": "shapes",
+      "label": "tile 34",
+      "start": 136,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 808.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-35",
+      "track": "shapes",
+      "label": "tile 35",
+      "start": 140,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 980.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-36",
+      "track": "shapes",
+      "label": "tile 36",
+      "start": 144,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1152.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#4f46e5"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-37",
+      "track": "shapes",
+      "label": "tile 37",
+      "start": 148,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1324.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#7c3aed"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-38",
+      "track": "shapes",
+      "label": "tile 38",
+      "start": 152,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1496.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#db2777"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    },
+    {
+      "id": "tile-39",
+      "track": "shapes",
+      "label": "tile 39",
+      "start": 156,
+      "duration": 140,
+      "content": {
+        "Rect": {
+          "x": 1668.0,
+          "y": 840.0,
+          "width": 120.0,
+          "height": 120.0,
+          "radius": 24.0,
+          "fill": "#0ea5e9"
+        }
+      },
+      "motion": [
+        [
+          -200.0,
+          0.0
+        ],
+        [
+          200.0,
+          0.0
+        ]
+      ],
+      "fade": 12
+    }
+  ]
+}

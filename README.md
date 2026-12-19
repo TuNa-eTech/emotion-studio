@@ -33,6 +33,8 @@ just run          # bản release, dùng để đánh giá độ mượt; thêm 
 
 Lần build đầu mất nhiều phút vì phải tải FFmpeg, Skia và build Rune. Gõ `just` để xem mọi lệnh.
 
+Khi chỉ sửa logic, không cần mở app: `just watch` chạy lại clippy mỗi lần lưu, `just watch document` chạy test của crate `project` trong vài giây.
+
 | Phím | Tác dụng |
 | --- | --- |
 | `Space` | Phát hoặc dừng |

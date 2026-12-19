@@ -12,6 +12,8 @@ emotion-project.workspace = true
 emotion-render.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 
 [features]
 # Rune's headless flags (`--snap`, `--script`, `--tree`) in release builds. Debug builds have them.
