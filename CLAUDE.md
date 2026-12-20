@@ -60,7 +60,10 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - Documents from disk go through `Library::load`, which checks the version and `Project::check`. Raise `VERSION` in `project` when older code would misread a file.
 - `saver.rs` writes projects and thumbnails on its own thread, half a second after the last edit and when the window closes. Call `Saver::flush` before anything else reads or moves a project's folder.
 - Projects live in `~/Movies/Emotion Studio`; headless runs use a temporary folder. `EMOTION_STUDIO_LIBRARY` and `RUNE_PREFS_DIR` move both, so use them when testing in a real window (`--inspect-socket` with `rune inspect` drives one).
-- fframes videos are compiled Rust types, so `Composition` is one generic `Video` that interprets a `Project` at runtime. Preview and export both use it with the Skia Metal backend, so they show the same picture. New clip content is added to `Content` in `project` and drawn in `composition.rs`.
+- fframes videos are compiled Rust types, so `Composition` is one generic `Video` that interprets a `Project` at runtime. `with_composition!` picks the instance for the project's aspect ratio; use it wherever a project is drawn. Preview and export both use it with the Skia Metal backend, so they show the same picture. New clip content is added to `Content` in `project` and drawn in `composition.rs`.
+- The preview edits elements like the timeline edits clips. `app/canvas.rs` is hit tests, snapping and the drag, all pure; `canvas_actions.rs` applies it. While a drag or typing goes on, `Studio::try_out` shows a draft `Project` in the preview only, and one `Edit` comes at the end. `Frames::boxes` says where the clips are, read from the laid-out picture, so the UI never measures text. The engine sends boxes only while paused.
+- `Edit::SetSize` moves everything by half the difference in size, so elements keep their place around the middle.
+- `export` writes next to the output and renames at the end; `app/export.rs` runs it on its own thread. Keep it that way: a failed or cancelled export must not touch the user's file.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
 - In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
 - UI text is Vietnamese. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
@@ -82,6 +85,8 @@ Read from the 1.5.0 source. Recheck when upgrading.
 
 - `render_frame` runs concurrently and must be pure: no I/O, no panics. Precompute into `self`.
 - The frame size is a compile-time constant, hence `Composition<W, H>`. `scale_resolution` only scales it, so each aspect ratio needs its own instance. FPS is set at runtime with `override_fps`.
+- fframes does not clean up its temporary files, and only checks `AbortSignal` while it draws, not while it joins the parts.
+- The bundled font must have every Vietnamese letter; a test checks it.
 - The Skia backend needs the `compile-time-svgtree` feature. With it, `Svgr::from(String)` makes a text node and does not parse markup. Build dynamic content from `svgr!` fragments and collect them.
 - Shader layers draw only on Skia; the CPU backend skips them.
 - Runtime media goes through `DynamicMediaProvider`. `include_media_dir!` embeds files at compile time.
@@ -95,7 +100,7 @@ Ask the owner before building on one of these:
 - An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: audio playback, importing media, and exporting from the app. The chat and media panels are empty states. The timeline can only rearrange and duplicate clips: nothing adds a new one yet. `SetContent` exists without UI, `Track::muted` is saved but there is no sound, and `Project::size` is saved but the preview and export are always 16:9.
+Not built yet: audio playback and importing media. The chat and media panels are empty states. The timeline can only rearrange and duplicate clips: nothing adds a new one yet. `Track::muted` is saved but there is no sound.
 
 ## UI reference: HyperFrames Studio
 

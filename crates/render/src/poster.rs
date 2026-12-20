@@ -4,11 +4,11 @@ use std::sync::Arc;
 use emotion_project::Project;
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
-use fframes_skia_renderer::metal::SkiaMetalCtx;
 
-use crate::{Composition, Error, HEIGHT, WIDTH, media};
+use crate::composition::with_composition;
+use crate::{Error, gpu, media};
 
-/// Size of a poster against the composition: 192 x 108 pixels.
+/// Size of a poster against the composition: 192 x 108 pixels in 16:9.
 const SCALE: f64 = 0.1;
 
 /// Writes a small PNG that stands for the project in lists: the frame a quarter of the way in,
@@ -22,31 +22,42 @@ pub fn poster(project: Arc<Project>, output: &Path) -> Result<(), Error> {
         ..Default::default()
     };
     let frame = project.duration as usize / 4;
-    let video = Composition::<WIDTH, HEIGHT>::new(project);
-    let gpu = SkiaMetalCtx::new(WIDTH, HEIGHT)?;
+    let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
-    Previewer::new(&video, &options)?
+    with_composition!(project.clone(), video => Previewer::new(&video, &options)?
         .render(frame, &mut renderer)?
-        .save_png(output)
+        .save_png(output))
 }
 
 #[cfg(test)]
 mod tests {
+    use emotion_project::{Edit, Size};
+
     use super::*;
 
     #[test]
     fn a_poster_is_a_small_png_with_a_picture_in_it() {
         let dir = std::env::temp_dir().join(format!("emotion-poster-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let size = |project: Project| {
+        let size = |project: Project, width: u8, height: u8| {
             let path = dir.join("poster.png");
             poster(Arc::new(project), &path).unwrap();
             let png = std::fs::read(&path).unwrap();
-            assert_eq!(&png[16..24], &[0, 0, 0, 192, 0, 0, 0, 108], "width, height");
+            assert_eq!(&png[16..24], &[0, 0, 0, width, 0, 0, 0, height]);
             png.len()
         };
         // A picture compresses worse than a black frame.
-        assert!(size(Project::demo()) > 4 * size(Project::new("empty")));
+        let empty = size(Project::new("empty"), 192, 108);
+        assert!(size(Project::demo(), 192, 108) > 4 * empty);
+        for (shape, width, height) in [
+            (Size::Portrait, 108, 192),
+            (Size::Square, 108, 108),
+            (Size::Feed, 108, 136),
+        ] {
+            let mut project = Project::demo();
+            project.apply(Edit::SetSize { size: shape }).unwrap();
+            assert!(size(project, width, height) > 4 * empty);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

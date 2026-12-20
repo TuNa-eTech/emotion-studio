@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 mod arrange;
+mod content;
 mod demo;
 mod edit;
 mod history;

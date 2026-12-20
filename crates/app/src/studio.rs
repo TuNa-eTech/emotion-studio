@@ -1,13 +1,15 @@
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 use emotion_project::{Author, Edit, History, Project};
-use emotion_render::{PreviewEngine, PreviewFrame, PreviewStats};
+use emotion_render::{ClipBox, PreviewEngine, PreviewFrame, PreviewStats};
 use rune::native_surface::{ByteFrame, ColorInfo, Format};
 use rune::prefs::Prefs;
 use rune::{KeyEvent, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::bench::Bench;
+use crate::canvas::{Canvas, Look};
+use crate::export::{Choice, Exporter};
 use crate::layout::{Panel, Panels};
 use crate::pictures::Pictures;
 use crate::projects::Projects;
@@ -24,6 +26,8 @@ const OPEN: &str = "open";
 const PINNED: &str = "pinned";
 const THEME: &str = "theme";
 const SWITCHES: &str = "timeline";
+const LOOK: &str = "preview";
+const EXPORT: &str = "export";
 
 /// Seconds without an edit before the project is saved.
 const SAVE_AFTER: f64 = 0.5;
@@ -33,6 +37,8 @@ pub struct Studio {
     pub history: History,
     pub projects: Projects,
     pub timeline: Timeline,
+    pub canvas: Canvas,
+    pub exporter: Exporter,
     pub pictures: Pictures,
     pub picture: NativeSurface,
     pub engine: PreviewEngine,
@@ -52,8 +58,17 @@ pub struct Studio {
     playback_test: Option<Option<f64>>,
     /// Set by `--timeline-test`.
     pub bench: Option<Bench>,
-    /// Frames as they get rendered, for headless runs, which have to wait for their picture.
-    rendered: mpsc::Receiver<u32>,
+    rendered: mpsc::Receiver<Rendered>,
+    /// Wakes the window when a frame the user can point at is ready.
+    waker: Arc<OnceLock<Waker>>,
+}
+
+/// What the preview thread tells after a frame, if somebody needs to know.
+struct Rendered {
+    frame: u32,
+    /// Of the engine, see [`PreviewEngine::revision`].
+    revision: u64,
+    boxes: Option<Vec<ClipBox>>,
 }
 
 impl Studio {
@@ -81,24 +96,36 @@ impl Studio {
         let project = Arc::new(project);
         let picture = NativeSurface::new();
         let (sender, rendered) = mpsc::channel();
-        let engine = PreviewEngine::spawn(project.clone(), {
-            let picture = picture.clone();
+        let waker = Arc::new(OnceLock::<Waker>::new());
+        let look: Look = prefs.get(LOOK).unwrap_or_default();
+        let engine = PreviewEngine::spawn(project.clone(), look.detail.scale(), {
+            let (picture, waker) = (picture.clone(), waker.clone());
             let mut id = 0;
             let headless = rune::is_headless();
-            move |frame| {
+            move |shown| {
                 id += 1;
-                let number = frame.frame;
-                if let Err(error) = picture.push_bytes(to_surface(frame), id) {
-                    tracing::warn!(frame = number, %error, "preview frame was not shown");
+                let frame = shown.picture.frame;
+                if let Err(error) = picture.push_bytes(to_surface(shown.picture), id) {
+                    tracing::warn!(frame, %error, "preview frame was not shown");
                 }
-                if headless {
-                    let _ = sender.send(number);
+                // Playback does not need the window to think about every frame.
+                if headless || shown.boxes.is_some() {
+                    let _ = sender.send(Rendered {
+                        frame,
+                        revision: shown.revision,
+                        boxes: shown.boxes,
+                    });
+                    if let Some(waker) = waker.get() {
+                        waker();
+                    }
                 }
             }
         });
         let mut studio = Self {
             panels: prefs.get(PANELS).unwrap_or_default(),
             timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
+            canvas: Canvas::new(look),
+            exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
             pictures: Pictures::spawn(),
             history: History::new(project),
             projects,
@@ -115,6 +142,7 @@ impl Studio {
             playback_test: has_flag("--playback-test").then_some(None),
             bench: None,
             rendered,
+            waker,
         };
         if has_flag("--timeline-test") {
             studio.show(Bench::project());
@@ -128,6 +156,8 @@ impl Studio {
     pub fn setup(&mut self, waker: Waker) {
         self.picture.set_waker(waker.clone());
         self.pictures.set_waker(waker.clone());
+        self.exporter.set_waker(waker.clone());
+        let _ = self.waker.set(waker.clone());
         self.projects.saver.set_waker(waker);
         if has_flag("--autoplay") || self.playback_test.is_some() {
             self.engine.play();
@@ -153,9 +183,15 @@ impl Studio {
         }
         let mut redraw = self.projects.poll();
         redraw |= self.pictures.poll();
+        redraw |= self.take_rendered();
+        redraw |= self.exporter.poll();
+        if self.exporter.status().is_some() {
+            tx.wake_after(Duration::from_millis(100));
+        }
+        self.follow_writing();
         let playing = self.engine.is_playing();
         if playing {
-            self.timeline.set_playhead(self.engine.frame());
+            self.show_playhead(self.engine.frame());
             // A page turning under a drag would carry the clips along.
             if self.timeline.drag.is_none() {
                 redraw |= self.timeline.follow(self.engine.rate() < 0.0);
@@ -188,7 +224,10 @@ impl Studio {
         redraw
     }
 
-    pub fn on_key(&mut self, event: &KeyEvent, _: &mut Tx) -> bool {
+    pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.canvas_key(event, tx) {
+            return true;
+        }
         match event.is_command('z') {
             true if event.mods.shift => self.redo(),
             true => self.undo(),
@@ -208,7 +247,7 @@ impl Studio {
     pub fn pause(&mut self) {
         self.engine.pause();
         self.stats = self.engine.stats();
-        self.timeline.set_playhead(self.engine.frame());
+        self.show_playhead(self.engine.frame());
     }
 
     pub fn step(&mut self, by: i64) {
@@ -219,12 +258,36 @@ impl Studio {
 
     pub fn seek(&mut self, frame: i64) {
         let frame = frame.clamp(0, i64::from(self.history.project().duration) - 1) as u32;
-        self.timeline.set_playhead(frame);
+        self.show_playhead(frame);
         let moves = frame != self.engine.frame();
         self.engine.seek(frame);
         if moves {
             self.wait_if_headless(frame);
         }
+    }
+
+    /// Moves the playhead on the timeline and on the seek bar.
+    fn show_playhead(&mut self, frame: u32) {
+        self.timeline.set_playhead(frame);
+        self.canvas.set_playhead(frame, self.history.project());
+    }
+
+    /// Shows `project` in the preview only, as a change would make it.
+    pub fn try_out(&mut self, project: Arc<Project>) {
+        self.engine.set_project(project);
+        self.wait_if_headless(self.engine.frame());
+    }
+
+    /// Takes in where the clips are. Returns whether that is news.
+    fn take_rendered(&mut self) -> bool {
+        let boxes = self.rendered.try_iter().filter_map(|r| r.boxes).last();
+        let news = boxes.is_some_and(|boxes| {
+            let news = boxes != self.canvas.boxes;
+            self.canvas.boxes = boxes;
+            news
+        });
+        // Nobody sees the boxes while nothing is selected.
+        news && !self.timeline.selected.is_empty()
     }
 
     /// Folds or opens a panel.
@@ -257,15 +320,20 @@ impl Studio {
     }
 
     pub fn undo(&mut self) {
-        if self.timeline.drag.is_none() && self.history.undo() {
+        if self.is_idle() && self.history.undo() {
             self.changed();
         }
     }
 
     pub fn redo(&mut self) {
-        if self.timeline.drag.is_none() && self.history.redo() {
+        if self.is_idle() && self.history.redo() {
             self.changed();
         }
+    }
+
+    /// Whether nothing is half done that a change would pull away.
+    fn is_idle(&self) -> bool {
+        self.timeline.drag.is_none() && self.canvas.drag.is_none()
     }
 
     /// Shows the new document and plans to save it.
@@ -275,7 +343,8 @@ impl Studio {
         self.pictures.want(project);
         self.timeline.changed(project);
         // The video may have become shorter.
-        self.timeline.set_playhead(self.engine.frame());
+        self.show_playhead(self.engine.frame());
+        self.wait_if_headless(self.engine.frame());
         self.unsaved = true;
         self.save_at = None;
     }
@@ -292,12 +361,29 @@ impl Studio {
 
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
+        self.exporter.finish();
         self.save();
         self.projects.saver.finish();
     }
 
     pub fn save_switches(&mut self) {
         self.remember::<Switches>(SWITCHES, &self.timeline.switches.clone());
+    }
+
+    pub fn set_look(&mut self, change: impl FnOnce(&mut Look)) {
+        let before = self.canvas.look.detail;
+        change(&mut self.canvas.look);
+        let look = self.canvas.look;
+        if look.detail != before {
+            self.engine.set_scale(look.detail.scale());
+            self.wait_if_headless(self.engine.frame());
+        }
+        self.remember(LOOK, &look);
+    }
+
+    pub fn set_choice(&mut self, change: impl FnOnce(&mut Choice)) {
+        change(&mut self.exporter.choice);
+        self.remember(EXPORT, &self.exporter.choice.clone());
     }
 
     pub fn open_project(&mut self, id: &str) {
@@ -388,7 +474,9 @@ impl Studio {
         self.engine.set_project(project.clone());
         self.pictures.want(&project);
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
+        self.canvas.leave();
         self.history = History::new(project);
+        self.show_playhead(0);
         (self.unsaved, self.save_at) = (false, None);
         self.remember(OPEN, &self.projects.open.clone());
         self.wait_if_headless(0);
@@ -404,12 +492,16 @@ impl Studio {
         }
     }
 
-    fn wait_if_headless(&self, frame: u32) {
-        if rune::is_headless() {
-            while let Ok(rendered) = self.rendered.recv_timeout(Duration::from_secs(30)) {
-                if rendered == frame {
-                    break;
-                }
+    fn wait_if_headless(&mut self, frame: u32) {
+        let revision = self.engine.revision();
+        // Playback has moved on by the time its frames are here.
+        while rune::is_headless()
+            && !self.engine.is_playing()
+            && let Ok(rendered) = self.rendered.recv_timeout(Duration::from_secs(30))
+        {
+            self.canvas.boxes = rendered.boxes.unwrap_or_default();
+            if (rendered.frame, rendered.revision) == (frame, revision) {
+                break;
             }
         }
     }

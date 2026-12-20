@@ -1,0 +1,765 @@
+//! Pointing at the picture: what is selected there, and the drag going on.
+//!
+//! Like on the timeline, a drag changes nothing until it ends. [`Canvas::edits`] says what it
+//! would do, which the preview shows meanwhile.
+
+use std::cell::Cell;
+use std::collections::BTreeSet;
+
+use emotion_project::{Content, Edit, Project, Size};
+use emotion_render::ClipBox;
+use rune::{Live, LiveText, TextEdit};
+use serde::{Deserialize, Serialize};
+
+/// Space left around the picture, so the handles at its edges can be taken hold of.
+const MARGIN: f32 = 12.0;
+/// How near an edge has to be to snap, in points.
+const SNAP: f32 = 6.0;
+/// How far from a corner a press still takes hold of it, in points.
+const REACH: f32 = 9.0;
+/// The least an element can shrink to, in composition pixels.
+const LEAST: f32 = 8.0;
+
+/// What the preview shows besides the picture, saved between runs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Look {
+    pub detail: Detail,
+    pub grid: bool,
+    pub safe: Option<Safe>,
+    /// Frame counts and times, for work on the app itself.
+    pub numbers: bool,
+}
+
+/// How large the preview draws. Exports do not depend on it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Detail {
+    #[default]
+    Full,
+    Half,
+    Quarter,
+}
+
+impl Detail {
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::Full, "Đầy đủ"),
+        (Self::Half, "Một nửa"),
+        (Self::Quarter, "Một phần tư"),
+    ];
+
+    pub fn scale(self) -> f64 {
+        match self {
+            Self::Full => 1.0,
+            Self::Half => 0.5,
+            Self::Quarter => 0.25,
+        }
+    }
+}
+
+/// Apps that cover the edges of a vertical video with their own buttons and text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Safe {
+    TikTok,
+    Reels,
+    Shorts,
+}
+
+impl Safe {
+    pub const ALL: [(Self, &'static str); 3] = [
+        (Self::TikTok, "TikTok"),
+        (Self::Reels, "Reels"),
+        (Self::Shorts, "Shorts"),
+    ];
+
+    /// Pixels to keep free at the top, right, bottom and left of a 1080 x 1920 frame. From what
+    /// is reported of the apps' rules for ads, which are stricter than for other videos.
+    pub fn margins(self) -> [f32; 4] {
+        match self {
+            Self::TikTok => [240.0, 120.0, 660.0, 120.0],
+            Self::Reels => [269.0, 65.0, 672.0, 65.0],
+            Self::Shorts => [288.0, 192.0, 672.0, 48.0],
+        }
+    }
+}
+
+/// Where the picture is on the stage, in points.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Fit {
+    pub left: f32,
+    pub top: f32,
+    /// Points per composition pixel.
+    pub zoom: f32,
+    /// Of the composition.
+    pub size: [f32; 2],
+}
+
+impl Fit {
+    /// The largest picture that fits a stage, in its middle.
+    pub fn new(stage: [f32; 2], size: Size, margin: f32) -> Self {
+        let size = size.pixels().map(|s| s as f32);
+        let room = stage.map(|s| (s - 2.0 * margin).max(1.0));
+        let zoom = (room[0] / size[0]).min(room[1] / size[1]);
+        Self {
+            left: (stage[0] - size[0] * zoom) / 2.0,
+            top: (stage[1] - size[1] * zoom) / 2.0,
+            zoom,
+            size,
+        }
+    }
+
+    /// The composition pixel under a point of the stage.
+    pub fn pixel(&self, x: f32, y: f32) -> [f32; 2] {
+        [(x - self.left) / self.zoom, (y - self.top) / self.zoom]
+    }
+
+    /// A rectangle of the composition, on the stage.
+    pub fn rect(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        [
+            self.left + x * self.zoom,
+            self.top + y * self.zoom,
+            width * self.zoom,
+            height * self.zoom,
+        ]
+    }
+}
+
+/// What a press took hold of.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Grip {
+    /// The selected elements.
+    Body,
+    /// A corner of the only selected element: 0 is left or top, 1 right or bottom.
+    Corner([usize; 2]),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Drag {
+    grip: Grip,
+    from: [f32; 2],
+    /// What it moves, as it was at the start.
+    boxes: Vec<ClipBox>,
+    /// The element a click, as opposed to a drag, leaves selected alone.
+    alone: Option<String>,
+    moved: bool,
+    /// How far the elements go.
+    by: [f32; 2],
+    /// How much the element grows.
+    grow: [f32; 2],
+    /// The lines of the frame it snapped to: one that is crossed going right, one going down.
+    pub snapped: [Option<f32>; 2],
+}
+
+impl Drag {
+    /// Where a rectangle goes that the drag moves or stretches.
+    fn place(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
+        match self.grip {
+            Grip::Body => [x + self.by[0], y + self.by[1], width, height],
+            Grip::Corner(corner) => {
+                let [w, h] = [width * self.grow[0], height * self.grow[1]];
+                let fixed = opposite([x, y, width, height], corner);
+                let start = |axis: usize, size: f32| match corner[axis] {
+                    0 => fixed[axis] - size,
+                    _ => fixed[axis],
+                };
+                [start(0, w), start(1, h), w, h]
+            }
+        }
+    }
+}
+
+/// Full screen, which the user can also leave with the window's own button.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Screen {
+    #[default]
+    Window,
+    /// Asked for, and the window is on its way.
+    Asked,
+    Full,
+}
+
+pub struct Canvas {
+    pub look: Look,
+    /// Where the clips are in the paused frame, in drawing order.
+    pub boxes: Vec<ClipBox>,
+    pub drag: Option<Drag>,
+    /// The words being changed: the clip, the field, and the words the preview shows.
+    pub writing: Option<(String, TextEdit, String)>,
+    /// Whether the colours are open.
+    pub palette: bool,
+    /// The colour being typed.
+    pub color: TextEdit,
+    /// In a cell because only drawing knows the size.
+    fit: Cell<Fit>,
+    screen: Cell<Screen>,
+    /// The seek bar: how far along it is and how wide.
+    along: Cell<[f32; 2]>,
+    /// Live, so that playback does not rebuild the view.
+    pub thumb: Live<[f32; 2]>,
+    pub clock: LiveText,
+}
+
+impl Canvas {
+    pub fn new(look: Look) -> Self {
+        Self {
+            look,
+            boxes: Vec::new(),
+            drag: None,
+            writing: None,
+            palette: false,
+            color: TextEdit::default(),
+            fit: Cell::default(),
+            screen: Cell::default(),
+            along: Cell::default(),
+            thumb: Live::new([0.0, 0.0]),
+            clock: LiveText::new(minutes(0, 1)),
+        }
+    }
+
+    /// Forgets what belongs to the document that was open.
+    pub fn leave(&mut self) {
+        self.boxes.clear();
+        (self.drag, self.writing, self.palette) = (None, None, false);
+    }
+
+    /// Called as the stage is drawn, with the size it has.
+    pub fn measure(&self, stage: [f32; 2], size: Size) -> Fit {
+        let margin = if self.is_full() { 0.0 } else { MARGIN };
+        self.fit.set(Fit::new(stage, size, margin));
+        self.fit.get()
+    }
+
+    // The seek bar
+
+    pub fn measure_bar(&self, width: f32) {
+        let [at, _] = self.along.get();
+        self.along.set([at, width]);
+        self.thumb.snap([at * width, 0.0]);
+    }
+
+    pub fn set_playhead(&self, frame: u32, project: &Project) {
+        let last = project.duration.saturating_sub(1).max(1);
+        let [_, width] = self.along.get();
+        let at = frame as f32 / last as f32;
+        self.along.set([at, width]);
+        self.thumb.snap([at * width, 0.0]);
+        self.clock.set(minutes(frame, project.fps));
+    }
+
+    /// The frame at a point of the bar.
+    pub fn frame_at(&self, x: f32, project: &Project) -> i64 {
+        let [_, width] = self.along.get();
+        let last = project.duration.saturating_sub(1) as f32;
+        (x / width.max(1.0) * last).round() as i64
+    }
+
+    // Full screen
+
+    /// Turns full screen on or off and returns what the window has to do.
+    pub fn toggle_full(&self) -> bool {
+        let on = self.screen.get() == Screen::Window;
+        self.screen.set(match on {
+            // A snapshot has no window that could answer.
+            true if rune::is_headless() => Screen::Full,
+            true => Screen::Asked,
+            false => Screen::Window,
+        });
+        on
+    }
+
+    /// Called as the window is drawn, with what it is.
+    pub fn see_window(&self, full: bool) {
+        match self.screen.get() {
+            Screen::Asked if full => self.screen.set(Screen::Full),
+            Screen::Full if !full && !rune::is_headless() => self.screen.set(Screen::Window),
+            _ => {}
+        }
+    }
+
+    /// Whether only the preview shows.
+    pub fn is_full(&self) -> bool {
+        self.screen.get() == Screen::Full
+    }
+
+    // Pointing
+
+    pub fn find(&self, clip: &str) -> Option<[f32; 4]> {
+        self.boxes.iter().find(|b| b.clip == clip).map(|b| b.rect)
+    }
+
+    /// Where the selected elements are, with the drag going on.
+    pub fn outlines<'a>(
+        &'a self,
+        selected: &'a BTreeSet<String>,
+    ) -> impl Iterator<Item = (&'a str, [f32; 4])> {
+        self.boxes
+            .iter()
+            .filter(|b| selected.contains(&b.clip))
+            .map(|b| {
+                let drag = self.drag.as_ref().filter(|d| d.moved);
+                let held = drag.and_then(|d| {
+                    let start = d.boxes.iter().find(|s| s.clip == b.clip)?;
+                    Some(d.place(start.rect))
+                });
+                (b.clip.as_str(), held.unwrap_or(b.rect))
+            })
+    }
+
+    /// The element on top at a pixel. Those on locked tracks are passed through, so that a
+    /// background can be put out of the way.
+    pub fn element_at(&self, at: [f32; 2], project: &Project) -> Option<&str> {
+        let boxes = self.boxes.iter().rev();
+        let mut hit = boxes.filter(|b| self.covers(b, at, project));
+        hit.next().map(|b| b.clip.as_str())
+    }
+
+    fn covers(&self, found: &ClipBox, at: [f32; 2], project: &Project) -> bool {
+        // Small things are easier to hit when some space around them counts.
+        let slack = 3.0 / self.fit.get().zoom.max(0.001);
+        let [x, y, width, height] = found.rect;
+        let Some(clip) = project.clip(&found.clip) else {
+            return false;
+        };
+        if project.is_locked(&clip.track) {
+            return false;
+        }
+        match clip.content {
+            Content::Glow { .. } => {
+                let across = (at[0] - x) / width.max(1.0) - 0.5;
+                let down = (at[1] - y) / height.max(1.0) - 0.5;
+                across.hypot(down) <= 0.5
+            }
+            _ => {
+                (x - slack..=x + width + slack).contains(&at[0])
+                    && (y - slack..=y + height + slack).contains(&at[1])
+            }
+        }
+    }
+
+    /// The element whose corners can be dragged.
+    pub fn stretchable(&self, selected: &BTreeSet<String>, project: &Project) -> Option<&ClipBox> {
+        let id = selected.first().filter(|_| selected.len() == 1)?;
+        let free = !project.is_locked(&project.clip(id)?.track);
+        self.boxes.iter().find(|b| free && b.clip == *id)
+    }
+
+    /// Takes hold of what is at a point of the stage. `add` keeps what was selected before.
+    pub fn press(
+        &mut self,
+        x: f32,
+        y: f32,
+        add: bool,
+        selected: &mut BTreeSet<String>,
+        project: &Project,
+    ) {
+        let fit = self.fit.get();
+        let at = fit.pixel(x, y);
+        let drag = |grip, boxes, alone| Drag {
+            grip,
+            from: at,
+            boxes,
+            alone,
+            moved: false,
+            by: [0.0; 2],
+            grow: [1.0; 2],
+            snapped: [None; 2],
+        };
+        if let Some(found) = self.stretchable(selected, project)
+            && let Some(corner) = corner_at(fit.rect(found.rect), x, y)
+        {
+            self.drag = Some(drag(Grip::Corner(corner), vec![found.clone()], None));
+            return;
+        }
+        let top = self.element_at(at, project).map(String::from);
+        // A drag that starts on a selected element moves it, even from below another one.
+        let held = self
+            .boxes
+            .iter()
+            .any(|b| selected.contains(&b.clip) && self.covers(b, at, project));
+        match &top {
+            Some(top) if add => {
+                if !selected.remove(top) {
+                    selected.insert(top.clone());
+                }
+            }
+            Some(top) if !held => *selected = [top.clone()].into(),
+            None if !add => selected.clear(),
+            _ => {}
+        }
+        let moves = |b: &&ClipBox| {
+            let clip = project.clip(&b.clip);
+            selected.contains(&b.clip) && clip.is_some_and(|c| !project.is_locked(&c.track))
+        };
+        let boxes: Vec<ClipBox> = self.boxes.iter().filter(moves).cloned().collect();
+        let takes = top.as_ref().is_some_and(|top| selected.contains(top)) || held;
+        self.drag = takes.then(|| drag(Grip::Body, boxes, top.filter(|_| !add)));
+    }
+
+    /// Follows the pointer. `snaps` draws edges and middles to those of the frame; `even` keeps
+    /// the proportions of what could lose them.
+    pub fn drag_to(&mut self, x: f32, y: f32, snaps: bool, even: bool, project: &Project) {
+        let fit = self.fit.get();
+        let at = fit.pixel(x, y);
+        let Some(drag) = &mut self.drag else {
+            return;
+        };
+        drag.moved = true;
+        let by = [at[0] - drag.from[0], at[1] - drag.from[1]];
+        let near = if snaps { SNAP / fit.zoom } else { 0.0 };
+        drag.snapped = [None; 2];
+        match drag.grip {
+            Grip::Body => {
+                let Some(around) = union(&drag.boxes) else {
+                    return;
+                };
+                for axis in [0, 1] {
+                    let (start, size) = (around[axis], around[axis + 2]);
+                    let edges = [start, start + size / 2.0, start + size];
+                    let moved = edges.map(|edge| edge + by[axis]);
+                    let (more, line) = snap(&moved, fit.size[axis], near);
+                    drag.snapped[axis] = line;
+                    // Whole pixels, unless something in between is what it snapped to.
+                    drag.by[axis] = match line {
+                        Some(_) => by[axis] + more,
+                        None => by[axis].round(),
+                    };
+                }
+            }
+            Grip::Corner(corner) => {
+                let Some(found) = drag.boxes.first() else {
+                    return;
+                };
+                let size = [found.rect[2].max(1.0), found.rect[3].max(1.0)];
+                let fixed = opposite(found.rect, corner);
+                let least = size.map(|s| LEAST.min(s) / s);
+                let start = [0, 1].map(|i| found.rect[i] + size[i] * corner[i] as f32);
+                // From the corner that stays to the one that moves.
+                let out = [0, 1].map(|i| start[i] - fixed[i]);
+                let clip = project.clip(&found.clip);
+                if even || clip.is_some_and(|c| c.content.keeps_proportions()) {
+                    // How far the pointer went along the diagonal.
+                    let along = (by[0] * out[0] + by[1] * out[1])
+                        / (out[0] * out[0] + out[1] * out[1]).max(1.0);
+                    drag.grow = [(1.0 + along).max(least[0].max(least[1])); 2];
+                } else {
+                    for axis in [0, 1] {
+                        let to = start[axis] + by[axis];
+                        let (more, line) = snap(&[to], fit.size[axis], near);
+                        let grow = (to + more - fixed[axis]) / out[axis];
+                        drag.grow[axis] = grow.max(least[axis]);
+                        drag.snapped[axis] = line.filter(|_| grow > least[axis]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// What the drag would do to the document at the frame shown.
+    pub fn edits(&self, frame: u32, project: &Project) -> Vec<Edit> {
+        let Some(drag) = self.drag.as_ref().filter(|d| d.moved) else {
+            return Vec::new();
+        };
+        let change = |found: &ClipBox| {
+            let clip = project.clip(&found.clip)?;
+            let mut content = clip.content.clone();
+            match drag.grip {
+                Grip::Body => content.shift(drag.by),
+                Grip::Corner(corner) => {
+                    // The content does not know about the clip's motion.
+                    let offset = clip.offset_at(frame);
+                    let fixed = opposite(found.rect, corner);
+                    let fixed = [fixed[0] - offset[0], fixed[1] - offset[1]];
+                    content.stretch(fixed, drag.grow);
+                }
+            }
+            let clip = found.clip.clone();
+            Some(Edit::SetContent { clip, content })
+        };
+        drag.boxes.iter().filter_map(change).collect()
+    }
+
+    /// Ends the drag and says how to name its step. Ask for [`Self::edits`] first.
+    pub fn release(&mut self, selected: &mut BTreeSet<String>) -> &'static str {
+        let Some(drag) = self.drag.take() else {
+            return "";
+        };
+        if !drag.moved {
+            if let Some(alone) = drag.alone {
+                *selected = [alone].into();
+            }
+            return "";
+        }
+        // Until the new frame is drawn, the outlines stay where the drag left them.
+        for found in &mut self.boxes {
+            if let Some(start) = drag.boxes.iter().find(|b| b.clip == found.clip) {
+                found.rect = drag.place(start.rect);
+            }
+        }
+        match drag.grip {
+            Grip::Body => "Di chuyển phần tử",
+            Grip::Corner(_) => "Đổi cỡ phần tử",
+        }
+    }
+}
+
+/// `mm:ss`.
+pub fn minutes(frame: u32, fps: u32) -> String {
+    let seconds = frame / fps.max(1);
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The corner across from one.
+fn opposite([x, y, width, height]: [f32; 4], corner: [usize; 2]) -> [f32; 2] {
+    [
+        x + width * (1 - corner[0]) as f32,
+        y + height * (1 - corner[1]) as f32,
+    ]
+}
+
+/// The corner of a rectangle within reach of a point.
+fn corner_at([left, top, width, height]: [f32; 4], x: f32, y: f32) -> Option<[usize; 2]> {
+    let corners = [[1, 1], [0, 0], [1, 0], [0, 1]];
+    corners.into_iter().find(|[right, down]| {
+        let across = x - (left + width * *right as f32);
+        let along = y - (top + height * *down as f32);
+        across.abs() <= REACH && along.abs() <= REACH
+    })
+}
+
+fn union(boxes: &[ClipBox]) -> Option<[f32; 4]> {
+    let mut rects = boxes.iter().map(|b| b.rect);
+    let first = rects.next()?;
+    Some(rects.fold(first, |a, b| {
+        let (left, top) = (a[0].min(b[0]), a[1].min(b[1]));
+        let right = (a[0] + a[2]).max(b[0] + b[2]);
+        let bottom = (a[1] + a[3]).max(b[1] + b[3]);
+        [left, top, right - left, bottom - top]
+    }))
+}
+
+/// How much further the nearest of `edges` has to go to reach an edge or the middle of the
+/// frame, and that line.
+fn snap(edges: &[f32], size: f32, near: f32) -> (f32, Option<f32>) {
+    let lines = [size / 2.0, 0.0, size];
+    let pairs = edges
+        .iter()
+        .flat_map(|edge| lines.map(|line| (line - edge, line)));
+    let best = pairs
+        .filter(|(by, _)| by.abs() < near)
+        .min_by(|a, b| a.0.abs().total_cmp(&b.0.abs()));
+    best.map_or((0.0, None), |(by, line)| (by, Some(line)))
+}
+
+#[cfg(test)]
+mod tests {
+    use emotion_project::{Clip, Track};
+
+    use super::*;
+
+    const FRAME: u32 = 10;
+
+    /// A glow under a rectangle under a title, at one point per pixel.
+    fn scene() -> (Canvas, Project) {
+        let clip = |id: &str, content: Content| Clip {
+            id: id.into(),
+            track: "track-1".into(),
+            label: id.into(),
+            start: 0,
+            duration: 100,
+            content,
+            motion: [[40.0, 0.0]; 2],
+            fade: [0, 0],
+        };
+        let fill = || String::from("#fff");
+        let mut project = Project::new("test");
+        project.clips = vec![
+            clip(
+                "glow",
+                Content::Glow {
+                    x: 960.0,
+                    y: 540.0,
+                    radius: 500.0,
+                    color: fill(),
+                },
+            ),
+            clip(
+                "rect",
+                Content::Rect {
+                    x: 200.0,
+                    y: 200.0,
+                    width: 400.0,
+                    height: 200.0,
+                    radius: 0.0,
+                    fill: fill(),
+                },
+            ),
+            clip(
+                "text",
+                Content::Text {
+                    x: 400.0,
+                    y: 320.0,
+                    size: 50.0,
+                    fill: fill(),
+                    text: "Hi".into(),
+                },
+            ),
+        ];
+        let found = |clip: &str, rect| ClipBox {
+            clip: clip.into(),
+            rect,
+        };
+        let mut canvas = Canvas::new(Look::default());
+        canvas.boxes = vec![
+            found("glow", [500.0, 40.0, 1000.0, 1000.0]),
+            found("rect", [240.0, 200.0, 400.0, 200.0]),
+            found("text", [390.0, 280.0, 100.0, 50.0]),
+        ];
+        canvas.fit.set(Fit {
+            zoom: 1.0,
+            size: [1920.0, 1080.0],
+            ..Fit::default()
+        });
+        (canvas, project)
+    }
+
+    fn ids<const N: usize>(ids: [&str; N]) -> BTreeSet<String> {
+        ids.into_iter().map(String::from).collect()
+    }
+
+    /// Applies the edits and returns what became of a clip.
+    fn after(canvas: &Canvas, project: &Project, clip: &str) -> Content {
+        let mut project = project.clone();
+        for edit in canvas.edits(FRAME, &project.clone()) {
+            project.apply(edit).unwrap();
+        }
+        project.clip(clip).unwrap().content.clone()
+    }
+
+    #[test]
+    fn the_picture_fills_the_stage_at_every_ratio() {
+        for size in Size::ALL {
+            let fit = Fit::new([400.0, 300.0], size, 10.0);
+            let [width, height] = fit.size.map(|s| s * fit.zoom);
+            assert!(width <= 380.01 && height <= 280.01);
+            assert!((width - 380.0).abs() < 0.01 || (height - 280.0).abs() < 0.01);
+            let middle = fit.pixel(200.0, 150.0);
+            assert!((middle[0] - fit.size[0] / 2.0).abs() < 0.01);
+            assert!((middle[1] - fit.size[1] / 2.0).abs() < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_click_selects_what_is_on_top() {
+        let (mut canvas, project) = scene();
+        let mut selected = BTreeSet::new();
+        let mut click = |x, y, add| {
+            canvas.press(x, y, add, &mut selected, &project);
+            canvas.release(&mut selected);
+            selected.clone()
+        };
+        assert_eq!(click(400.0, 300.0, false), ids(["text"]));
+        assert_eq!(click(300.0, 220.0, false), ids(["rect"]));
+        // Below the title again: a click goes to the top even inside the selected rectangle.
+        assert_eq!(click(400.0, 300.0, false), ids(["text"]));
+        assert_eq!(click(300.0, 220.0, true), ids(["rect", "text"]));
+        assert_eq!(click(300.0, 220.0, true), ids(["text"]));
+        assert_eq!(click(1000.0, 500.0, false), ids(["glow"]));
+        // Inside the glow's box, outside its circle.
+        assert_eq!(click(1490.0, 50.0, false), ids([]));
+    }
+
+    #[test]
+    fn locked_elements_are_passed_through() {
+        let (mut canvas, mut project) = scene();
+        project.tracks.push(Track {
+            id: "top".into(),
+            locked: true,
+            ..Track::default()
+        });
+        project.clips[2].track = "top".into();
+        let mut selected = BTreeSet::new();
+        canvas.press(400.0, 300.0, false, &mut selected, &project);
+        assert_eq!(selected, ids(["rect"]));
+        // Selected on the timeline, it still does not move.
+        let mut selected = ids(["text"]);
+        assert_eq!(canvas.stretchable(&selected, &project), None);
+        canvas.press(400.0, 300.0, true, &mut selected, &project);
+        canvas.drag_to(500.0, 300.0, false, false, &project);
+        assert_eq!(after(&canvas, &project, "text"), project.clips[2].content);
+    }
+
+    #[test]
+    fn a_drag_moves_the_whole_selection_even_from_below() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["rect", "glow"]);
+        // The title is on top here, but the selected rectangle is held.
+        canvas.press(400.0, 300.0, false, &mut selected, &project);
+        canvas.drag_to(430.4, 290.0, false, false, &project);
+        assert_eq!(selected, ids(["rect", "glow"]));
+        assert_eq!(canvas.edits(FRAME, &project).len(), 2);
+        let Content::Rect { x, y, .. } = after(&canvas, &project, "rect") else {
+            unreachable!()
+        };
+        assert_eq!([x, y], [230.0, 190.0]);
+        assert_eq!(canvas.release(&mut selected), "Di chuyển phần tử");
+        assert_eq!(canvas.find("rect"), Some([270.0, 190.0, 400.0, 200.0]));
+    }
+
+    #[test]
+    fn moving_snaps_to_the_middle_of_the_frame() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["text"]);
+        canvas.press(400.0, 300.0, false, &mut selected, &project);
+        // Its middle is at 440; 516 would bring it to 956.
+        canvas.drag_to(916.0, 300.0, true, false, &project);
+        assert_eq!(canvas.drag.as_ref().unwrap().snapped, [Some(960.0), None]);
+        let Content::Text { x, .. } = after(&canvas, &project, "text") else {
+            unreachable!()
+        };
+        assert_eq!(x, 920.0);
+        canvas.drag_to(916.0, 300.0, false, false, &project);
+        assert_eq!(canvas.drag.as_ref().unwrap().snapped, [None, None]);
+    }
+
+    #[test]
+    fn a_corner_stretches_away_from_the_opposite_one() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["rect"]);
+        // The top left corner, 100 to the left and 50 up.
+        canvas.press(242.0, 201.0, false, &mut selected, &project);
+        canvas.drag_to(142.0, 151.0, false, false, &project);
+        let Content::Rect {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } = after(&canvas, &project, "rect")
+        else {
+            unreachable!()
+        };
+        assert_eq!([x, y, width, height], [100.0, 150.0, 500.0, 250.0]);
+        let outline = canvas.outlines(&selected).next().unwrap().1;
+        assert_eq!(outline, [140.0, 150.0, 500.0, 250.0]);
+        // Past the opposite corner it stops at the least size.
+        canvas.drag_to(2000.0, 2000.0, false, false, &project);
+        let Content::Rect { width, height, .. } = after(&canvas, &project, "rect") else {
+            unreachable!()
+        };
+        assert_eq!([width, height], [LEAST, LEAST]);
+    }
+
+    #[test]
+    fn text_grows_evenly() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["text"]);
+        canvas.press(490.0, 330.0, false, &mut selected, &project);
+        canvas.drag_to(590.0, 380.0, true, false, &project);
+        assert_eq!(
+            after(&canvas, &project, "text").font_size(),
+            Some(100.0),
+            "twice the diagonal"
+        );
+        let outline = canvas.outlines(&selected).next().unwrap().1;
+        assert_eq!(outline, [390.0, 280.0, 200.0, 100.0]);
+    }
+}

@@ -7,11 +7,12 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use emotion_project::Project;
-use fframes::{Previewer, RenderOptions};
+use fframes::{Previewer, RenderOptions, Video, usvgr};
 use fframes_skia_renderer::SkiaFrameRenderer;
 use fframes_skia_renderer::metal::SkiaMetalCtx;
 
-use crate::{Composition, Error, HEIGHT, WIDTH, media};
+use crate::composition::{CLIP_ID, with_composition};
+use crate::{Error, gpu, media};
 
 /// One rendered frame, as packed BGRA in sRGB.
 pub struct PreviewFrame {
@@ -21,6 +22,23 @@ pub struct PreviewFrame {
     pub bgra: Vec<u8>,
     /// Time the worker spent on it, pixel copy included.
     pub cost: Duration,
+}
+
+/// What the engine shows.
+pub struct Shown {
+    pub picture: PreviewFrame,
+    /// Where the clips are, in drawing order. Only while paused, when the user can point at them.
+    pub boxes: Option<Vec<ClipBox>>,
+    /// The [`PreviewEngine::revision`] it was drawn from.
+    pub revision: u64,
+}
+
+/// Where a clip is in a frame, in composition pixels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipBox {
+    pub clip: String,
+    /// Left, top, width and height.
+    pub rect: [f32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,11 +85,13 @@ pub struct PreviewStats {
 
 struct State {
     project: Arc<Project>,
-    /// Counts project changes, so the worker knows when to start over.
+    /// Counts changes to the project and the scale, so the worker knows when to start over.
     revision: u64,
     transport: Transport,
     /// The part playback loops over. `None` is the whole video.
     region: Option<Range<u32>>,
+    /// Size of the picture against the composition.
+    scale: f64,
     stats: PreviewStats,
     error: Option<String>,
     quit: bool,
@@ -126,13 +146,18 @@ pub struct PreviewEngine {
 
 impl PreviewEngine {
     /// Starts the worker. `show` gets every rendered frame, on the worker thread.
-    pub fn spawn(project: Arc<Project>, show: impl FnMut(PreviewFrame) + Send + 'static) -> Self {
+    pub fn spawn(
+        project: Arc<Project>,
+        scale: f64,
+        show: impl FnMut(Shown) + Send + 'static,
+    ) -> Self {
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
                 project,
                 revision: 0,
                 transport: Transport::Paused { frame: 0 },
                 region: None,
+                scale,
                 stats: PreviewStats::default(),
                 error: None,
                 quit: false,
@@ -159,6 +184,19 @@ impl PreviewEngine {
     pub fn set_project(&self, project: Arc<Project>) {
         self.shared.update(|s| {
             s.project = project;
+            s.revision += 1;
+        });
+    }
+
+    /// Grows with every change to what is drawn, so frames can be told from older ones.
+    pub fn revision(&self) -> u64 {
+        self.shared.lock().revision
+    }
+
+    /// Draws at another size, 1 being the composition's. Smaller is faster.
+    pub fn set_scale(&self, scale: f64) {
+        self.shared.update(|s| {
+            s.scale = scale;
             s.revision += 1;
         });
     }
@@ -244,44 +282,61 @@ impl Drop for PreviewEngine {
 
 /// What the worker does next.
 enum Next {
-    /// `playing` is whether the frame counts as normal playback.
     Draw {
         frame: u32,
-        playing: bool,
+        /// Not moving, so the user can point at what is in the frame.
+        still: bool,
+        /// Whether the frame counts as normal playback.
+        counted: bool,
     },
     Reload,
     Quit,
 }
 
-fn run(shared: &Shared, mut show: impl FnMut(PreviewFrame)) -> Result<(), Error> {
+fn run(shared: &Shared, mut show: impl FnMut(Shown)) -> Result<(), Error> {
     let mut draw = FrameRender::new()?;
     loop {
-        let (project, revision) = {
+        let (project, scale, revision) = {
             let state = shared.lock();
-            (state.project.clone(), state.revision)
+            (state.project.clone(), state.scale, state.revision)
         };
-        let next = draw.with_project(&project, |render| {
-            let mut last: Option<(u32, bool)> = None;
+        let next = draw.with_project(&project, scale, |frames| {
+            let mut shown: Option<(u32, bool)> = None;
+            let mut before: Option<u32> = None;
             loop {
-                let (frame, playing) = match wait(shared, revision, last.map(|(frame, _)| frame)) {
-                    Next::Draw { frame, playing } => (frame, playing),
+                let (frame, still, counted) = match wait(shared, revision, shown) {
+                    Next::Draw {
+                        frame,
+                        still,
+                        counted,
+                    } => (frame, still, counted),
                     other => return Ok(other),
                 };
-                let picture = render(frame)?;
+                let picture = frames.render(frame)?;
                 let cost = picture.cost;
-                show(picture);
+                let boxes = if still {
+                    Some(frames.boxes(frame)?)
+                } else {
+                    None
+                };
+                show(Shown {
+                    picture,
+                    boxes,
+                    revision,
+                });
 
                 let mut state = shared.lock();
                 state.stats.last_cost = cost;
-                if playing {
+                if counted {
                     state.stats.played += 1;
-                    if let Some((before, true)) = last {
+                    if let Some(before) = before {
                         let length = state.span().end - state.span().start;
                         let step = (frame + length).saturating_sub(before) % length;
                         state.stats.dropped += u64::from(step.saturating_sub(1));
                     }
                 }
-                last = Some((frame, playing));
+                before = counted.then_some(frame);
+                shown = Some((frame, still));
             }
         })?;
         if matches!(next, Next::Quit) {
@@ -290,8 +345,9 @@ fn run(shared: &Shared, mut show: impl FnMut(PreviewFrame)) -> Result<(), Error>
     }
 }
 
-/// Sleeps until another frame than `shown` is due, the project changes or the engine stops.
-fn wait(shared: &Shared, revision: u64, shown: Option<u32>) -> Next {
+/// Sleeps until another frame than `shown` is due, the project changes or the engine stops. The
+/// frame playback stops at is drawn again, as a still one.
+fn wait(shared: &Shared, revision: u64, shown: Option<(u32, bool)>) -> Next {
     let mut state = shared.lock();
     loop {
         if state.quit {
@@ -302,12 +358,12 @@ fn wait(shared: &Shared, revision: u64, shown: Option<u32>) -> Next {
         }
         let playing = matches!(state.transport, Transport::Playing { .. });
         let frame = state.frame();
-        if Some(frame) != shown {
-            // Other speeds skip frames on purpose, so they are not counted.
-            let counted = matches!(state.transport, Transport::Playing { rate: 1.0, .. });
+        if shown.is_none_or(|(at, still)| at != frame || (!playing && !still)) {
             return Next::Draw {
                 frame,
-                playing: counted,
+                still: !playing,
+                // Other speeds skip frames on purpose, so they are not counted.
+                counted: matches!(state.transport, Transport::Playing { rate: 1.0, .. }),
             };
         }
         state = if playing {
@@ -333,46 +389,89 @@ pub struct FrameRender {
 
 impl FrameRender {
     pub fn new() -> Result<Self, Error> {
-        Ok(Self {
-            gpu: SkiaMetalCtx::new(WIDTH, HEIGHT)?,
-        })
+        Ok(Self { gpu: gpu()? })
     }
 
-    /// Prepares `project` and lends `f` a function that renders its frames.
+    /// Prepares `project` and lends `f` its frames, drawn at `scale`.
     pub fn with_project<T>(
         &mut self,
         project: &Arc<Project>,
-        f: impl FnOnce(&mut dyn FnMut(u32) -> Result<PreviewFrame, Error>) -> Result<T, Error>,
+        scale: f64,
+        f: impl FnOnce(&mut dyn Frames) -> Result<T, Error>,
     ) -> Result<T, Error> {
         let media = media();
-        let video = Composition::<WIDTH, HEIGHT>::new(project.clone());
         let options = RenderOptions {
             media: Some(&media),
             override_fps: Some(project.fps as usize),
+            scale_resolution: scale,
             ..Default::default()
         };
-        let mut previewer = Previewer::new(&video, &options)?;
-        let mut renderer = SkiaFrameRenderer::new(&self.gpu);
-        f(&mut |frame| {
-            let started = Instant::now();
-            let picture = previewer.render(frame as usize, &mut renderer)?;
-            let mut bgra = picture.pixels;
-            for pixel in bgra.as_chunks_mut::<4>().0 {
-                pixel.swap(0, 2);
-            }
-            Ok(PreviewFrame {
-                frame,
-                width: picture.width,
-                height: picture.height,
-                bgra,
-                cost: started.elapsed(),
-            })
+        with_composition!(project.clone(), video => f(&mut Drawing {
+            previewer: Previewer::new(&video, &options)?,
+            renderer: SkiaFrameRenderer::new(&self.gpu),
+        }))
+    }
+}
+
+/// The frames of one project.
+pub trait Frames {
+    fn render(&mut self, frame: u32) -> Result<PreviewFrame, Error>;
+
+    /// Where the clips are in a frame, in drawing order.
+    fn boxes(&mut self, frame: u32) -> Result<Vec<ClipBox>, Error>;
+}
+
+struct Drawing<'a, 'media, V: Video> {
+    previewer: Previewer<'a, 'media, V>,
+    renderer: SkiaFrameRenderer<'a, SkiaMetalCtx>,
+}
+
+impl<'a, 'media: 'a, V: Video> Frames for Drawing<'a, 'media, V> {
+    fn render(&mut self, frame: u32) -> Result<PreviewFrame, Error> {
+        let started = Instant::now();
+        let picture = self.previewer.render(frame as usize, &mut self.renderer)?;
+        let mut bgra = picture.pixels;
+        for pixel in bgra.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        Ok(PreviewFrame {
+            frame,
+            width: picture.width,
+            height: picture.height,
+            bgra,
+            cost: started.elapsed(),
         })
+    }
+
+    fn boxes(&mut self, frame: u32) -> Result<Vec<ClipBox>, Error> {
+        let mut boxes = Vec::new();
+        find_clips(self.previewer.svg_tree(frame as usize)?.root(), &mut boxes);
+        Ok(boxes)
+    }
+}
+
+fn find_clips(group: &usvgr::Group, boxes: &mut Vec<ClipBox>) {
+    for node in group.children() {
+        let usvgr::Node::Group(child) = node else {
+            continue;
+        };
+        match child.id().strip_prefix(CLIP_ID) {
+            Some(clip) => {
+                let rect = child.abs_bounding_box();
+                boxes.push(ClipBox {
+                    clip: clip.into(),
+                    rect: [rect.x(), rect.y(), rect.width(), rect.height()],
+                });
+            }
+            None => find_clips(child, boxes),
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use emotion_project::{Content, Edit, Size};
+
     use super::*;
 
     fn playing(from: u32, since: Instant, rate: f64) -> Transport {
@@ -416,10 +515,56 @@ mod tests {
             revision: 0,
             transport: Transport::Paused { frame: 10_000 },
             region: None,
+            scale: 1.0,
             stats: PreviewStats::default(),
             error: None,
             quit: false,
         };
         assert_eq!(state.frame(), 299);
+    }
+    #[test]
+    fn boxes_follow_the_clips_at_every_size_and_scale() {
+        let mut project = Project::demo();
+        let mut draw = FrameRender::new().unwrap();
+        for size in Size::ALL {
+            project.apply(Edit::SetSize { size }).unwrap();
+            let [width, height] = size.pixels();
+            for scale in [1.0, 0.5] {
+                let project = Arc::new(project.clone());
+                let (picture, boxes) = draw
+                    .with_project(&project, scale, |f| Ok((f.render(75)?, f.boxes(75)?)))
+                    .unwrap();
+                // fframes rounds to even sizes.
+                for (side, full) in [(picture.width, width), (picture.height, height)] {
+                    assert!((f64::from(side) - f64::from(full) * scale).abs() <= 1.0);
+                }
+
+                let order: Vec<&str> = boxes.iter().map(|b| b.clip.as_str()).collect();
+                let drawn: Vec<&str> = project.visible_at(75).map(|c| c.id.as_str()).collect();
+                assert_eq!(order, drawn);
+                let find = |id: &str| boxes.iter().find(|b| b.clip == id).unwrap().rect;
+
+                // A rectangle is where the document says.
+                let clip = project.clip("tile-10").unwrap();
+                let [dx, dy] = clip.offset_at(75);
+                let Content::Rect {
+                    x,
+                    y,
+                    width: w,
+                    height: h,
+                    ..
+                } = clip.content
+                else {
+                    unreachable!()
+                };
+                for (a, b) in find("tile-10").into_iter().zip([x + dx, y + dy, w, h]) {
+                    assert!((a - b).abs() < 0.1, "{a} {b}");
+                }
+                // Text is set around its middle.
+                let [x, _, w, h] = find("title");
+                assert!((x + w / 2.0 - width as f32 / 2.0).abs() < 1.0);
+                assert!(w > 900.0 && h > 100.0, "{w} {h}");
+            }
+        }
     }
 }

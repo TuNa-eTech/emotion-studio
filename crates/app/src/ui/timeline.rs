@@ -23,8 +23,6 @@ const PAD: f32 = 4.0;
 /// Height of a clip's name band.
 const BAND: f32 = 16.0;
 const CLIP: f32 = TRACK - 2.0 * PAD;
-/// Width of a 16:9 picture below the band.
-const PICTURE: f32 = (CLIP - BAND) * 16.0 / 9.0;
 /// How far the pointer goes before a press becomes a drag.
 const CLICK: f32 = 3.0;
 
@@ -386,14 +384,17 @@ fn draw_clip(
     k: &Kit,
 ) -> El {
     let key = clip.id.as_str();
+    // Below the band, in the shape of the video.
+    let [across, down] = s.history.project().size.pixels().map(|side| side as f32);
+    let picture_width = (CLIP - BAND) * across / down;
     // Only the pictures in view: a long clip zoomed in would have hundreds.
-    let first = (-left / PICTURE).floor().max(0.0) as usize;
-    let last = ((lane - left).min(width) / PICTURE).ceil().max(0.0) as usize;
+    let first = (-left / picture_width).floor().max(0.0) as usize;
+    let last = ((lane - left).min(width) / picture_width).ceil().max(0.0) as usize;
     let strip = s.pictures.get(key).map(|picture| {
         (first..last).map(move |i| {
             el().key(format!("{key}-{i}"))
-                .absolute(i as f32 * PICTURE, BAND)
-                .size(PICTURE, CLIP - BAND)
+                .absolute(i as f32 * picture_width, BAND)
+                .size(picture_width, CLIP - BAND)
                 .pixels(picture)
         })
     });

@@ -2,7 +2,8 @@ use std::time::SystemTime;
 
 use emotion_library::Entry;
 use rune::{
-    El, Key, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text, text_input,
+    El, Key, PopupAnchor, PopupItem, PopupMenu, ScrollSpec, SurfaceFit, Tx, col, el, row, text,
+    text_input,
 };
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, TextInput, glyphs,
@@ -125,7 +126,7 @@ fn project(s: &Studio, entry: &Entry, pinned: bool, k: &Kit) -> El {
         .fill(STAGE)
         .a11y_hidden();
     let thumbnail = match s.projects.thumbnail(&id) {
-        Some(pixels) => thumbnail.child(el().w_full().h_full().pixels(pixels)),
+        Some(pixels) => thumbnail.child(el().w_full().h_full().pixels_fit(pixels, SurfaceFit::Fit)),
         None => thumbnail,
     };
     let more = format!("more-{id}");

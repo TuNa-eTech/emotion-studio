@@ -4,12 +4,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
-use emotion_project::{Clip, Project};
+use emotion_project::{Clip, Project, Size};
 use rune::Waker;
 use rune::image::Pixels;
 
 /// Clips to draw on a background, each with its look.
 struct Job {
+    size: Size,
     background: String,
     clips: Vec<(String, Clip)>,
 }
@@ -70,7 +71,10 @@ impl Pictures {
         self.looks = project
             .clips
             .iter()
-            .map(|c| (c.id.clone(), emotion_render::look(c, &project.background)))
+            .map(|c| {
+                let look = emotion_render::look(c, project.size, &project.background);
+                (c.id.clone(), look)
+            })
             .collect();
         let used: HashSet<&String> = self.looks.values().collect();
         self.ready.retain(|look, _| used.contains(look));
@@ -86,7 +90,11 @@ impl Pictures {
         }
         if !clips.is_empty() {
             let background = project.background.clone();
-            let _ = self.jobs.send(Job { background, clips });
+            let _ = self.jobs.send(Job {
+                size: project.size,
+                background,
+                clips,
+            });
             // A snapshot waits for its pictures.
             if rune::is_headless()
                 && let Ok(pictures) = self.done.recv_timeout(Duration::from_secs(30))
@@ -119,7 +127,7 @@ impl Pictures {
 
 fn draw(job: Job) -> Vec<(String, Pixels)> {
     let (looks, clips): (Vec<_>, Vec<_>) = job.clips.into_iter().unzip();
-    match emotion_render::clip_pictures(&job.background, &clips) {
+    match emotion_render::clip_pictures(job.size, &job.background, &clips) {
         Ok(pictures) => {
             let pixels = pictures
                 .into_iter()

@@ -6,8 +6,11 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 ## Làm được gì
 
-- Xem trước composition 1080p ngay trong cửa sổ, phát lặp.
-- Kéo trên thước thời gian để tua.
+- Xem trước ngay trong cửa sổ hoặc toàn màn hình, phát lặp. Kéo trên thước thời gian hay thanh tua để tua.
+- Đổi tỉ lệ khung: 16:9, 9:16, 1:1, 4:5. Phần tử giữ nguyên khoảng cách tới tâm khung.
+- Sửa ngay trên hình khi đang dừng: bấm để chọn, kéo để di chuyển, kéo góc để đổi cỡ, bấm đúp vào chữ để sửa. Thanh nhỏ cạnh phần tử đổi màu và cỡ chữ. Phần tử trên track đã khóa thì bấm xuyên qua.
+- Lưới và vùng an toàn của TikTok, Reels, Shorts, trong nút `⋯`.
+- Xuất MP4 ở 720p, 1080p hoặc 4K, có tiến độ và nút hủy. File chỉ xuất hiện khi đã xong.
 - Dựng trên timeline: clip có tên và ảnh thu nhỏ; kéo một hay nhiều clip, cắt mép, cắt đôi, nhân bản, xóa, đóng khoảng trống. Chuột phải lên clip, track hay thước để mở menu.
 - Bật tắt bắt dính và dồn clip. Ẩn, tắt tiếng, khóa, đổi tên, thêm và xóa track.
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
@@ -15,7 +18,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Hoàn tác và làm lại từng bước.
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có: âm thanh, nhập media, nút xuất video trong app. Panel Chat và Media mới chỉ có khung trống, và dự án mới tạo chưa có cách thêm clip.
+Chưa có: âm thanh, nhập media. Panel Chat và Media mới chỉ có khung trống, và dự án mới tạo chưa có cách thêm clip.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -49,7 +52,9 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 | `I` `O` | Đặt đầu và cuối vùng phát lặp |
 | `S` | Cắt clip đang chọn tại vạch phát; không chọn gì thì cắt mọi clip dưới vạch |
 | `V` `B` | Công cụ chọn, công cụ cắt |
-| `N` | Bật tắt bắt dính. Giữ `⌥` khi kéo để tạm bỏ qua |
+| `F` | Toàn màn hình, `Esc` để thoát |
+| `N` | Bật tắt bắt dính, cả trên timeline và trên hình. Giữ `⌥` khi kéo để tạm bỏ qua |
+| `⇧` khi kéo góc | Giữ tỉ lệ của hình khối |
 | `Z` | Phóng tới clip đang chọn |
 | `⌫` | Xóa clip đang chọn |
 | `⌘A` `⌘D` | Chọn hết, nhân bản |
@@ -65,16 +70,16 @@ Mỗi lần push, GitHub Actions build bản tối ưu trên macOS và đóng g�
 cargo measure
 ```
 
-Lệnh này đo thời gian vẽ khung hình, xuất dự án mẫu ra `out/demo.mp4`, rồi so hình xem trước với file vừa xuất.
+Lệnh này đo thời gian vẽ khung hình, xuất dự án mẫu ở cả 4 tỉ lệ ra `out/demo-*.mp4`, rồi so hình xem trước với từng file.
 
 Kết quả trên Apple M1, 1080p, 30 fps:
 
 | Phép đo | Kết quả |
 | --- | --- |
-| Vẽ một khung hình | trung vị 2,7 ms, 95% dưới 4,1 ms |
-| Tua nhảy | trung vị 2,7 ms, chậm nhất 4,4 ms |
-| Xuất 300 khung hình | 1,8 giây |
-| Xem trước so với file xuất | 13/13 khung hình lấy mẫu khớp số thứ tự |
+| Vẽ một khung hình | trung vị 2,5 ms, 95% dưới 2,9 ms |
+| Tua nhảy | trung vị 2,5 ms, chậm nhất 3,7 ms |
+| Xuất 300 khung hình | 1,1 đến 1,9 giây, tùy tỉ lệ |
+| Xem trước so với file xuất | 13/13 khung hình lấy mẫu khớp số thứ tự, ở cả 4 tỉ lệ |
 | Phát 8 giây trong cửa sổ app | bỏ 0 đến 2 khung hình trên khoảng 240 |
 
 Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả rồi thoát. `cargo pacing` đo tương tự cho timeline 200 clip khi cuộn, zoom và kéo.
@@ -92,4 +97,4 @@ Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [C
 
 ## Giấy phép bên thứ ba
 
-Font DM Sans đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/DMSans-OFL.txt).
+Font Inter đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/Inter-OFL.txt).

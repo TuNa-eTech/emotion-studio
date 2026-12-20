@@ -5,6 +5,34 @@ use fframes::{AudioMap, Duration, FFramesContext, Frame, Svgr, Transform, Video,
 
 use crate::FONT;
 
+/// Before the id of a clip's group in the picture.
+pub(crate) const CLIP_ID: &str = "clip:";
+
+/// Runs an expression with the composition of a project's size. The sizes are spelled out here
+/// once, because fframes needs each of them at compile time.
+macro_rules! with_composition {
+    ($project:expr, $video:ident => $body:expr) => {{
+        use emotion_project::Size;
+        const fn side(size: Size, axis: usize) -> usize {
+            size.pixels()[axis] as usize
+        }
+        macro_rules! of {
+            ($size:path) => {{
+                let $video =
+                    $crate::Composition::<{ side($size, 0) }, { side($size, 1) }>::new($project);
+                $body
+            }};
+        }
+        match $project.size {
+            Size::Landscape => of!(Size::Landscape),
+            Size::Portrait => of!(Size::Portrait),
+            Size::Square => of!(Size::Square),
+            Size::Feed => of!(Size::Feed),
+        }
+    }};
+}
+pub(crate) use with_composition;
+
 /// Interprets a project document as an fframes video. The size is part of the type because
 /// fframes takes it from associated constants.
 #[derive(Debug)]
@@ -52,7 +80,8 @@ fn draw_clip(clip: &Clip, frame: u32) -> Svgr<'_> {
     let [dx, dy] = clip.offset_at(frame);
     let content = draw_content(clip, frame);
     svgr!(
-        <g transform={Transform::translate(dx, dy)} opacity={clip.opacity_at(frame)}>
+        <g id={format!("{CLIP_ID}{}", clip.id)} transform={Transform::translate(dx, dy)}
+           opacity={clip.opacity_at(frame)}>
             {content}
         </g>
     )

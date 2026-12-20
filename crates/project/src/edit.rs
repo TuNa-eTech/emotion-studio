@@ -1,6 +1,6 @@
 //! Every change to a document is an [`Edit`]: the user's and, later, the agent's.
 
-use crate::{Clip, Content, Project, Track};
+use crate::{Clip, Content, Project, Size, Track};
 
 /// Where a clip moves or is trimmed to.
 #[derive(Clone, Debug, PartialEq)]
@@ -14,6 +14,11 @@ pub struct Placement {
 pub enum Edit {
     Rename {
         title: String,
+    },
+    /// Changes the aspect ratio. Everything keeps its distance to the middle of the frame, so
+    /// going back to the old ratio restores the picture.
+    SetSize {
+        size: Size,
     },
     /// Moves or trims a clip.
     Place {
@@ -74,6 +79,14 @@ impl Project {
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
         match edit {
             Edit::Rename { title } => self.title = title,
+            Edit::SetSize { size } => {
+                let (old, new) = (self.size.pixels(), size.pixels());
+                let by = [0, 1].map(|i| (new[i] as f32 - old[i] as f32) / 2.0);
+                for clip in &mut self.clips {
+                    clip.content.shift(by);
+                }
+                self.size = size;
+            }
             Edit::Place { clip, to } => {
                 let index = self.editable_clip(&clip)?;
                 self.editable_track(&to.track)?;

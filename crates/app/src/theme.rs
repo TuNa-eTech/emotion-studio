@@ -9,6 +9,13 @@ pub const CARD_RADIUS: f32 = 20.0;
 /// Behind the picture, in both themes, so nothing competes with the frame.
 pub const STAGE: Color = Color::BLACK;
 
+const ACCENT_ON_DARK: u32 = 0x4fc7b5;
+
+/// Outlines over the picture, in both themes: bright, as pictures here are mostly dark.
+pub fn on_stage() -> Color {
+    Color::srgb(ACCENT_ON_DARK)
+}
+
 /// The user's choice in the settings menu.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Theme {
@@ -51,7 +58,7 @@ impl From<Theme> for ColorScheme {
 /// `c.bg_base` is a card, `c.page` the paper around the cards.
 pub fn kit(dark: bool) -> Kit {
     let (page, bg, fg, muted, accent) = if dark {
-        (0x141312, 0x1e1d1b, 0xf3f0ea, 0xaaa499, 0x4fc7b5)
+        (0x141312, 0x1e1d1b, 0xf3f0ea, 0xaaa499, ACCENT_ON_DARK)
     } else {
         (0xf0ede6, 0xfffefb, 0x1f1c18, 0x6a645b, 0x0b7567)
     };

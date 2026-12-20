@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use emotion_project::{Clip, Project, Track};
+use emotion_project::{Clip, Project, Size, Track};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
-use fframes_skia_renderer::metal::SkiaMetalCtx;
 
-use crate::{Composition, Error, HEIGHT, WIDTH, media};
+use crate::composition::with_composition;
+use crate::{Error, gpu, media};
 
-/// Size of a picture against the composition: 128 x 72 pixels.
-const SCALE: f64 = 1.0 / 15.0;
+/// Height of a picture in pixels. Its width follows the aspect ratio.
+const HEIGHT: f64 = 72.0;
 
 /// A small picture, as packed RGBA in sRGB.
 pub struct Picture {
@@ -18,13 +18,13 @@ pub struct Picture {
 }
 
 /// What [`clip_pictures`] draws of a clip: two clips with equal looks get equal pictures.
-pub fn look(clip: &Clip, background: &str) -> String {
+pub fn look(clip: &Clip, size: Size, background: &str) -> String {
     let middle = clip.offset_at(clip.start + clip.duration / 2);
-    format!("{background} {middle:?} {:?}", clip.content)
+    format!("{size:?} {background} {middle:?} {:?}", clip.content)
 }
 
 /// Draws each clip alone on `background`, as it is in its middle and without its fades.
-pub fn clip_pictures(background: &str, clips: &[Clip]) -> Result<Vec<Picture>, Error> {
+pub fn clip_pictures(size: Size, background: &str, clips: &[Clip]) -> Result<Vec<Picture>, Error> {
     if clips.is_empty() {
         return Ok(Vec::new());
     }
@@ -42,35 +42,37 @@ pub fn clip_pictures(background: &str, clips: &[Clip]) -> Result<Vec<Picture>, E
         fade: [0, 0],
         ..clip.clone()
     });
-    let project = Project {
+    let project = Arc::new(Project {
+        size,
         background: background.into(),
         duration: clips.len() as u32,
         clips: shown.collect(),
         tracks: vec![track.clone()],
         ..Project::new("pictures")
-    };
+    });
 
     let media = media();
     let options = RenderOptions {
         media: Some(&media),
         override_fps: Some(project.fps as usize),
-        scale_resolution: SCALE,
+        scale_resolution: HEIGHT / f64::from(size.pixels()[1]),
         ..Default::default()
     };
-    let video = Composition::<WIDTH, HEIGHT>::new(Arc::new(project));
-    let gpu = SkiaMetalCtx::new(WIDTH, HEIGHT)?;
+    let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
-    let mut previewer = Previewer::new(&video, &options)?;
-    (0..clips.len())
-        .map(|frame| {
-            let picture = previewer.render(frame, &mut renderer)?;
-            Ok(Picture {
-                width: picture.width,
-                height: picture.height,
-                rgba: picture.pixels,
+    with_composition!(project.clone(), video => {
+        let mut previewer = Previewer::new(&video, &options)?;
+        (0..clips.len())
+            .map(|frame| {
+                let picture = previewer.render(frame, &mut renderer)?;
+                Ok(Picture {
+                    width: picture.width,
+                    height: picture.height,
+                    rgba: picture.pixels,
+                })
             })
-        })
-        .collect()
+            .collect()
+    })
 }
 
 #[cfg(test)]
@@ -86,7 +88,7 @@ mod tests {
             .filter(|c| ["glow", "title", "subtitle"].contains(&c.id.as_str()))
             .cloned()
             .collect();
-        let pictures = clip_pictures(&project.background, &clips).unwrap();
+        let pictures = clip_pictures(project.size, &project.background, &clips).unwrap();
         assert_eq!(pictures.len(), 3);
         for picture in &pictures {
             assert_eq!((picture.width, picture.height), (128, 72));
@@ -96,5 +98,23 @@ mod tests {
         }
         assert!(pictures[0].rgba != pictures[1].rgba);
         assert!(pictures[1].rgba != pictures[2].rgba);
+    }
+
+    /// Letters a font does not have all look like the same empty box.
+    #[test]
+    fn vietnamese_letters_are_drawn() {
+        let title = Project::demo().clip("title").unwrap().clone();
+        let letters = ["ệ", "ộ", "ữ", "ằ", "ỷ", "Đ"].map(|letter| {
+            let mut clip = title.clone();
+            clip.content.set_text(letter);
+            clip.content.set_font_size(900.0);
+            clip
+        });
+        let pictures = clip_pictures(Size::Landscape, "#000", &letters).unwrap();
+        for (i, a) in pictures.iter().enumerate() {
+            for b in &pictures[i + 1..] {
+                assert!(a.rgba != b.rgba);
+            }
+        }
     }
 }

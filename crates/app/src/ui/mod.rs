@@ -1,11 +1,13 @@
 //! The window: a header over five zones. Each zone has its own file; this one places them.
 
 mod chat;
+mod export;
 mod header;
 mod icons;
 mod media;
 mod preview;
 mod sidebar;
+mod stage;
 mod timeline;
 mod toolbar;
 
@@ -21,16 +23,24 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     // zoom slider. Tab still reaches every control.
     cx.keyboard_focus_only();
     let k = theme::kit(s.theme.is_dark(cx.system_dark()));
-    let l = layout(cx.window_size(), &s.panels);
+    let window = cx.window_size();
+    s.canvas.see_window(cx.is_full_screen());
+    if s.canvas.is_full() {
+        return preview::full_screen(s, [window.0, window.1]);
+    }
+    let l = layout(window, &s.panels);
 
     let top = row()
         .key("top")
         .h(l.top)
         .child(chat::view(l.chat, &k))
         .child(handle(Panel::Chat, l.chat, &k))
-        .child(preview::view(s, l.preview, &k))
+        .child(preview::view(s, [l.preview, l.top], &k))
         .child(handle(Panel::Media, l.media, &k))
-        .child(media::view(l.media, &k));
+        .child(match s.exporter.open.is_some() && l.media.open {
+            true => export::view(s, l.media, &k),
+            false => media::view(l.media, &k),
+        });
     let content = col()
         .key("content")
         .w(l.content)

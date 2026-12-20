@@ -26,6 +26,14 @@ pub static NEXT: Icon = icon(
     "next-frame",
     r#"<path d="M12 3.5v9M4 3.8v8.4L9.5 8z" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
 );
+pub static EXPAND: Icon = icon(
+    "expand",
+    r#"<path d="M9.500 3H13v3.500M6.500 13H3V9.500M13 3L9 7M3 13l4-4" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static SHRINK: Icon = icon(
+    "shrink",
+    r#"<path d="M12.500 7H9V3.500M3.500 9H7v3.500M9 7l4-4M7 9l-4 4" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
 pub static SIDEBAR: Icon = icon(
     "sidebar",
     r#"<path d="M3.5 3h9A1.5 1.5 0 0 1 14 4.5v7a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7A1.5 1.5 0 0 1 3.5 3zM6.5 3v10" stroke="currentColor"/>"#,

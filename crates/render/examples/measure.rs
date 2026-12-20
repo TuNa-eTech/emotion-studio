@@ -10,8 +10,8 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use emotion_project::Project;
-use emotion_render::{FrameRender, export};
+use emotion_project::{Content, Edit, Project, Size};
+use emotion_render::{Export, FrameRender, Progress, Quality, export};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -26,20 +26,40 @@ fn main() -> Result<()> {
     report("seeking", &time_frames(&mut draw, &project, &jumps)?);
 
     let started = Instant::now();
-    draw.with_project(&project, |render| render(0))?;
+    draw.with_project(&project, 1.0, |frames| frames.render(0))?;
     println!("reload after an edit: {:.1} ms", ms(started.elapsed()));
 
-    let output = Path::new("out/demo.mp4");
     std::fs::create_dir_all("out")?;
-    let started = Instant::now();
-    export(project.clone(), output)?;
-    println!(
-        "export: {:.2} s for {} frames",
-        started.elapsed().as_secs_f64(),
-        project.duration
-    );
-
-    compare(&mut draw, &project, output)
+    let how = Export {
+        scale: 1.0,
+        quality: Quality::Best,
+    };
+    for size in Size::ALL {
+        let mut project = Project::demo();
+        project.apply(Edit::SetSize { size })?;
+        // The frame number has to be in view, or still parts look the same in every frame.
+        for clip in project.clips.iter_mut().filter(|c| c.id == "counter") {
+            clip.content = Content::FrameCounter {
+                x: 64.0,
+                y: size.pixels()[1] as f32 - 60.0,
+                size: 40.0,
+                fill: "#c7d2fe".into(),
+            };
+        }
+        let project = Arc::new(project);
+        let output = format!("out/demo-{}.mp4", size.name().replace(':', "x"));
+        let output = Path::new(&output);
+        let started = Instant::now();
+        export(&project, how, output, &Arc::new(Progress::default()))?;
+        println!(
+            "\n{}: exported {} frames in {:.2} s",
+            size.name(),
+            project.duration,
+            started.elapsed().as_secs_f64(),
+        );
+        compare(&mut draw, &project, output)?;
+    }
+    Ok(())
 }
 
 fn time_frames(
@@ -47,8 +67,9 @@ fn time_frames(
     project: &Arc<Project>,
     frames: &[u32],
 ) -> Result<Vec<Duration>> {
-    Ok(draw.with_project(project, |render| {
-        frames.iter().map(|&f| render(f).map(|p| p.cost)).collect()
+    Ok(draw.with_project(project, 1.0, |draw| {
+        let costs = frames.iter().map(|&f| draw.render(f).map(|p| p.cost));
+        costs.collect()
     })?)
 }
 
@@ -72,7 +93,9 @@ fn compare(draw: &mut FrameRender, project: &Arc<Project>, output: &Path) -> Res
     let mut off = 0;
     let mut worst = f64::INFINITY;
     for frame in (1..project.duration - 1).step_by(23) {
-        let preview = draw.with_project(project, |render| render(frame))?.bgra;
+        let preview = draw
+            .with_project(project, 1.0, |frames| frames.render(frame))?
+            .bgra;
         let mut scores = Vec::new();
         for candidate in [frame - 1, frame, frame + 1] {
             scores.push((psnr(&preview, &decode(output, candidate)?), candidate));

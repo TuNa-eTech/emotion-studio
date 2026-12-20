@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use emotion_project::{
-    Author, Clip, Content, Edit, EditError, Gesture, History, Placement, Project, Track,
+    Author, Clip, Content, Edit, EditError, Gesture, History, Placement, Project, Size, Track,
 };
 use proptest::prelude::*;
 
@@ -54,6 +54,27 @@ fn a_locked_track_refuses_edits_to_its_clips() {
 }
 
 #[test]
+fn a_new_size_keeps_everything_around_the_middle() {
+    let mut project = Project::demo();
+    for size in [Size::Portrait, Size::Square, Size::Feed, Size::Landscape] {
+        let before = project.clone();
+        project.apply(Edit::SetSize { size }).unwrap();
+        let title = |p: &Project| match p.clip("title").map(|c| c.content.clone()) {
+            Some(Content::Text { x, y, .. }) => [x, y],
+            _ => unreachable!(),
+        };
+        for axis in [0, 1] {
+            let middle = |p: &Project| p.size.pixels()[axis] as f32 / 2.0;
+            assert_eq!(
+                title(&before)[axis] - middle(&before),
+                title(&project)[axis] - middle(&project)
+            );
+        }
+    }
+    assert_eq!(project, Project::demo());
+}
+
+#[test]
 fn a_step_with_a_refused_edit_changes_nothing() {
     let mut history = History::new(Arc::new(Project::demo()));
     let edits = [
@@ -87,6 +108,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
     };
     prop_oneof![
         "[a-z]{1,6}".prop_map(|title| Edit::Rename { title }),
+        prop::sample::select(Size::ALL.to_vec()).prop_map(|size| Edit::SetSize { size }),
         (clip(), track(), 0u32..400, 0u32..200).prop_map(|(clip, track, start, duration)| {
             Edit::Place {
                 clip,

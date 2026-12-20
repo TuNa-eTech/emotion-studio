@@ -2,6 +2,9 @@
 
 mod actions;
 mod bench;
+mod canvas;
+mod canvas_actions;
+mod export;
 mod layout;
 mod pictures;
 mod projects;

@@ -5,6 +5,9 @@ features = []
 # Edits to function bodies in these files patch the running app; any other edit rebuilds and restarts.
 patch = [
     "src/actions.rs",
+    "src/canvas.rs",
+    "src/canvas_actions.rs",
+    "src/export.rs",
     "src/projects.rs",
     "src/studio.rs",
     "src/theme.rs",
@@ -14,6 +17,8 @@ patch = [
     "src/ui/sidebar.rs",
     "src/ui/chat.rs",
     "src/ui/preview.rs",
+    "src/ui/stage.rs",
+    "src/ui/export.rs",
     "src/ui/media.rs",
     "src/ui/timeline.rs",
     "src/ui/toolbar.rs",

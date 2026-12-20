@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát. Sidebar, lưu file, undo và timeline đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
+Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview và xuất video đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
 
 ## Ý tưởng đáng học
 
@@ -160,11 +160,11 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Sắp xếp, cắt, dồn, nhân bản và undo chạy đúng. Chưa dựng lại được demo từ dự án trống, vì tới giai đoạn 5 mới có cách thêm clip mới.
 - Độ dài video giờ luôn bằng điểm cuối của clip cuối cùng.
 
-## Giai đoạn 4: Preview và Xuất video (phần 3)
+## Giai đoạn 4: Preview và Xuất video (phần 3) (đã xong)
 
 **Preview**
 - Sân khấu đen, thanh tua mỏng, nút phát, `00:00 / 01:31`, toàn màn hình. Số liệu khung hình chuyển vào menu dành cho lập trình.
-- Menu `⋯`: tỉ lệ khung, chất lượng xem (đủ, 1/2, 1/4; file xuất luôn đủ nét), lưới, vùng an toàn của TikTok, Reels và Shorts.
+- Nút tỉ lệ khung nằm riêng. Menu `⋯`: chất lượng xem (đủ, 1/2, 1/4; file xuất luôn đủ nét), lưới, vùng an toàn của TikTok, Reels và Shorts.
 - Bấm vào phần tử để chọn, đồng bộ với timeline; kéo để di chuyển, kéo góc để đổi cỡ. `render` trả khung bao của từng clip để UI không phải tự đo chữ.
 - Nhấp đúp vào chữ để sửa; màu và cỡ chữ nằm trên một thanh nổi nhỏ.
 
@@ -172,6 +172,14 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Bảng trong cột phải: độ phân giải, chất lượng, nơi lưu, tiến độ, hủy, mở trong Finder. Tiến độ lấy từ `FFramesLogger`, hủy bằng `AbortSignal`.
 
 **Xong khi:** `cargo measure` vẫn cho thấy preview khớp file xuất ở cả 4 tỉ lệ; hủy giữa chừng không để lại file hỏng.
+
+**Kết quả**
+- Preview khớp file xuất ở cả 4 tỉ lệ, 13/13 khung hình lấy mẫu mỗi tỉ lệ.
+- Hủy hoặc đóng app giữa chừng không để lại gì, và file cũ cùng tên còn nguyên: video được ghi vào file tạm cạnh đích rồi mới đổi tên.
+- Phát 8 giây ba lần rớt 2, 0 và 0 khung hình. Timeline 200 clip trễ nhiều nhất 6 trên 300.
+- Đổi tỉ lệ khung thì phần tử giữ khoảng cách tới tâm, không tự co lại, nên phần ở rìa có thể ra ngoài khung.
+- Đổi font nhúng từ DM Sans sang Inter: DM Sans thiếu 89 chữ tiếng Việt, gõ "Việt" ra ô trống.
+- Lề vùng an toàn lấy từ các trang tổng hợp luật quảng cáo, chưa đối chiếu với tài liệu gốc. Số của TikTok kém chắc nhất vì mỗi nguồn một khác.
 
 ## Giai đoạn 5: Media và âm thanh (phần 4)
 

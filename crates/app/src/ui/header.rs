@@ -22,12 +22,17 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
                 .color(k.c.danger.fg),
         );
     }
+    // The progress stays in view with the panel closed.
+    let export = match s.exporter.status() {
+        Some(status) => format!("Đang xuất {:.0}%", status.share() * 100.0),
+        None => "Xuất video".into(),
+    };
     bar.trailing(
-        Button::new("Xuất video")
+        Button::new(export)
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .disabled(true)
-            .help("Chưa xuất được từ app. Dùng `cargo measure` để xuất dự án mẫu.")
+            .expanded(s.exporter.open.is_some())
+            .on_press(Studio::toggle_export)
             .build(k)
             .key("export"),
     )
