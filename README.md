@@ -8,7 +8,8 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 - Xem trước composition 1080p ngay trong cửa sổ, phát lặp.
 - Kéo trên thước thời gian để tua.
-- Kéo hoặc cắt clip trên timeline, hình xem trước cập nhật theo.
+- Dựng trên timeline: clip có tên và ảnh thu nhỏ; kéo một hay nhiều clip, cắt mép, cắt đôi, nhân bản, xóa, đóng khoảng trống. Chuột phải lên clip, track hay thước để mở menu.
+- Bật tắt bắt dính và dồn clip. Ẩn, tắt tiếng, khóa, đổi tên, thêm và xóa track.
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
@@ -43,7 +44,15 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 | Phím | Tác dụng |
 | --- | --- |
 | `Space` | Phát hoặc dừng |
-| `,` và `.` | Lùi hoặc tiến một khung hình |
+| `←` `→` hoặc `,` `.` | Lùi hoặc tiến một khung hình; thêm `⇧` thì 10 khung (chỉ phím mũi tên) |
+| `J` `K` `L` | Phát lùi, dừng, phát tới. Bấm `J` hay `L` thêm lần nữa để nhanh gấp đôi |
+| `I` `O` | Đặt đầu và cuối vùng phát lặp |
+| `S` | Cắt clip đang chọn tại vạch phát; không chọn gì thì cắt mọi clip dưới vạch |
+| `V` `B` | Công cụ chọn, công cụ cắt |
+| `N` | Bật tắt bắt dính. Giữ `⌥` khi kéo để tạm bỏ qua |
+| `Z` | Phóng tới clip đang chọn |
+| `⌫` | Xóa clip đang chọn |
+| `⌘A` `⌘D` | Chọn hết, nhân bản |
 | `⌘Z` và `⇧⌘Z` | Hoàn tác và làm lại |
 
 ## Bản build từ CI
@@ -68,7 +77,7 @@ Kết quả trên Apple M1, 1080p, 30 fps:
 | Xem trước so với file xuất | 13/13 khung hình lấy mẫu khớp số thứ tự |
 | Phát 8 giây trong cửa sổ app | bỏ 0 đến 2 khung hình trên khoảng 240 |
 
-Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả rồi thoát.
+Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả rồi thoát. `cargo pacing` đo tương tự cho timeline 200 clip khi cuộn, zoom và kéo.
 
 ## Cấu trúc
 

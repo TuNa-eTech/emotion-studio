@@ -4,6 +4,7 @@
 xtask = "run --quiet -p xtask --"
 studio = "run --release -p emotion-studio"
 playback = "run --release -p emotion-studio -- --playback-test"
+pacing = "run --release -p emotion-studio -- --timeline-test"
 snap = "run -p emotion-studio -- --snap out/app.png --scene middle"
 measure = "run --release -p emotion-render --example measure"
 lint = "clippy --workspace --all-targets -- -D warnings"

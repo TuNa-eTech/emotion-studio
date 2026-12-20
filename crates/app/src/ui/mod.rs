@@ -7,6 +7,7 @@ mod media;
 mod preview;
 mod sidebar;
 mod timeline;
+mod toolbar;
 
 use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
@@ -16,6 +17,9 @@ use crate::studio::Studio;
 use crate::theme::{self, CARD_RADIUS};
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    // Else Space presses the button clicked last instead of playing, and the arrow keys move the
+    // zoom slider. Tab still reaches every control.
+    cx.keyboard_focus_only();
     let k = theme::kit(s.theme.is_dark(cx.system_dark()));
     let l = layout(cx.window_size(), &s.panels);
 

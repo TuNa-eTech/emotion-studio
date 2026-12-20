@@ -13,6 +13,7 @@ cargo xtask setup          # once: brew libraries, `rune` CLI at the pinned rev,
 cargo xtask dev            # `rune dev` in crates/app: hot-patch with dx 0.7.10 (`cargo xtask setup-hot`), else restart on save
 cargo studio               # release build (`cargo studio -- --autoplay` starts playback)
 cargo playback             # play 8 s in a window, print dropped frames, quit
+cargo pacing               # move a 200-clip timeline in a window, print late frames, quit
 cargo snap                 # render the UI to out/app.png without a window
 bacon [test|document]      # re-run clippy or tests on save without launching the app
 cargo xtask lint           # fmt --check, clippy -D warnings, rune pins check, cargo deny (`cargo lint` is clippy alone)
@@ -53,7 +54,9 @@ crates/project  the document: plain serde data, edits and undo; no UI or fframes
 xtask           `cargo xtask` development tasks; never depends on the crates above
 ```
 
-- `Project` is the source of truth, and every change to it is an `Edit` applied through `History`, which makes it undoable (`Studio::edit`). Rune's `TimelineState` is a mirror built from the project. A finished clip drag arrives as `TimelineDragTransaction::Commit`, becomes an `Edit::Place`, and the new `Arc<Project>` goes to the preview.
+- `Project` is the source of truth, and every change to it is an `Edit` applied through `History`, which makes it undoable (`Studio::edit`). After each one `Studio::changed` gives the new `Arc<Project>` to the preview, the clip pictures, the timeline and the saver.
+- The timeline draws the project's own clips; Rune's widget and `TimelineState` are not used, only its zoom and ruler maths. `project/arrange.rs` has the rules (group moves, trims, ripple, gaps) as pure functions: while a drag lasts, `Project::place` says where the clips would go, and the edits come when it ends. `app/timeline.rs` is zoom, scroll, selection and hit tests, `actions.rs` the commands and keys, `ui/timeline.rs` and `ui/toolbar.rs` the drawing.
+- `pictures.rs` draws one picture per clip on a worker thread, keyed by `emotion_render::look`, and keeps the old one until the new one is ready.
 - Documents from disk go through `Library::load`, which checks the version and `Project::check`. Raise `VERSION` in `project` when older code would misread a file.
 - `saver.rs` writes projects and thumbnails on its own thread, half a second after the last edit and when the window closes. Call `Saver::flush` before anything else reads or moves a project's folder.
 - Projects live in `~/Movies/Emotion Studio`; headless runs use a temporary folder. `EMOTION_STUDIO_LIBRARY` and `RUNE_PREFS_DIR` move both, so use them when testing in a real window (`--inspect-socket` with `rune inspect` drives one).
@@ -67,10 +70,10 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 
 - It is pre-release and has no tagged versions. Every Rune line in `Cargo.toml` and `.rune-pin.json` must use the same `rev`: bump with `cargo xtask bump-rune <rev>`, which runs `rune pins sync` and copies Rune's toolchain channel into `rust-toolchain.toml`. CI reads the rev from `.rune-pin.json`.
 - Upstream does not take pull requests, only issues.
-- Read the docs at the pinned revision: `crates/rune/README.md`, and `crates/rune-kit-core/src/timeline` for the timeline.
-- Timeline tracks refuse overlapping clips unless `allow_overlap(true)` is set. A `Project` allows them.
-- The timeline does not draw clip labels.
-- The timeline replaces the alpha of `border_muted` and `border_strong`, so give it a kit where both are opaque (`ui/timeline.rs`).
+- Read the docs at the pinned revision: `crates/rune/README.md`.
+- Pointer presses focus buttons by default, and Space then presses the button again. `ui::view` sets `keyboard_focus_only`, so shortcuts reach `Studio::on_key`.
+- Do not use `truncate()` on text in clips: it lays the text out again at every zoom step. The clip cuts its name off instead.
+- `rune inspect snap` does not overwrite files.
 - `Dock` in `rune-kit` splits panes but has one panel per pane. Tabs like those in HyperFrames have to be built.
 
 ## fframes
@@ -92,7 +95,7 @@ Ask the owner before building on one of these:
 - An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: audio playback, importing media, and exporting from the app. The chat and media panels are empty states. `Split`, `Add`, `Remove`, `SetContent` and `SetTrack` edits exist without UI, and `Project::size` is saved but the preview and export are always 16:9.
+Not built yet: audio playback, importing media, and exporting from the app. The chat and media panels are empty states. The timeline can only rearrange and duplicate clips: nothing adds a new one yet. `SetContent` exists without UI, `Track::muted` is saved but there is no sound, and `Project::size` is saved but the preview and export are always 16:9.
 
 ## UI reference: HyperFrames Studio
 

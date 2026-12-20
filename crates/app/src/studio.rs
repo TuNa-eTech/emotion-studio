@@ -1,17 +1,18 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use emotion_project::{Author, Edit, History, Placement, Project};
+use emotion_project::{Author, Edit, History, Project};
 use emotion_render::{PreviewEngine, PreviewFrame, PreviewStats};
 use rune::native_surface::{ByteFrame, ColorInfo, Format};
 use rune::prefs::Prefs;
-use rune::{Key, KeyEvent, NativeSurface, TextEdit, Tx, Waker};
-use rune_kit::timeline::{TimelineDragTransaction, TimelineState};
+use rune::{KeyEvent, NativeSurface, TextEdit, Tx, Waker};
 
+use crate::bench::Bench;
 use crate::layout::{Panel, Panels};
+use crate::pictures::Pictures;
 use crate::projects::Projects;
 use crate::theme::Theme;
-use crate::timeline;
+use crate::timeline::{Switches, Timeline};
 
 /// How long `--playback-test` plays, in seconds.
 const PLAYBACK_TEST: f64 = 8.0;
@@ -22,15 +23,17 @@ const PANELS: &str = "panels";
 const OPEN: &str = "open";
 const PINNED: &str = "pinned";
 const THEME: &str = "theme";
+const SWITCHES: &str = "timeline";
 
 /// Seconds without an edit before the project is saved.
 const SAVE_AFTER: f64 = 0.5;
 
-/// State of the window. The project in `history` is the source of truth; the timeline mirrors it.
+/// State of the window. The project in `history` is the source of truth.
 pub struct Studio {
     pub history: History,
     pub projects: Projects,
-    pub timeline: TimelineState,
+    pub timeline: Timeline,
+    pub pictures: Pictures,
     pub picture: NativeSurface,
     pub engine: PreviewEngine,
     /// What the transport bar shows, refreshed a few times a second.
@@ -47,6 +50,8 @@ pub struct Studio {
     stats_at: f64,
     /// Set by `--playback-test`: when playback started, once it has.
     playback_test: Option<Option<f64>>,
+    /// Set by `--timeline-test`.
+    pub bench: Option<Bench>,
     /// Frames as they get rendered, for headless runs, which have to wait for their picture.
     rendered: mpsc::Receiver<u32>,
 }
@@ -91,9 +96,10 @@ impl Studio {
                 }
             }
         });
-        let studio = Self {
+        let mut studio = Self {
             panels: prefs.get(PANELS).unwrap_or_default(),
-            timeline: timeline::from_project(&project),
+            timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
+            pictures: Pictures::spawn(),
             history: History::new(project),
             projects,
             theme: prefs.get(THEME).unwrap_or_default(),
@@ -107,14 +113,21 @@ impl Studio {
             error: None,
             stats_at: 0.0,
             playback_test: has_flag("--playback-test").then_some(None),
+            bench: None,
             rendered,
         };
+        if has_flag("--timeline-test") {
+            studio.show(Bench::project());
+            studio.bench = Some(Bench::default());
+        }
+        studio.pictures.want(studio.history.project());
         studio.wait_if_headless(0);
         studio
     }
 
     pub fn setup(&mut self, waker: Waker) {
         self.picture.set_waker(waker.clone());
+        self.pictures.set_waker(waker.clone());
         self.projects.saver.set_waker(waker);
         if has_flag("--autoplay") || self.playback_test.is_some() {
             self.engine.play();
@@ -135,10 +148,18 @@ impl Studio {
                 tx.wake_at(at);
             }
         }
-        let listed = self.projects.poll();
+        if self.bench.is_some() {
+            return Bench::step(self, tx);
+        }
+        let mut redraw = self.projects.poll();
+        redraw |= self.pictures.poll();
         let playing = self.engine.is_playing();
         if playing {
-            self.timeline.set_playhead(i64::from(self.engine.frame()));
+            self.timeline.set_playhead(self.engine.frame());
+            // A page turning under a drag would carry the clips along.
+            if self.timeline.drag.is_none() {
+                redraw |= self.timeline.follow(self.engine.rate() < 0.0);
+            }
             tx.wake_after(Duration::from_millis(8));
         }
         if let Some(started) = &mut self.playback_test
@@ -164,41 +185,46 @@ impl Studio {
             self.stats = self.engine.stats();
             return true;
         }
-        listed
+        redraw
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, _: &mut Tx) -> bool {
-        match &event.key {
-            _ if event.is_command('z') && event.mods.shift => self.redo(),
-            _ if event.is_command('z') => self.undo(),
-            Key::Text(t) if t == " " => self.toggle(),
-            Key::Text(t) if t == "," => self.step(-1),
-            Key::Text(t) if t == "." => self.step(1),
-            _ => return false,
+        match event.is_command('z') {
+            true if event.mods.shift => self.redo(),
+            true => self.undo(),
+            false => return self.timeline_key(event),
         }
         true
     }
 
     pub fn toggle(&mut self) {
         if self.engine.is_playing() {
-            self.engine.pause();
-            self.stats = self.engine.stats();
-            self.timeline.set_playhead(i64::from(self.engine.frame()));
+            self.pause();
         } else {
             self.engine.play();
         }
     }
 
+    pub fn pause(&mut self) {
+        self.engine.pause();
+        self.stats = self.engine.stats();
+        self.timeline.set_playhead(self.engine.frame());
+    }
+
     pub fn step(&mut self, by: i64) {
         self.engine.pause();
         self.seek(i64::from(self.engine.frame()) + by);
+        self.timeline.follow(by < 0);
     }
 
     pub fn seek(&mut self, frame: i64) {
         let frame = frame.clamp(0, i64::from(self.history.project().duration) - 1) as u32;
-        self.timeline.set_playhead(i64::from(frame));
+        self.timeline.set_playhead(frame);
+        let moves = frame != self.engine.frame();
         self.engine.seek(frame);
-        self.wait_if_headless(frame);
+        if moves {
+            self.wait_if_headless(frame);
+        }
     }
 
     /// Folds or opens a panel.
@@ -226,38 +252,32 @@ impl Studio {
         match self.history.edit(label, Author::You, edits) {
             Ok(true) => self.changed(),
             Ok(false) => {}
-            Err(error) => {
-                tracing::warn!(%error, label, "edit refused");
-                // The timeline already shows the edit.
-                self.mirror();
-            }
+            Err(error) => tracing::warn!(%error, label, "edit refused"),
         }
     }
 
     pub fn undo(&mut self) {
-        if self.timeline.active_preview().is_none() && self.history.undo() {
+        if self.timeline.drag.is_none() && self.history.undo() {
             self.changed();
-            self.mirror();
         }
     }
 
     pub fn redo(&mut self) {
-        if self.timeline.active_preview().is_none() && self.history.redo() {
+        if self.timeline.drag.is_none() && self.history.redo() {
             self.changed();
-            self.mirror();
         }
     }
 
     /// Shows the new document and plans to save it.
     fn changed(&mut self) {
-        self.engine.set_project(self.history.project().clone());
+        let project = self.history.project();
+        self.engine.set_project(project.clone());
+        self.pictures.want(project);
+        self.timeline.changed(project);
+        // The video may have become shorter.
+        self.timeline.set_playhead(self.engine.frame());
         self.unsaved = true;
         self.save_at = None;
-    }
-
-    /// Makes the timeline show the document again.
-    fn mirror(&mut self) {
-        self.timeline = timeline::refresh(&self.timeline, self.history.project());
     }
 
     /// Saves now, if there is something to save.
@@ -276,29 +296,8 @@ impl Studio {
         self.projects.saver.finish();
     }
 
-    /// Writes a finished clip drag to the project and shows the result.
-    pub fn on_transaction(&mut self, transaction: TimelineDragTransaction) {
-        let TimelineDragTransaction::Commit { diffs, .. } = transaction else {
-            return;
-        };
-        let mut edits = Vec::new();
-        for diff in diffs {
-            let (Ok(start), Ok(duration)) = (
-                u32::try_from(diff.after_start),
-                u32::try_from(diff.after_duration),
-            ) else {
-                return self.mirror();
-            };
-            edits.push(Edit::Place {
-                clip: diff.clip_id.as_str().into(),
-                to: Placement {
-                    track: diff.after_track_id.as_str().into(),
-                    start,
-                    duration,
-                },
-            });
-        }
-        self.edit("Di chuyển clip", edits);
+    pub fn save_switches(&mut self) {
+        self.remember::<Switches>(SWITCHES, &self.timeline.switches.clone());
     }
 
     pub fn open_project(&mut self, id: &str) {
@@ -385,8 +384,10 @@ impl Studio {
         let project = Arc::new(project);
         self.engine.pause();
         self.engine.seek(0);
+        self.engine.set_region(None);
         self.engine.set_project(project.clone());
-        self.timeline = timeline::from_project(&project);
+        self.pictures.want(&project);
+        self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.history = History::new(project);
         (self.unsaved, self.save_at) = (false, None);
         self.remember(OPEN, &self.projects.open.clone());

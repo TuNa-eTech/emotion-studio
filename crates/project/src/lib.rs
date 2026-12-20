@@ -6,10 +6,12 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+mod arrange;
 mod demo;
 mod edit;
 mod history;
 
+pub use arrange::Gesture;
 pub use edit::{Edit, EditError, Placement};
 pub use history::{Author, History};
 
@@ -22,6 +24,7 @@ pub struct Project {
     pub title: String,
     pub size: Size,
     pub fps: u32,
+    /// Edits to clips keep it at the end of the last clip.
     pub duration: u32,
     pub background: String,
     /// Bottom to top: later tracks draw over earlier ones.
@@ -181,6 +184,11 @@ impl Project {
 }
 
 impl Clip {
+    /// The first frame after the clip.
+    pub fn end(&self) -> u32 {
+        self.start.saturating_add(self.duration)
+    }
+
     pub fn contains(&self, frame: u32) -> bool {
         frame >= self.start && frame - self.start < self.duration
     }

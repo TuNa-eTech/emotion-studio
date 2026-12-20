@@ -1,8 +1,11 @@
 //! Checks on the saved form of a project and on clip edits, over generated inputs.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use emotion_project::{Author, Clip, Content, Edit, EditError, History, Placement, Project, Track};
+use emotion_project::{
+    Author, Clip, Content, Edit, EditError, Gesture, History, Placement, Project, Track,
+};
 use proptest::prelude::*;
 
 /// The JSON form is what saved projects will contain. A change to this snapshot breaks old files:
@@ -123,10 +126,50 @@ fn any_edit() -> impl Strategy<Value = Edit> {
                 locked
             },
         }),
+        track().prop_map(|id| Edit::AddTrack {
+            track: Track {
+                id,
+                ..Track::default()
+            }
+        }),
+        track().prop_map(|track| Edit::RemoveTrack { track }),
     ]
 }
 
 proptest! {
+    /// The timeline draws placements while a drag lasts, so none may be refused at its end.
+    #[test]
+    fn every_gesture_ends_in_edits_that_are_accepted(
+        before in prop::collection::vec(any_edit(), 0..20),
+        chosen in prop::collection::btree_set(0usize..45, 1..6),
+        by in prop_oneof![-400i64..400, any::<i64>()],
+        up in -5i64..5,
+        ripple: bool,
+    ) {
+        let mut project = Project::demo();
+        for edit in before {
+            let _ = project.apply(edit);
+        }
+        let clips: BTreeSet<String> = chosen
+            .iter()
+            .filter_map(|i| Some(project.clips.get(*i)?.id.clone()))
+            .collect();
+        prop_assume!(!clips.is_empty());
+        let clip = clips.first().unwrap().clone();
+        let gestures = [
+            Gesture::Move { clips: clips.clone(), by, up },
+            Gesture::TrimStart { clip: clip.clone(), by, ripple },
+            Gesture::TrimEnd { clip, by, ripple },
+        ];
+        for gesture in gestures {
+            let mut after = project.clone();
+            for edit in Project::placing(project.place(&gesture)) {
+                prop_assert_eq!(after.apply(edit), Ok(()));
+            }
+            prop_assert_eq!(after.check(), Ok(()));
+        }
+    }
+
     #[test]
     fn undoing_everything_gives_back_the_first_document(
         steps in prop::collection::vec(prop::collection::vec(any_edit(), 1..4), 1..30),

@@ -46,3 +46,35 @@ pub static SETTINGS: Icon = icon(
     "settings",
     r#"<path d="M2 5h6.500M12 5h2M2 11h2M7.500 11H14" stroke="currentColor" stroke-linecap="round"/><circle cx="10.200" cy="5" r="1.800" stroke="currentColor"/><circle cx="5.800" cy="11" r="1.800" stroke="currentColor"/>"#,
 );
+pub static SELECT: Icon = icon(
+    "select",
+    r#"<path d="M4 2.500l8.500 5-3.700 1.100L7 12.500z" stroke="currentColor" stroke-linejoin="round"/>"#,
+);
+pub static BLADE: Icon = icon(
+    "blade",
+    r#"<circle cx="4.200" cy="11.500" r="1.800" stroke="currentColor"/><circle cx="4.200" cy="4.500" r="1.800" stroke="currentColor"/><path d="M5.700 5.600L13.500 11.500M5.700 10.400L13.500 4.500" stroke="currentColor" stroke-linecap="round"/>"#,
+);
+pub static SPLIT: Icon = icon(
+    "split",
+    r#"<path d="M8 2v12M5.500 4.500h-2A1 1 0 0 0 2.500 5.500v5a1 1 0 0 0 1 1h2M10.500 4.500h2a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-2" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static TRASH: Icon = icon(
+    "trash",
+    r#"<path d="M3 4.500h10M6.500 4.500v-1.500h3v1.500M4.500 4.500l.5 8.500h6l.5-8.500" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static MAGNET: Icon = icon(
+    "magnet",
+    r#"<path d="M3.500 3v5a4.500 4.500 0 0 0 9 0V3H9.800v5a1.800 1.800 0 0 1-3.600 0V3zM3.500 5.500h2.700M9.800 5.500h2.700" stroke="currentColor" stroke-linejoin="round"/>"#,
+);
+pub static RIPPLE: Icon = icon(
+    "ripple",
+    r#"<path d="M2.500 3.500v9M13.500 4.500h-3.500v7h3.500M8 8H4.500M6.200 6L4.200 8l2 2" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static SOUND: Icon = icon(
+    "sound",
+    r#"<path d="M2.500 6.200v3.600h2.300L8 12.500v-9L4.800 6.200zM10.500 6a2.800 2.800 0 0 1 0 4M12.300 4.200a5.400 5.400 0 0 1 0 7.600" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static SILENT: Icon = icon(
+    "silent",
+    r#"<path d="M2.500 6.200v3.600h2.300L8 12.500v-9L4.800 6.200zM10.500 6.200l3.500 3.600M14 6.200l-3.500 3.600" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);

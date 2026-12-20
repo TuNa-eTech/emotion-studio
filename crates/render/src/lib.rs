@@ -6,11 +6,13 @@ compile_error!("emotion-render only has a Metal backend so far; see crates/rende
 
 mod composition;
 mod export;
+mod pictures;
 mod poster;
 mod preview;
 
 pub use composition::Composition;
 pub use export::export;
+pub use pictures::{Picture, clip_pictures, look};
 pub use poster::poster;
 pub use preview::{FrameRender, PreviewEngine, PreviewFrame, PreviewStats, Transport};
 

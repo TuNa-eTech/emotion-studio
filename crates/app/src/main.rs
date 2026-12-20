@@ -1,6 +1,9 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
+mod actions;
+mod bench;
 mod layout;
+mod pictures;
 mod projects;
 mod saver;
 mod studio;

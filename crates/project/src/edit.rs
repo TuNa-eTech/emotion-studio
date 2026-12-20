@@ -40,6 +40,14 @@ pub enum Edit {
     SetTrack {
         track: Track,
     },
+    /// Adds a track above all others.
+    AddTrack {
+        track: Track,
+    },
+    /// Removes a track and its clips.
+    RemoveTrack {
+        track: String,
+    },
 }
 
 /// Why an edit was refused. The document is then unchanged.
@@ -53,6 +61,8 @@ pub enum EditError {
     Locked(String),
     #[error("clip {0:?} already exists")]
     ClipExists(String),
+    #[error("track {0:?} already exists")]
+    TrackExists(String),
     #[error("a clip needs a duration and must end before the last possible frame")]
     Times,
     #[error("frame {0} is not inside the clip")]
@@ -101,6 +111,21 @@ impl Project {
                 };
                 *old = track;
             }
+            Edit::AddTrack { track } => {
+                if self.track_index(&track.id).is_some() {
+                    return Err(EditError::TrackExists(track.id));
+                }
+                self.tracks.push(track);
+            }
+            Edit::RemoveTrack { track } => {
+                self.editable_track(&track)?;
+                self.tracks.retain(|t| t.id != track);
+                self.clips.retain(|c| c.track != track);
+            }
+        }
+        // The video ends with its last clip. One without clips keeps its length.
+        if let Some(end) = self.clips.iter().map(Clip::end).max() {
+            self.duration = end;
         }
         Ok(())
     }

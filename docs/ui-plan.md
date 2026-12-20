@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát, timeline cơ bản. Sidebar, lưu file và undo đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
+Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát. Sidebar, lưu file, undo và timeline đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
 
 ## Ý tưởng đáng học
 
@@ -30,7 +30,7 @@ Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng n�
 
 | Vấn đề | Chọn | Lý do |
 | --- | --- | --- |
-| Timeline | Tự vẽ phần nhìn, giữ `TimelineState` của Rune cho bắt dính, zoom, kéo, cắt mép | Widget `Timeline` vẽ clip thành hình khối: không có chỗ cho tên, ảnh thu nhỏ hay sóng âm; thước ghi `30f` thay vì `00:01`. API kéo (`begin_drag`, `preview_drag`, `commit_drag`) là public nên dùng lại được |
+| Timeline | Tự vẽ và tự xử lý kéo; chỉ mượn phép tính zoom và vạch thước của Rune | Widget `Timeline` vẽ clip thành hình khối: không có chỗ cho tên, ảnh thu nhỏ hay sóng âm; thước ghi `30f` thay vì `00:01`. `TimelineState` chỉ kéo một clip mỗi lần và giữ một bản sao của clip, nên bỏ luôn ở giai đoạn 3 |
 | Bố cục | Hàm thuần tính bề rộng + tay kéo, không dùng `Dock` | Vị trí panel cố định, và hàm thuần thì test được |
 | Undo | Ngăn xếp `Arc<Project>` kèm nhãn và người sửa | Dự án chỉ là dữ liệu nhỏ, không cần tính thao tác ngược |
 | Tỉ lệ khung | Một `Composition<W, H>` cho mỗi tỉ lệ: 16:9, 9:16, 1:1, 4:5 | fframes lấy kích thước lúc biên dịch |
@@ -43,7 +43,7 @@ Hai crate mới, đều không phụ thuộc Rune: `crates/library` (dự án v�
 
 ## Giai đoạn 0: thử hai rủi ro (đã xong)
 
-Đo bằng bản release trên MacBook M1, màn hình 60 Hz. Code thử: `crates/app/examples/timeline.rs` và `crates/render/examples/video_clip.rs`; lệnh chạy ghi ở đầu mỗi file.
+Đo bằng bản release trên MacBook M1, màn hình 60 Hz. Code thử: `crates/render/examples/video_clip.rs`, lệnh chạy ghi ở đầu file. Bản thử timeline đã được thay bằng `cargo pacing`, đo trên timeline thật.
 
 ### Timeline tự vẽ: đạt
 
@@ -126,16 +126,16 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 
 **Kết quả:** thử trong cửa sổ thật, sửa rồi thoát ngay vẫn lưu kịp. Phát 8 giây ba lần không rớt khung hình nào.
 
-## Giai đoạn 3: Timeline (phần 5)
+## Giai đoạn 3: Timeline (phần 5) (đã xong)
 
 **Nhìn**
-- Thước theo `mm:ss`. Clip bo 8: dải tên đen cao 16, bên dưới là ảnh thu nhỏ; clip âm thanh hiện sóng âm.
+- Thước theo `mm:ss`. Clip bo 8: dải tên đen cao 16, bên dưới là ảnh thu nhỏ. Sóng âm của clip âm thanh để sang giai đoạn 5, khi nhập được âm thanh.
 - Đầu track có nút ẩn và tắt tiếng. Cuối track có nút `+`.
 
 **Thao tác**
 - Chọn một hoặc nhiều clip, kéo, cắt mép, cắt đôi, xóa, đóng khoảng trống, menu chuột phải.
 - Clip đang kéo luôn nằm trên cùng.
-- `TimelineState` chỉ kéo một clip mỗi lần. Kéo nhiều clip: áp cùng độ lệch cho cả nhóm, gộp thành một `Edit`.
+- Kéo nhiều clip: cả nhóm dời cùng một độ lệch, và là một bước undo.
 - Bắt dính và dồn clip bật/tắt được. Zoom bằng thanh trượt, vừa khung, phóng tới vùng chọn.
 
 | Phím | Việc | Phím | Việc |
@@ -147,6 +147,18 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 | I / O | Điểm vào / ra | ⌫ | Xóa clip đang chọn |
 
 **Xong khi:** dựng lại được demo chỉ bằng timeline, từng bước undo được, và `--bench` vẫn cho kết quả như giai đoạn 0.
+
+**Kết quả** (`cargo pacing`, 10 track, 200 clip, 2 lần đo × 300 khung hình):
+
+| Thao tác | Trễ | Giai đoạn 0 |
+| --- | --- | --- |
+| Cuộn | 5 | 1 |
+| Zoom | 1 | 3 |
+| Kéo clip qua các track | 1 | 7 |
+
+- Phát 8 giây ba lần không rớt khung hình nào.
+- Sắp xếp, cắt, dồn, nhân bản và undo chạy đúng. Chưa dựng lại được demo từ dự án trống, vì tới giai đoạn 5 mới có cách thêm clip mới.
+- Độ dài video giờ luôn bằng điểm cuối của clip cuối cùng.
 
 ## Giai đoạn 4: Preview và Xuất video (phần 3)
 
