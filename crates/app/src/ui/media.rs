@@ -6,7 +6,7 @@ use rune::{
     SurfaceFit, TextStyle, Tx, col, el, icon, row, text,
 };
 use rune_kit::{
-    Button, ButtonVariant, IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput, glyphs,
+    Button, ButtonVariant, IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput,
 };
 
 use super::{card, empty, fold_button, icons};
@@ -49,7 +49,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            IconButton::new(&glyphs::PLUS)
+            IconButton::new(&icons::PLUS)
                 .variant(IconButtonVariant::Ghost)
                 .side(28.0)
                 .help("Import files")
@@ -60,7 +60,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         .child(fold_button(
             Panel::Media,
             "Media",
-            &glyphs::CHEVRONS_RIGHT,
+            &icons::FAR_RIGHT,
             true,
             k,
         ));
@@ -90,7 +90,7 @@ fn problem(words: &str, k: &Kit) -> El {
                 .color(k.c.danger.fg),
         )
         .child(
-            IconButton::new(&glyphs::CLOSE)
+            IconButton::new(&icons::CLOSE)
                 .variant(IconButtonVariant::Ghost)
                 .side(20.0)
                 .help("Close")
@@ -122,7 +122,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
     let search = TextInput::new(&s.media.search)
         .label("Search media")
         .placeholder("Search media")
-        .leading_icon(k.glyph.search)
+        .leading_icon(&icons::SEARCH)
         .width(None)
         .on_edit(|s: &mut Studio| &mut s.media.search);
     let search = match s.media.search.text.is_empty() {

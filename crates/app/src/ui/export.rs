@@ -5,10 +5,11 @@ use std::time::Duration;
 use rune::{El, Tx, col, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Progress,
-    SegmentedControl, glyphs,
+    SegmentedControl,
 };
 
 use super::card;
+use super::icons;
 use crate::canvas::minutes;
 use crate::export::{End, QUALITIES, SIZES, Status, megabytes};
 use crate::layout::{PANEL_HEAD, STRIP, Zone};
@@ -28,7 +29,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            IconButton::new(&glyphs::CLOSE)
+            IconButton::new(&icons::CLOSE)
                 .variant(IconButtonVariant::Ghost)
                 .side(28.0)
                 .help("Close")

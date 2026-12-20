@@ -615,6 +615,7 @@ dependencies = [
  "emotion-library",
  "emotion-project",
  "emotion-render",
+ "objc2-foundation",
  "rune",
  "rune-kit",
  "serde",

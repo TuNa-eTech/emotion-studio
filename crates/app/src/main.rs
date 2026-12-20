@@ -2,18 +2,23 @@
 
 mod actions;
 mod bench;
+mod calendar;
 mod canvas;
 mod canvas_actions;
 mod chat;
 mod chat_actions;
 mod export;
+mod finder;
 mod importer;
 mod layout;
 mod media;
 mod media_actions;
+mod page_actions;
+mod pages;
 mod pictures;
 mod projects;
 mod saver;
+mod shelf;
 mod speaker;
 mod studio;
 mod theme;

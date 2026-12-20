@@ -14,8 +14,10 @@ use crate::chat_actions::CHAT;
 use crate::export::{Choice, Exporter};
 use crate::layout::{Panel, Panels};
 use crate::media::Media;
+use crate::pages::Pages;
 use crate::pictures::Pictures;
-use crate::projects::Projects;
+use crate::projects::{NEW, Projects};
+use crate::shelf::Shelf;
 use crate::speaker;
 use crate::theme::Theme;
 use crate::timeline::{Switches, Timeline};
@@ -29,6 +31,8 @@ const SETTLE: f64 = 2.0;
 const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
 const PANELS: &str = "panels";
 const OPEN: &str = "open";
+const SHELF: &str = "shelf";
+/// Where the pins were kept before there were folders.
 const PINNED: &str = "pinned";
 const THEME: &str = "theme";
 const SWITCHES: &str = "timeline";
@@ -45,6 +49,7 @@ const SAVE_AFTER: f64 = 0.5;
 pub struct Studio {
     pub history: History,
     pub projects: Projects,
+    pub pages: Pages,
     pub timeline: Timeline,
     pub canvas: Canvas,
     pub exporter: Exporter,
@@ -97,7 +102,12 @@ impl Studio {
         } else {
             Prefs::open(APP_ID)
         };
-        let opened = Projects::open(prefs.get(OPEN), prefs.get(PINNED).unwrap_or_default());
+        let shelf = prefs.get(SHELF).unwrap_or_else(|| {
+            let mut shelf = Shelf::default();
+            shelf.pinned = prefs.get(PINNED).unwrap_or_default();
+            shelf
+        });
+        let opened = Projects::open(prefs.get(OPEN), shelf);
         let (mut projects, project) = match opened {
             Ok(opened) => opened,
             Err(error) => {
@@ -154,6 +164,7 @@ impl Studio {
             pictures: Pictures::spawn(),
             history: History::new(project),
             projects,
+            pages: Pages::default(),
             theme: prefs.get(THEME).unwrap_or_default(),
             prefs,
             theme_shown: None,
@@ -191,6 +202,7 @@ impl Studio {
         self.pictures.set_waker(waker.clone());
         self.exporter.set_waker(waker.clone());
         self.media.importer.set_waker(waker.clone());
+        self.pages.finder.set_waker(waker.clone());
         let _ = self.waker.set(waker.clone());
         self.projects.saver.set_waker(waker);
         if has_flag("--autoplay") {
@@ -220,6 +232,7 @@ impl Studio {
         redraw |= self.take_rendered();
         redraw |= self.exporter.poll();
         redraw |= self.poll_media();
+        redraw |= self.poll_finder();
         if self.panels.chat_open {
             self.chat.look_for(&[self.chat.choice.agent]);
         }
@@ -286,6 +299,9 @@ impl Studio {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if let Some(done) = self.page_key(event, tx) {
+            return done;
+        }
         if self.canvas_key(event, tx) {
             return true;
         }
@@ -478,9 +494,11 @@ impl Studio {
         if self.locked() {
             return;
         }
-        if let Some(id) = self.projects.create() {
-            self.open_project(&id);
-            self.projects.search = TextEdit::default();
+        if let Some(id) = self.projects.create(NEW) {
+            self.visit(&id);
+            self.pages.archived = false;
+            // Its name is typed in its row.
+            self.set_open(Panel::Sidebar, true);
             self.start_renaming(&id);
         }
     }
@@ -511,14 +529,17 @@ impl Studio {
             }
             return;
         }
-        self.remember_pins();
+        self.pages.finder.forget(id);
+        self.remember_shelf();
         if id != self.projects.open {
             return;
         }
-        let others: Vec<_> = self.projects.entries.iter().map(|e| e.id.clone()).collect();
+        // The archive is the last place to look for another one.
+        let mut others: Vec<_> = self.projects.entries.iter().map(|e| e.id.clone()).collect();
+        others.sort_by_key(|id| self.projects.shelf.is_archived(id));
         let next = others.iter().find_map(|id| self.projects.switch(id));
         let next = next.or_else(|| {
-            let id = self.projects.create()?;
+            let id = self.projects.create(NEW)?;
             self.projects.switch(&id)
         });
         if let Some(project) = next {
@@ -526,13 +547,9 @@ impl Studio {
         }
     }
 
-    pub fn toggle_pin(&mut self, id: &str) {
-        self.projects.toggle_pin(id);
-        self.remember_pins();
-    }
-
     pub fn start_renaming(&mut self, id: &str) {
-        let Some(title) = self.projects.title(id) else {
+        let folder = self.projects.shelf.folder(id).map(|f| f.name.clone());
+        let Some(title) = folder.or_else(|| self.projects.title(id)) else {
             return;
         };
         let mut edit = TextEdit::new(title);
@@ -546,6 +563,12 @@ impl Studio {
             return;
         };
         let title = edit.text.trim();
+        if self.projects.shelf.folder(&id).is_some() {
+            if !title.is_empty() {
+                self.arrange(|shelf| shelf.rename_folder(&id, title));
+            }
+            return;
+        }
         if title.is_empty() || self.projects.title(&id).as_deref() == Some(title) {
             return;
         }
@@ -573,11 +596,12 @@ impl Studio {
         self.show_playhead(0);
         (self.unsaved, self.save_at) = (false, None);
         self.remember(OPEN, &self.projects.open.clone());
+        self.remember_shelf();
         self.wait_if_headless(0);
     }
 
-    fn remember_pins(&mut self) {
-        self.remember(PINNED, &self.projects.pinned.clone());
+    pub fn remember_shelf(&mut self) {
+        self.remember(SHELF, &self.projects.shelf.clone());
     }
 
     pub fn remember<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {

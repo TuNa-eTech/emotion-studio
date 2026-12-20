@@ -19,10 +19,11 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
+- Sắp xếp dự án ở sidebar: ghim, thư mục, lưu trữ, kéo để đổi thứ tự. `⌘K` để tìm dự án hoặc chạy lệnh. Trang Home tạo video mới từ một câu mô tả; Import projects chép dự án từ thư mục khác vào.
 - Nhờ agent sửa video trong panel Chat: Claude, Codex hoặc Antigravity, dùng CLI và tài khoản có sẵn trên máy bạn. Gõ `@` để nhắc tới clip hay media, `+` để thêm file. Timeline khóa trong lúc agent sửa, và một lần `⌘Z` trả lại cả lượt.
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có nút thêm chữ hay hình khối mới, nhưng nhờ agent thêm được. Codex chưa được thử với tài khoản thật. Tiếng chỉ phát ở tốc độ thường.
+Chưa có nút thêm chữ hay hình khối mới, nhưng nhờ agent thêm được. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -105,4 +106,4 @@ Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [C
 
 ## Giấy phép bên thứ ba
 
-Font Inter đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/Inter-OFL.txt).
+Font Inter đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/Inter-OFL.txt). Icon là [Phosphor Icons](https://phosphoricons.com), giấy phép [MIT](crates/app/assets/phosphor/LICENSE).

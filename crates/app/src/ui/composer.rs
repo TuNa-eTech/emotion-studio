@@ -2,9 +2,9 @@
 //! the choice of agent.
 
 use emotion_agent::{About, Agent, Question};
-use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx, col, icon, row, text, text_input};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle, glyphs,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
 
 use super::chat::{mono, says};
@@ -14,10 +14,12 @@ use crate::importer::Then;
 use crate::studio::Studio;
 
 const FIELD: &str = "composer";
+/// Below this the buttons under the field say less, so that the one that sends has room.
+const NARROW: f32 = 340.0;
 /// The field grows with what is typed up to here, then it scrolls.
 const TALLEST: f32 = 160.0;
 
-pub fn view(s: &Studio, k: &Kit) -> El {
+pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     let project = s.history.project();
     let asking = s.chat.asking.as_ref().map(|asking| question(asking, k));
     let suggestions = s.chat.suggestions(project);
@@ -79,7 +81,7 @@ pub fn view(s: &Studio, k: &Kit) -> El {
                     .color(k.c.text_base),
             )
             .child(
-                IconButton::new(&glyphs::CLOSE)
+                IconButton::new(&icons::CLOSE)
                     .variant(IconButtonVariant::Ghost)
                     .side(24.0)
                     .help("Remove this message")
@@ -97,7 +99,7 @@ pub fn view(s: &Studio, k: &Kit) -> El {
         .children(asking)
         .children(queue)
         .children(suggestions)
-        .child(field(s, k))
+        .child(field(s, width < NARROW, k))
 }
 
 fn boxed(k: &Kit) -> El {
@@ -114,7 +116,7 @@ fn small(words: impl Into<String>, k: &Kit) -> El {
 
 // The field
 
-fn field(s: &Studio, k: &Kit) -> El {
+fn field(s: &Studio, narrow: bool, k: &Kit) -> El {
     let chat = &s.chat;
     let answers = s.questions_left();
     let placeholder = match (answers, chat.is_working()) {
@@ -137,7 +139,7 @@ fn field(s: &Studio, k: &Kit) -> El {
         .on_edit(|s: &mut Studio| &mut s.chat.composer)
         .on_submit(|s: &mut Studio, tx: &mut Tx| submit(s, tx))
         .on_input_key(|s: &mut Studio, event, _: &mut Tx| key(s, event));
-    let attach = IconButton::new(&glyphs::PLUS)
+    let attach = IconButton::new(&icons::PLUS)
         .variant(IconButtonVariant::Ghost)
         .side(28.0)
         .help(match chat.is_working() {
@@ -155,11 +157,20 @@ fn field(s: &Studio, k: &Kit) -> El {
             .px(6.0)
             .gap(2.0)
             .center_y()
-            .child(attach)
-            .child(agent(s, k))
-            .children(effort(s, k))
-            .child(el().grow(1.0))
-            .children(memory(s, k))
+            .child(
+                // A long model name is cut off rather than the button that sends.
+                row()
+                    .grow(1.0)
+                    .min_w(0.0)
+                    .h_full()
+                    .gap(2.0)
+                    .center_y()
+                    .clip_rounded(0.0)
+                    .child(attach)
+                    .child(agent(s, k))
+                    .children(effort(s, narrow, k)),
+            )
+            .children(memory(s, narrow, k))
             .child(send(s, k)),
     )
 }
@@ -240,7 +251,7 @@ fn agent(s: &Studio, k: &Kit) -> El {
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .help("Choose agent and model")
-        .trailing_with(|ink| icon(&glyphs::CHEVRON_DOWN, 10.0).color(ink))
+        .trailing_with(|ink| icon(&icons::SMALL_DOWN, 10.0).color(ink))
         .on_press(|s: &mut Studio, tx: &mut Tx| agents(s, tx))
         .build(k)
         .key("agent")
@@ -305,18 +316,22 @@ const EFFORTS: [(&str, &str); 6] = [
 ];
 
 /// How much the model thinks, if that can be chosen.
-fn effort(s: &Studio, k: &Kit) -> Option<El> {
+fn effort(s: &Studio, narrow: bool, k: &Kit) -> Option<El> {
     let (model, effort) = s.chat.model();
     if model?.efforts.is_empty() {
         return None;
     }
     let name = effort.map_or("Default", effort_name);
+    let label = match narrow {
+        true => name.to_owned(),
+        false => format!("Effort: {name}"),
+    };
     Some(
-        Button::new(format!("Effort: {name}"))
+        Button::new(label)
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .help("Reasoning effort")
-            .trailing_with(|ink| icon(&glyphs::CHEVRON_DOWN, 10.0).color(ink))
+            .trailing_with(|ink| icon(&icons::SMALL_DOWN, 10.0).color(ink))
             .on_press(|s: &mut Studio, tx: &mut Tx| efforts(s, tx))
             .build(k)
             .key("effort"),
@@ -345,7 +360,7 @@ fn efforts(s: &mut Studio, tx: &mut Tx) {
 }
 
 /// How full the agent's memory of this conversation is.
-fn memory(s: &Studio, k: &Kit) -> Option<El> {
+fn memory(s: &Studio, narrow: bool, k: &Kit) -> Option<El> {
     let session = s.chat.chats.now().session(s.chat.choice.agent)?;
     if session.tokens == 0 {
         return None;
@@ -371,7 +386,7 @@ fn memory(s: &Studio, k: &Kit) -> Option<El> {
                     .label(words)
                     .build(k),
             )
-            .child(small(percent, k)),
+            .children((!narrow).then(|| small(percent, k))),
     )
 }
 
@@ -465,7 +480,7 @@ fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit
                     .child(text(name).wrap().font(k.ty.ui_compact).color(k.c.text_base))
                     .children((!meaning.is_empty()).then(|| small(meaning.as_str(), k).wrap())),
             )
-            .children(ticked.then(|| icon(&glyphs::CHECK_SMALL, 14.0).color(k.c.icon_accent)));
+            .children(ticked.then(|| icon(&icons::CHECK, 14.0).color(k.c.icon_accent)));
         match several {
             true => line.checked(ticked),
             false => line,

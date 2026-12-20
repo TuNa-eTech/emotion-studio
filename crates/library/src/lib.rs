@@ -25,6 +25,9 @@ pub use review::{Problem, keep_before, review};
 const DOCUMENT: &str = "project.json";
 const ASSETS: &str = "assets";
 const CACHE: &str = ".cache";
+/// How many folders deep [`Library::find`] looks, and after how many projects it stops.
+const DEPTH: usize = 5;
+const FOUND: usize = 500;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -59,6 +62,14 @@ struct Head {
     title: String,
 }
 
+/// A project folder outside the library.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Found {
+    pub path: PathBuf,
+    pub title: String,
+    pub modified: SystemTime,
+}
+
 /// A file in a project's assets folder.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
@@ -77,6 +88,10 @@ impl Library {
         let root = root.into();
         fs::create_dir_all(&root).map_err(at(&root))?;
         Ok(Self { root })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn folder(&self, id: &str) -> PathBuf {
@@ -121,6 +136,13 @@ impl Library {
 
     /// Saves `project` as a new one and returns its id.
     pub fn create(&self, project: &Project) -> Result<String> {
+        let id = self.make_folder()?;
+        self.save(&id, project)?;
+        Ok(id)
+    }
+
+    /// Makes the folder of a new project. It is no project until it has a document.
+    fn make_folder(&self) -> Result<String> {
         let mut number = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_millis());
@@ -136,7 +158,6 @@ impl Library {
             let path = self.folder(&id).join(part);
             fs::create_dir_all(&path).map_err(at(&path))?;
         }
-        self.save(&id, project)?;
         Ok(id)
     }
 
@@ -169,6 +190,62 @@ impl Library {
         for part in [ASSETS, CACHE] {
             let from = self.folder(id).join(part);
             copy_folder(&from, &self.folder(&copy).join(part)).map_err(at(&from))?;
+        }
+        Ok(copy)
+    }
+
+    /// The projects in `folder` and in the folders inside it, except those of this library. Hidden
+    /// folders are left out, and so is what cannot be read.
+    pub fn find(&self, folder: &Path) -> Vec<Found> {
+        let own = self.root.canonicalize().unwrap_or(self.root.clone());
+        let mut found = Vec::new();
+        let mut folders = vec![(folder.to_owned(), 0)];
+        while let Some((path, depth)) = folders.pop() {
+            if found.len() == FOUND || path.canonicalize().is_ok_and(|path| path == own) {
+                continue;
+            }
+            let document = path.join(DOCUMENT);
+            if let (Ok(project), Ok(facts)) = (read(&document), fs::metadata(&document)) {
+                found.push(Found {
+                    title: project.title,
+                    modified: facts.modified().unwrap_or(UNIX_EPOCH),
+                    path,
+                });
+                continue;
+            }
+            if depth == DEPTH {
+                continue;
+            }
+            // Links are not followed, as they can go in circles.
+            let inside = fs::read_dir(&path).into_iter().flatten().flatten();
+            let inside = inside.filter(|item| {
+                let hidden = item.file_name().as_encoded_bytes().starts_with(b".");
+                !hidden && item.file_type().is_ok_and(|kind| kind.is_dir())
+            });
+            folders.extend(inside.map(|item| (item.path(), depth + 1)));
+        }
+        found.sort_by(|a, b| {
+            b.modified
+                .cmp(&a.modified)
+                .then_with(|| a.path.cmp(&b.path))
+        });
+        found
+    }
+
+    /// Copies a project from outside the library into it and returns its id.
+    pub fn adopt(&self, folder: &Path) -> Result<String> {
+        let project = read(&folder.join(DOCUMENT))?;
+        let copy = self.make_folder()?;
+        let copied = [ASSETS, CACHE].iter().try_for_each(|part| {
+            let from = folder.join(part);
+            copy_folder(&from, &self.folder(&copy).join(part)).map_err(at(&from))
+        });
+        // The document comes last, so a copy that is cut short is not taken for a project.
+        let copied = copied.and_then(|()| self.save(&copy, &project));
+        if let Err(error) = copied {
+            // Half a project is worth nothing, and the whole one is still where it was.
+            let _ = fs::remove_dir_all(self.folder(&copy));
+            return Err(error);
         }
         Ok(copy)
     }
@@ -429,5 +506,26 @@ mod tests {
         json.as_object_mut().unwrap().remove("assets");
         fs::write(&path, json.to_string()).unwrap();
         assert_eq!(library.load(&id).unwrap(), Project::demo());
+    }
+
+    #[test]
+    fn projects_elsewhere_are_found_and_copied() {
+        let (dir, library) = library();
+        library.create(&Project::new("Mine")).unwrap();
+        let other = Library::open(dir.path().join("old/films")).unwrap();
+        let id = other.create(&Project::demo()).unwrap();
+        fs::write(other.folder(&id).join(ASSETS).join("a.png"), "picture").unwrap();
+        fs::create_dir_all(dir.path().join("old/broken")).unwrap();
+        fs::write(dir.path().join("old/broken").join(DOCUMENT), "{}").unwrap();
+
+        let found = library.find(dir.path());
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].path, other.folder(&id));
+
+        let copy = library.adopt(&found[0].path).unwrap();
+        assert_eq!(library.load(&copy).unwrap(), other.load(&id).unwrap());
+        assert!(library.folder(&copy).join(ASSETS).join("a.png").exists());
+        assert!(library.adopt(&dir.path().join("old/broken")).is_err());
+        assert_eq!(library.list().unwrap().len(), 2);
     }
 }

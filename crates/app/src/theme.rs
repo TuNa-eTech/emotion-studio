@@ -2,6 +2,8 @@
 
 use rune::{Color, ColorScheme};
 use rune_kit::{Kit, PaletteFocus, PaletteSeed};
+
+use crate::ui::icons::IN_CONTROLS;
 use serde::{Deserialize, Serialize};
 
 /// Corner radius of a panel.
@@ -73,6 +75,7 @@ pub fn kit(dark: bool) -> Kit {
     kit.c.text_muted = Color::srgb(muted);
     // The kit's title bar fills itself with this one.
     kit.c.bg_deep = kit.c.page;
+    kit.glyph = IN_CONTROLS;
     kit
 }
 

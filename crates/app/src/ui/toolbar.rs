@@ -1,7 +1,7 @@
 //! The timeline's title row: tools, switches, time and zoom.
 
 use rune::{El, Icon, el, row, text};
-use rune_kit::{IconButton, IconButtonVariant, Kit, Slider, glyphs};
+use rune_kit::{IconButton, IconButtonVariant, Kit, Slider};
 
 use super::{fold_button, icons};
 use crate::layout::{PANEL_HEAD, Panel, STRIP};
@@ -108,7 +108,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(el().grow(1.0))
         .child(button(
             "zoom-out",
-            &glyphs::MINUS,
+            &icons::MINUS,
             "Zoom out",
             false,
             |s| s.timeline.zoom_by(1.0 / 1.5),
@@ -117,7 +117,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .children(wide.then(|| zoom(s, k)))
         .child(button(
             "zoom-in",
-            &glyphs::PLUS,
+            &icons::PLUS,
             "Zoom in",
             false,
             |s| s.timeline.zoom_by(1.5),
@@ -125,7 +125,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         ))
         .child(button(
             "zoom-fit",
-            &glyphs::FIT,
+            &icons::FIT,
             "Zoom to fit",
             false,
             |s| s.timeline.zoom_to_fit(),
@@ -134,7 +134,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(fold_button(
             Panel::Timeline,
             "Timeline",
-            &glyphs::CHEVRON_DOWN,
+            &icons::DOWN,
             true,
             k,
         ))

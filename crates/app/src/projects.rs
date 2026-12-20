@@ -11,6 +11,7 @@ use rune::TextEdit;
 use rune::image::{Pixels, png_rgba_bytes};
 
 use crate::saver::{Done, Saver};
+use crate::shelf::{self, Shelf};
 
 /// Puts the library somewhere else, for tests.
 const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
@@ -20,11 +21,10 @@ pub struct Projects {
     pub saver: Saver,
     /// The last changed first.
     pub entries: Vec<Entry>,
-    pub pinned: Vec<String>,
+    pub shelf: Shelf,
     /// Id of the project in the editor.
     pub open: String,
-    pub search: TextEdit,
-    /// The project whose title is being typed.
+    /// The project or folder whose name is being typed.
     pub renaming: Option<(String, TextEdit)>,
     thumbnails: HashMap<String, Pixels>,
     /// The last thing that went wrong, until something works again.
@@ -34,10 +34,7 @@ pub struct Projects {
 impl Projects {
     /// Opens the library and a project in it: `last` if it still works, else the newest that
     /// does, else a new one.
-    pub fn open(
-        last: Option<String>,
-        pinned: Vec<String>,
-    ) -> emotion_library::Result<(Self, Project)> {
+    pub fn open(last: Option<String>, shelf: Shelf) -> emotion_library::Result<(Self, Project)> {
         let library = Library::open(folder())?;
         if library.list()?.is_empty() {
             library.create(&Project::demo())?;
@@ -59,9 +56,8 @@ impl Projects {
             saver: Saver::spawn(library.clone()),
             library,
             entries: Vec::new(),
-            pinned,
+            shelf,
             open,
-            search: TextEdit::default(),
             renaming: None,
             thumbnails: HashMap::new(),
             problem: None,
@@ -107,16 +103,14 @@ impl Projects {
         self.thumbnails.get(id)
     }
 
-    /// Projects whose title contains the search text: the pinned ones, then the others.
-    pub fn found(&self) -> (Vec<&Entry>, Vec<&Entry>) {
-        let wanted = self.search.text.trim().to_lowercase();
-        self.entries
-            .iter()
-            .filter(|e| {
-                let title = e.title.as_deref().unwrap_or(&e.id);
-                title.to_lowercase().contains(&wanted)
-            })
-            .partition(|e| self.pinned.contains(&e.id))
+    /// Lists projects that were just copied into the library.
+    pub fn take_in(&mut self, new: &[String]) {
+        self.refresh();
+        for id in new {
+            if !self.thumbnails.contains_key(id) {
+                self.saver.draw_thumbnail(id);
+            }
+        }
     }
 
     /// Saves the open project in the background. Its row moves to the top at once.
@@ -161,13 +155,14 @@ impl Projects {
         let project = self.library.load(id);
         let project = self.tell("Couldn't open the project", project)?;
         self.open = id.into();
+        self.shelf.opened(id, shelf::now());
         Some(project)
     }
 
     /// Creates an empty project and returns its id.
-    pub fn create(&mut self) -> Option<String> {
+    pub fn create(&mut self, title: &str) -> Option<String> {
         let titles = self.entries.iter().filter_map(|e| e.title.as_deref());
-        let project = Project::new(free_title(NEW, titles));
+        let project = Project::new(free_title(title, titles));
         let id = self.library.create(&project);
         let id = self.tell("Couldn't create a project", id)?;
         self.refresh();
@@ -210,18 +205,10 @@ impl Projects {
             .tell("Couldn't move the project to the Trash", trashed)
             .is_some();
         if gone {
-            self.pinned.retain(|p| p != id);
+            self.shelf.forget(id);
         }
         self.refresh();
         gone
-    }
-
-    pub fn toggle_pin(&mut self, id: &str) {
-        if self.pinned.iter().any(|p| p == id) {
-            self.pinned.retain(|p| p != id);
-        } else {
-            self.pinned.push(id.into());
-        }
     }
 
     pub fn title(&self, id: &str) -> Option<String> {
@@ -244,7 +231,7 @@ impl Projects {
     }
 }
 
-const NEW: &str = "New project";
+pub const NEW: &str = "New project";
 
 fn folder() -> PathBuf {
     if let Some(folder) = std::env::var_os(FOLDER) {
@@ -298,6 +285,23 @@ pub fn age(since: SystemTime, now: SystemTime) -> String {
     }
 }
 
+/// The same where there is little room: "15h", or "now".
+pub fn short_age(since: SystemTime, now: SystemTime) -> String {
+    let long = age(since, now);
+    let mut words = long.split(' ');
+    match (words.next(), words.next()) {
+        (Some(number), Some(unit)) if number.parse::<u32>().is_ok() => {
+            let unit = if unit.starts_with("mo") {
+                "mo"
+            } else {
+                &unit[..1]
+            };
+            format!("{number}{unit}")
+        }
+        _ => "now".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,6 +316,11 @@ mod tests {
         assert_eq!(ago(29 * 86400), "29 days ago");
         assert_eq!(ago(364 * 86400), "12 months ago");
         assert_eq!(ago(800 * 86400), "2 years ago");
+        let short = |seconds| short_age(now - Duration::from_secs(seconds), now);
+        assert_eq!(short(5), "now");
+        assert_eq!(short(90), "1m");
+        assert_eq!(short(15 * 3600), "15h");
+        assert_eq!(short(70 * 86400), "2mo");
         assert_eq!(age(now + Duration::from_secs(5), now), "Just now");
     }
 

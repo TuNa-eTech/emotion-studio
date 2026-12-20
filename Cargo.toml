@@ -58,7 +58,7 @@ sha2 = "0.10"
 rustix = { version = "1", features = ["process"] }
 
 # Moves projects to the Trash. Rune already builds it.
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSTimeZone", "NSURL"] }
 
 # Tests: snapshots of documents and UI trees, and generated inputs for edit invariants.
 insta = { version = "1", features = ["json"] }

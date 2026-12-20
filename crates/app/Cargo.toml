@@ -19,6 +19,9 @@ serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation.workspace = true
+
 [features]
 # Rune's headless flags (`--snap`, `--script`, `--tree`) in release builds. Debug builds have them.
 tooling = ["rune/tooling"]

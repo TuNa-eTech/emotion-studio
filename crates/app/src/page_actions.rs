@@ -1,0 +1,329 @@
+//! What the sidebar, the pages and the command list do.
+
+use std::path::PathBuf;
+
+use emotion_agent::Agent;
+use emotion_project::Author;
+use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
+
+use crate::chat_actions::STEP;
+use crate::export::movies;
+use crate::layout::Panel;
+use crate::pages::{Page, Palette, title_from};
+use crate::shelf::{Sort, name};
+use crate::studio::Studio;
+
+/// What the command list offers.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Command {
+    Open(String),
+    New,
+    FindProjects,
+    Reveal,
+    Export,
+    ToggleSidebar,
+    Go(Page),
+}
+
+impl Command {
+    pub fn keys(&self) -> Option<&'static str> {
+        match self {
+            Self::New => Some("⌘N"),
+            Self::FindProjects => Some("⌘O"),
+            Self::ToggleSidebar => Some("⇧⌘S"),
+            Self::Go(Page::Settings) => Some("⌘,"),
+            _ => None,
+        }
+    }
+
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Open(_) => "Open project",
+            Self::New => "New project",
+            Self::FindProjects => "Import projects from a folder…",
+            Self::Reveal => "Show project in Finder",
+            Self::Export => "Export video",
+            Self::ToggleSidebar => "Open or collapse the sidebar",
+            Self::Go(page) => page.name(),
+        }
+    }
+}
+
+/// Projects in the list while nothing is typed, and when something is.
+const RECENT: usize = 6;
+const MATCHES: usize = 30;
+
+impl Studio {
+    // Pages
+
+    pub fn go(&mut self, page: Page) {
+        if page != Page::Editor && self.pages.now == Page::Editor {
+            // Nothing half done stays behind where nobody sees it.
+            self.finish_writing();
+            if self.engine.is_playing() {
+                self.pause();
+            }
+        }
+        self.pages.now = page;
+        self.pages.peek = None;
+        match page {
+            Page::Editor => self.pages.news = false,
+            Page::Home => self.pages.idea.focused = true,
+            Page::Settings => self.chat.look_for(&Agent::ALL),
+            _ => {}
+        }
+    }
+
+    /// Shows a project in the editor, whatever is open now.
+    pub fn visit(&mut self, id: &str) {
+        self.open_project(id);
+        if self.projects.open == id {
+            self.go(Page::Editor);
+        }
+    }
+
+    /// Keys that work on every page. `None` leaves the key to the editor.
+    pub fn page_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        if self.canvas.is_full() {
+            return None;
+        }
+        if event.is_command('s') && event.mods.shift {
+            let open = self.panels.sidebar_open;
+            self.set_open(Panel::Sidebar, !open);
+            return Some(true);
+        }
+        if !event.mods.shift {
+            let command = [
+                ('n', Command::New),
+                ('o', Command::FindProjects),
+                (',', Command::Go(Page::Settings)),
+            ];
+            if event.is_command('k') {
+                self.toggle_commands();
+                return Some(true);
+            }
+            if let Some((_, command)) = command.into_iter().find(|(key, _)| event.is_command(*key))
+            {
+                self.run(command, tx);
+                return Some(true);
+            }
+        }
+        if self.pages.now == Page::Editor {
+            return None;
+        }
+        // The other keys are the editor's, which is out of sight.
+        let back = event.key == Key::Escape;
+        if back {
+            self.go(Page::Editor);
+        }
+        Some(back)
+    }
+
+    // The command list
+
+    pub fn toggle_commands(&mut self) {
+        self.pages.palette = match self.pages.palette {
+            Some(_) => None,
+            None => {
+                let mut palette = Palette::default();
+                palette.query.focused = true;
+                Some(palette)
+            }
+        };
+        self.pages.peek = None;
+    }
+
+    /// What fits the typed words, in groups.
+    pub fn commands(&self) -> Vec<(&'static str, Vec<Command>)> {
+        let query = self.pages.palette.as_ref().map(|p| p.query.text.trim());
+        let query = query.unwrap_or_default().to_lowercase();
+        let fits = |name: &str| name.to_lowercase().contains(&query);
+        let shelf = &self.projects.shelf;
+        let mut projects: Vec<_> = shelf.sorted(&self.projects.entries);
+        projects.retain(|e| fits(name(e)) && (!query.is_empty() || !shelf.is_archived(&e.id)));
+        projects.truncate(if query.is_empty() { RECENT } else { MATCHES });
+        let projects = projects
+            .iter()
+            .map(|e| Command::Open(e.id.clone()))
+            .collect();
+        let pick = |commands: Vec<Command>| {
+            let fitting = commands.into_iter().filter(|c| fits(c.name()));
+            fitting.collect::<Vec<_>>()
+        };
+        let actions = pick(vec![
+            Command::New,
+            Command::FindProjects,
+            Command::Reveal,
+            Command::Export,
+            Command::ToggleSidebar,
+        ]);
+        let mut pages: Vec<_> = Page::PLACES.map(Command::Go).into();
+        pages.extend([Page::Projects, Page::Settings].map(Command::Go));
+        let title = match query.is_empty() {
+            true => "Recent projects",
+            false => "Projects",
+        };
+        let groups = [
+            (title, projects),
+            ("Quick actions", actions),
+            ("Go to", pick(pages)),
+        ];
+        let filled = groups.into_iter().filter(|(_, items)| !items.is_empty());
+        filled.collect()
+    }
+
+    /// Runs the marked command, or another one.
+    pub fn choose_command(&mut self, index: Option<usize>, tx: &mut Tx) {
+        let Some(palette) = &self.pages.palette else {
+            return;
+        };
+        let index = index.unwrap_or(palette.marked());
+        let commands = self.commands().into_iter().flat_map(|(_, items)| items);
+        let command = commands.into_iter().nth(index);
+        if let Some(command) = command {
+            self.pages.palette = None;
+            self.run(command, tx);
+        }
+    }
+
+    /// Moves the mark, round the ends.
+    pub fn mark_command(&mut self, by: i64, tx: &mut Tx) {
+        let count: usize = self.commands().iter().map(|(_, items)| items.len()).sum();
+        if let Some(palette) = &mut self.pages.palette
+            && count > 0
+        {
+            palette.mark((palette.marked() as i64 + by).rem_euclid(count as i64) as usize);
+            tx.scroll_into_view(format!("command-{}", palette.marked()));
+        }
+    }
+
+    pub fn run(&mut self, command: Command, tx: &mut Tx) {
+        match command {
+            Command::Open(id) => self.visit(&id),
+            Command::New => self.new_project(),
+            Command::FindProjects => self.choose_folder(tx),
+            Command::Reveal => self.reveal_project(&self.projects.open.clone(), tx),
+            Command::Export => {
+                self.go(Page::Editor);
+                if self.exporter.open.is_none() {
+                    self.toggle_export();
+                }
+            }
+            Command::ToggleSidebar => {
+                let open = self.panels.sidebar_open;
+                self.set_open(Panel::Sidebar, !open);
+            }
+            Command::Go(page) => self.go(page),
+        }
+    }
+
+    // Projects
+
+    /// Makes a project from what is typed on the home page and asks the agent for it.
+    pub fn start_idea(&mut self) {
+        let idea = self.pages.idea.text.trim().to_owned();
+        if idea.is_empty() || self.locked() {
+            return;
+        }
+        let Some(id) = self.projects.create(&title_from(&idea)) else {
+            return;
+        };
+        self.pages.idea = TextEdit::default();
+        self.visit(&id);
+        self.chat.composer = TextEdit::new(idea);
+        self.set_open(Panel::Chat, true);
+        // The words stay in the field if there is no agent to take them.
+        self.send();
+    }
+
+    pub fn reveal_project(&mut self, id: &str, tx: &mut Tx) {
+        let folder = self.projects.library().folder(id);
+        if let Err(error) = tx.reveal_path(&folder) {
+            tracing::warn!(%error, "the project's folder cannot be shown");
+        }
+    }
+
+    /// Changes how projects are kept, and remembers it.
+    pub fn arrange(&mut self, change: impl FnOnce(&mut crate::shelf::Shelf)) {
+        change(&mut self.projects.shelf);
+        self.pages.over = None;
+        self.remember_shelf();
+    }
+
+    pub fn set_sort(&mut self, sort: Sort) {
+        self.arrange(|shelf| shelf.sort = sort);
+    }
+
+    pub fn place_project(&mut self, project: &str, at: &str) {
+        let entries = self.projects.entries.clone();
+        self.arrange(|shelf| shelf.place(project, at, &entries));
+    }
+
+    /// Adds a folder, with a project in it if one is given, and starts naming it.
+    pub fn add_folder(&mut self, project: Option<&str>) {
+        let mut id = String::new();
+        self.arrange(|shelf| {
+            id = shelf.add_folder("New folder");
+            if let Some(project) = project {
+                shelf.put(project, Some(&id));
+            }
+        });
+        self.start_renaming(&id);
+    }
+
+    pub fn toggle_archive(&mut self) {
+        self.pages.archived ^= true;
+        self.pages.peek = None;
+    }
+
+    /// Whether the last thing that happened to a project is an agent's turn.
+    pub fn can_undo_turn(&self, id: &str) -> bool {
+        id == self.projects.open && self.history.next_undo() == Some((STEP, Author::Agent))
+    }
+
+    // Projects from elsewhere
+
+    /// Asks for a folder and looks for projects in it. Only there: looking everywhere would make
+    /// the system ask for the person's documents.
+    pub fn choose_folder(&mut self, tx: &mut Tx) {
+        let options = FileDialogOptions {
+            title: "Look for projects in".into(),
+            directory: movies(),
+            confirm_label: Some("Choose".into()),
+            ..FileDialogOptions::default()
+        };
+        tx.open_folder(options, |s: &mut Studio, answer, _| {
+            if let Ok(Some(folder)) = answer {
+                s.look_in(folder);
+            }
+        });
+    }
+
+    pub fn look_in(&mut self, folder: PathBuf) {
+        self.go(Page::Import);
+        let library = self.projects.library().clone();
+        self.pages.finder.look(&library, folder);
+        self.find_if_headless();
+    }
+
+    pub fn adopt(&mut self, projects: Vec<PathBuf>) {
+        let library = self.projects.library().clone();
+        self.pages.finder.copy(&library, projects);
+        self.find_if_headless();
+    }
+
+    pub fn poll_finder(&mut self) -> bool {
+        let (changed, new) = self.pages.finder.poll();
+        if !new.is_empty() {
+            self.projects.take_in(&new);
+        }
+        changed
+    }
+
+    fn find_if_headless(&mut self) {
+        while rune::is_headless() && self.pages.finder.is_busy() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.poll_finder();
+        }
+    }
+}

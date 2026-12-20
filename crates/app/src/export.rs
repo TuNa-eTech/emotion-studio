@@ -94,6 +94,8 @@ pub struct Exporter {
     pub open: Option<Before>,
     pub choice: Choice,
     pub end: Option<End>,
+    /// The project the video is of.
+    pub project: String,
     job: Option<Job>,
     waker: Option<Waker>,
 }
@@ -104,6 +106,7 @@ impl Exporter {
             open: None,
             choice: choice.checked(),
             end: None,
+            project: String::new(),
             job: None,
             waker: None,
         }

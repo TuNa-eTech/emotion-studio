@@ -8,7 +8,7 @@ use rune::{
     Color, Cursor, Drag, El, GesturePhase, Icon, Key, Phase, PointerEvent, PopupItem, PopupMenu,
     Shape, TextStyle, Tx, col, el, row, text, text_input,
 };
-use rune_kit::{IconButton, IconButtonVariant, Kit, glyphs};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use super::{card, icons, panel_head, toolbar};
 use crate::layout::{PANEL_HEAD, Panel, Zone};
@@ -106,7 +106,7 @@ fn veil([width, height]: [f32; 2], k: &Kit) -> El {
 fn headers(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
     let rows = project.tracks.iter().rev().enumerate();
     let names = rows.map(|(row, track)| header(s, track, camera.y(row), k));
-    let add = IconButton::new(&glyphs::PLUS)
+    let add = IconButton::new(&icons::PLUS)
         .variant(IconButtonVariant::Ghost)
         .side(28.0)
         .help("Add track")
@@ -171,14 +171,14 @@ fn header(s: &Studio, track: &Track, y: f32, k: &Kit) -> El {
         );
     }
     let (eye, eye_help) = match track.hidden {
-        true => (&glyphs::EYE_OFF, "Show track"),
-        false => (&glyphs::EYE, "Hide track"),
+        true => (&icons::EYE_OFF, "Show track"),
+        false => (&icons::EYE, "Hide track"),
     };
     let (sound, sound_help) = match track.muted {
         true => (&icons::SILENT, "Unmute track"),
         false => (&icons::SOUND, "Mute track"),
     };
-    let lock = (&glyphs::LOCK, "Unlock track");
+    let lock = (&icons::LOCK, "Unlock track");
     base.on_secondary_press({
         let track = track.clone();
         move |_: &mut Studio, press, tx: &mut Tx| track_menu(&track, press, tx)

@@ -58,6 +58,10 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 
 - `Project` is the source of truth, and every change to it is an `Edit` applied through `History`, which makes it undoable (`Studio::edit`). After each one `Studio::changed` gives the new `Arc<Project>` to the preview, the clip pictures, the timeline and the saver.
 - The timeline draws the project's own clips; Rune's widget and `TimelineState` are not used, only its zoom and ruler maths. `project/arrange.rs` has the rules (group moves, trims, ripple, gaps) as pure functions: while a drag lasts, `Project::place` says where the clips would go, and the edits come when it ends. `app/timeline.rs` is zoom, scroll, selection and hit tests, `actions.rs` the commands and keys, `ui/timeline.rs` and `ui/toolbar.rs` the drawing.
+- `pages.rs` says what is beside the sidebar: the editor or a page (`Studio::go`, `Studio::visit` for a project). `page_actions.rs` has what pages, the sidebar and the Command K list do; `Studio::page_key` takes keys before the editor does, so a page never lets Space or Delete reach the timeline. Pages share their parts in `ui/page.rs`.
+- `shelf.rs` is how the person keeps projects: pins, folders, archive and order, all pure. It is a preference of this computer, not a file in the library; `Studio::arrange` changes and saves it.
+- `finder.rs` looks for projects in a folder the person chooses and copies them with `Library::adopt`. It never looks elsewhere by itself, because macOS would ask for permission.
+- `ui/later.rs` has Brand kits, Creative DNA, Inspirations and Publish. They are only drawn: their buttons are off and nothing typed there is kept.
 - `pictures.rs` draws one picture per clip on a worker thread, keyed by `emotion_render::look`, and keeps the old one until the new one is ready.
 - Documents from disk go through `Library::load`, which checks the version and `Project::check`. Raise `VERSION` in `project` when older code would misread a file.
 - `saver.rs` writes projects and thumbnails on its own thread, half a second after the last edit and when the window closes. Call `Saver::flush` before anything else reads or moves a project's folder.
@@ -77,6 +81,7 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - `EMOTION_STUDIO_AGENTS` is a search path that replaces the person's, for tests with a stand-in CLI. Headless runs look for no agents without it. `cargo run -p emotion-agent --example agents` lists what is installed.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
 - In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
+- Every icon is from Phosphor Icons 2.1.1: `ui/icons.rs` names them, and `icons::IN_CONTROLS` puts them into the kit's own controls. Do not use `rune_kit::glyphs` or draw paths. To add one, save its file from `@phosphor-icons/core` (`assets/regular/NAME.svg`, or `bold` and `fill` with that suffix) in `crates/app/assets/phosphor` and add a line.
 - UI text is English, in sentence case. Keep button and suggestion texts short enough for the smallest window (860 × 560). Projects and chats may be in any language. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
 - Keep Rune out of `project`, `library`, `render` and `agent`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
 
@@ -110,7 +115,7 @@ Ask the owner before building on this:
 
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: no button adds new text or shapes (an agent can). Codex has not been run signed in. Sounds are decoded into memory as a whole (about 23 MB a minute).
+Not built yet: no button adds new text or shapes (an agent can). What is behind the pages in `ui/later.rs`, and signing in to a workspace, needs a server or an account with others: ask first. Codex has not been run signed in. Sounds are decoded into memory as a whole (about 23 MB a minute).
 
 ## UI reference: HyperFrames Studio
 

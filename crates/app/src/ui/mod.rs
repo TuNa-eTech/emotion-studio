@@ -4,10 +4,16 @@ mod chat;
 mod composer;
 mod export;
 mod header;
-mod icons;
+mod home;
+pub mod icons;
+mod later;
+mod library;
 mod media;
 mod mix;
+mod page;
+mod palette;
 mod preview;
+mod settings;
 mod sidebar;
 mod stage;
 mod timeline;
@@ -18,6 +24,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::importer::can_import;
 use crate::layout::{GAP, HEADER, PANEL_HEAD, Panel, STRIP, Zone, layout};
+use crate::pages::Page;
 use crate::studio::Studio;
 use crate::theme::{self, CARD_RADIUS};
 
@@ -33,11 +40,28 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     let l = layout(window, &s.panels);
 
+    let mut over = Vec::new();
+    palette::view(s, &k, &mut over);
+    let sidebar = sidebar::view(s, l.sidebar, &k, &mut over);
+    let page = match s.pages.now {
+        Page::Editor => None,
+        Page::Home => Some(home::view(s, l.content, &k)),
+        Page::Projects => Some(library::projects(s, l.content, &k)),
+        Page::Import => Some(library::import(s, l.content, &k)),
+        Page::Settings => Some(settings::view(s, l.content, &k)),
+        Page::BrandKits => Some(later::brand_kits(s, l.content, &k)),
+        Page::CreativeDna => Some(later::creative_dna(l.content, &k)),
+        Page::Inspirations => Some(later::inspirations(s, l.content, &k)),
+        Page::Publish => Some(later::publish(s, l.content, &k)),
+    };
+    if let Some(page) = page {
+        return body(s, cx, sidebar, page, &k).children(over);
+    }
+
     let left = 2.0 * GAP + l.sidebar.size;
     s.canvas
         .set_place([left + l.chat.size + GAP, HEADER, l.preview, l.top]);
     let origin = [left, HEADER + l.top + GAP];
-    let mut over = Vec::new();
     mix::view(s, &k, &mut over);
     let top = row()
         .key("top")
@@ -57,23 +81,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(top)
         .child(handle(Panel::Timeline, l.timeline, &k))
         .child(timeline::view(s, l.content, l.timeline, origin, &k));
-    col()
-        .w_full()
-        .h_full()
-        .fill(k.c.page)
-        .child(header::view(s, cx.chrome_insets(), &k))
-        .child(
-            row()
-                .key("body")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(GAP)
-                .pb(GAP)
-                .gap(GAP)
-                .child(sidebar::view(s, l.sidebar, &k))
-                .child(content),
-        )
+    body(s, cx, sidebar, content, &k)
         .children(media::held(s, &k))
         .children(over)
         .accepts_files(can_import)
@@ -94,6 +102,27 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             s.media
                 .complain("Only videos, images and audio can be imported.".into());
         })
+}
+
+/// The header, the sidebar and what is beside it.
+fn body(s: &Studio, cx: &Cx<Studio>, sidebar: El, content: El, k: &Kit) -> El {
+    col()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(header::view(s, cx.chrome_insets(), k))
+        .child(
+            row()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(GAP)
+                .pb(GAP)
+                .gap(GAP)
+                .child(sidebar)
+                .child(content),
+        )
 }
 
 /// A panel's surface. Its content is cut at the rounded corners.
@@ -135,10 +164,10 @@ fn side_panel(
 /// A panel's title and its fold button.
 fn panel_head(panel: Panel, title: &'static str, open: bool, buttons: Vec<El>, k: &Kit) -> El {
     let glyph = match (panel, open) {
-        (Panel::Media, _) => &rune_kit::glyphs::CHEVRONS_RIGHT,
-        (Panel::Timeline, true) => &rune_kit::glyphs::CHEVRON_DOWN,
-        (Panel::Timeline, false) => &rune_kit::glyphs::CHEVRON_UP,
-        _ => &rune_kit::glyphs::CHEVRONS_LEFT,
+        (Panel::Media, _) => &icons::FAR_RIGHT,
+        (Panel::Timeline, true) => &icons::DOWN,
+        (Panel::Timeline, false) => &icons::UP,
+        _ => &icons::FAR_LEFT,
     };
     row()
         .w_full()

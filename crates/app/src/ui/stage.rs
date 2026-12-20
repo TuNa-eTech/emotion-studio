@@ -6,8 +6,9 @@ use rune::{
     Color, Cursor, Drag, El, Icon, Key, Phase, Shape, SurfaceFit, Tx, col, el, hex, row, text,
     text_input,
 };
-use rune_kit::{IconButton, IconButtonVariant, Kit, glyphs};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
 
+use super::icons;
 use crate::canvas::{Fit, Safe};
 use crate::studio::Studio;
 use crate::theme::{STAGE, on_stage};
@@ -281,7 +282,7 @@ fn main_row(content: &Content, k: &Kit) -> El {
         row()
             .key("font-size")
             .center_y()
-            .child(button("smaller", &glyphs::MINUS, "Smaller text", k, |s| {
+            .child(button("smaller", &icons::MINUS, "Smaller text", k, |s| {
                 s.grow_font(-4.0);
             }))
             .child(
@@ -293,14 +294,14 @@ fn main_row(content: &Content, k: &Kit) -> El {
                     .font(k.ty.small)
                     .color(k.c.text_base),
             )
-            .child(button("larger", &glyphs::PLUS, "Larger text", k, |s| {
+            .child(button("larger", &icons::PLUS, "Larger text", k, |s| {
                 s.grow_font(4.0);
             }))
     });
     let write = content.text().map(|_| {
         button(
             "write",
-            &glyphs::CURSOR_TEXT,
+            &icons::EDIT_TEXT,
             "Edit text (double-click)",
             k,
             Studio::start_writing,

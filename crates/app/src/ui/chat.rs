@@ -5,7 +5,7 @@ use emotion_project::Author;
 use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, Markdown,
-    MarkdownStyle, Spinner, glyphs,
+    MarkdownStyle, Spinner,
 };
 
 use super::{composer, icons, side_panel};
@@ -41,7 +41,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         let history = button(&icons::HISTORY, "Conversations");
         let history = history.on_press(|s: &mut Studio, tx: &mut Tx| chats(s, tx));
         buttons.push(history.build(k).key("chats"));
-        let new = button(&glyphs::PLUS, "New conversation");
+        let new = button(&icons::PLUS, "New conversation");
         buttons.push(new.on_press(Studio::new_chat).build(k).key("new-chat"));
     }
     let content = || {
@@ -52,7 +52,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
             .min_h(0.0)
             .child(conversation(s, zone.size, k))
             .children(missing(s, k))
-            .child(composer::view(s, k))
+            .child(composer::view(s, zone.size, k))
     };
     side_panel(Panel::Chat, "Chat", &icons::CHAT, zone, buttons, content, k)
 }
@@ -124,7 +124,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     let down = s.chat.away.then(|| {
         // It floats over the end of the messages.
         el().key("to-end").w_full().h(0.0).child(
-            IconButton::new(&glyphs::CHEVRON_DOWN)
+            IconButton::new(&icons::DOWN)
                 .variant(IconButtonVariant::Outline)
                 .side(30.0)
                 .help("Scroll to the end")
@@ -237,8 +237,8 @@ fn work(s: &Studio, first: usize, items: &[Item], end: usize, k: &Kit) -> El {
         false => title,
     };
     let chevron = match open {
-        true => &glyphs::CHEVRON_DOWN,
-        false => &glyphs::CHEVRON_RIGHT,
+        true => &icons::SMALL_DOWN,
+        false => &icons::SMALL_RIGHT,
     };
     let head = k
         .interactive(row())
@@ -292,16 +292,16 @@ fn line(index: usize, item: &Item, k: &Kit) -> El {
         ),
         Item::Step(step, state) => {
             let glyph = match step.kind {
-                StepKind::Read => &glyphs::EYE,
+                StepKind::Read => &icons::EYE,
                 StepKind::Edit => &icons::PENCIL,
                 StepKind::Command => &icons::TERMINAL,
-                StepKind::Search => &glyphs::SEARCH,
-                StepKind::Other => &glyphs::SPARKLE,
+                StepKind::Search => &icons::SEARCH,
+                StepKind::Other => &icons::SPARKLE,
             };
             let mark = match state {
                 State::Going => Spinner::new().size(11.0).color(k.c.icon_accent).build(k),
                 State::Done => icon(glyph, 12.0).color(k.c.icon_faint),
-                State::Failed(_) => icon(&glyphs::CIRCLE_X, 12.0).color(k.c.danger.fg),
+                State::Failed(_) => icon(&icons::FAILED, 12.0).color(k.c.danger.fg),
             };
             let head = row()
                 .w_full()

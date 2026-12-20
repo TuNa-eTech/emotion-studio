@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh, xuất video và chat với agent đã chạy. Chữ trong app là tiếng Anh; các nhãn tiếng Việt trong plan này chỉ để mô tả.
+Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh, xuất video, chat với agent và các trang cạnh sidebar đã chạy. Chữ trong app là tiếng Anh; các nhãn tiếng Việt trong plan này chỉ để mô tả.
 
 ## Ý tưởng đáng học
 
@@ -244,7 +244,21 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 
 ## Không làm trong plan này
 
-Chia sẻ và đồng bộ cloud, cộng đồng, đăng lên mạng xã hội, tín dụng và gói trả phí, avatar và giọng nói AI, brand kit, bài học, linh vật. Storyboard, phụ đề, keyframe, hiệu ứng và chỉnh màu để sau khi 5 phần chạy ổn.
+Chia sẻ và đồng bộ cloud, cộng đồng, đăng lên mạng xã hội, tín dụng và gói trả phí, avatar và giọng nói AI, bài học, linh vật. Brand kit và trang đăng video mới có giao diện (giai đoạn 7). Storyboard, phụ đề, keyframe, hiệu ứng và chỉnh màu để sau khi 5 phần chạy ổn.
+
+## Giai đoạn 7: Sidebar đầy đủ và các trang (phần giao diện đã xong)
+
+Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
+
+**Chạy thật**
+- Danh sách dự án: ghim, thư mục, lưu trữ, 5 cách sắp xếp, kéo để đổi thứ tự hoặc thả vào thư mục, thẻ xem nhanh khi dừng chuột.
+- Mỗi hàng báo agent đang làm, đang chờ trả lời hay đã xong, và phần trăm xuất video. Dự án đang mở có từ 2 cuộc chat trở lên thì hiện chúng bên dưới.
+- Menu dự án: đổi tên, nhân đôi, hoàn tác lần sửa cuối của agent, ghim, lưu trữ, chuyển thư mục, hiện trong Finder, chép đường dẫn, bỏ vào Thùng rác.
+- Home (mô tả video rồi giao cho agent), All projects, Import projects, Settings, bảng lệnh ⌘K. Phím ⌘N, ⌘O, ⌘, và ⇧⌘S.
+
+**Mới có giao diện**, nút tắt và có dòng "Not available yet": Brand kits, Creative DNA, Inspirations, Publish (lịch tháng và số liệu), đăng nhập và mời người vào workspace.
+
+**Còn lại:** Brand kits và Creative DNA có thể làm ngay trên máy, dưới dạng file mà agent đọc. Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
 
 ## Thứ tự và phụ thuộc
 

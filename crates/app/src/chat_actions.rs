@@ -8,6 +8,7 @@ use emotion_project::{Author, Project};
 use rune::TextEdit;
 
 use crate::chat::{Asking, Chats, Found, Item, Note, Working, prompt};
+use crate::pages::Page;
 use crate::studio::Studio;
 use crate::tools;
 use crate::watch::{Read, Watcher};
@@ -17,7 +18,7 @@ pub const RULES: &str = include_str!("agent_rules.md");
 
 /// How often an agent is asked to fix a document that cannot be used.
 const FIXES: u32 = 2;
-const STEP: &str = "Agent edit";
+pub const STEP: &str = "Agent edit";
 pub const CHAT: &str = "chat";
 
 impl Studio {
@@ -392,6 +393,7 @@ impl Studio {
         }
         chat.is_up_to_date(agent);
         self.save_chats();
+        self.pages.news = self.pages.now != Page::Editor;
         if went_well {
             self.start_next();
         } else {

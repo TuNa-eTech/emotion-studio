@@ -251,6 +251,7 @@ impl Studio {
 
     fn export_to(&mut self, file: PathBuf) {
         let (project, files) = (self.history.project().clone(), self.media.files.clone());
+        self.exporter.project = self.projects.open.clone();
         self.exporter.start(project, files, file);
         // A snapshot does not wait for real time to pass.
         while rune::is_headless() && self.exporter.status().is_some() {
