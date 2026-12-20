@@ -4,13 +4,19 @@ use std::time::Duration;
 use emotion_project::{Placement, Project};
 use emotion_render::{PreviewEngine, PreviewFrame, PreviewStats};
 use rune::native_surface::{ByteFrame, ColorInfo, Format};
+use rune::prefs::Prefs;
 use rune::{Key, KeyEvent, NativeSurface, Tx, Waker};
 use rune_kit::timeline::{TimelineDragTransaction, TimelineState};
 
+use crate::layout::{Panel, Panels};
 use crate::timeline;
 
 /// How long `--playback-test` plays, in seconds.
 const PLAYBACK_TEST: f64 = 8.0;
+
+/// Names the folder the settings are saved in. Same as the bundle id in `Cargo.toml`.
+const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
+const PANELS: &str = "panels";
 
 /// State of the window. The project is the source of truth; the timeline mirrors it.
 pub struct Studio {
@@ -21,6 +27,8 @@ pub struct Studio {
     /// What the transport bar shows, refreshed a few times a second.
     pub stats: PreviewStats,
     pub error: Option<String>,
+    pub panels: Panels,
+    prefs: Prefs,
     stats_at: f64,
     /// Set by `--playback-test`: when playback started, once it has.
     playback_test: Option<Option<f64>>,
@@ -48,7 +56,15 @@ impl Studio {
                 }
             }
         });
+        // Snapshots must not depend on how this machine's window was left.
+        let prefs = if rune::is_headless() {
+            Prefs::memory()
+        } else {
+            Prefs::open(APP_ID)
+        };
         let studio = Self {
+            panels: prefs.get(PANELS).unwrap_or_default(),
+            prefs,
             timeline: timeline::from_project(&project),
             project,
             picture,
@@ -133,6 +149,23 @@ impl Studio {
         self.timeline.set_playhead(i64::from(frame));
         self.engine.seek(frame);
         self.wait_if_headless(frame);
+    }
+
+    /// Folds or opens a panel.
+    pub fn set_open(&mut self, panel: Panel, open: bool) {
+        self.panels.set_open(panel, open);
+        self.save_panels();
+    }
+
+    pub fn save_panels(&mut self) {
+        if let Err(error) = self.prefs.set(PANELS, &self.panels) {
+            tracing::warn!(%error, "panel sizes were not saved");
+        }
+    }
+
+    /// Undoes a cancelled resize.
+    pub fn restore_panels(&mut self) {
+        self.panels = self.prefs.get(PANELS).unwrap_or_default();
     }
 
     /// Writes a finished clip drag to the project and shows the result.

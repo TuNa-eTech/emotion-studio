@@ -1,0 +1,206 @@
+# Plan giao diện: 5 phần chính của Emotion Studio
+
+Nguồn tham chiếu là HyperFrames Desktop 0.1.0 trong `.reference-source/` (bản Electron đã đóng gói) và ảnh chụp màn hình. Các con số về HyperFrames bên dưới đọc từ bundle đó. Khả năng của Rune và fframes được đối chiếu với mã nguồn ở đúng bản đang ghim: Rune `1d1f137`, fframes 1.5.0.
+
+Chỉ học ý tưởng và cách tương tác. App này không có giấy phép mở như `packages/studio`, nên không chép code, font (TT Norms, ABC Solar), icon, linh vật hay tên gọi.
+
+## Màn hình đích
+
+```
+┌───────────────────────── Header: dự án · Xuất video ─────────────────────────┐
+│ 1 Sidebar │ 2 Chat agent        │ 3 Preview             │ 4 Media            │
+│ dự án     │ hội thoại, ô nhập   │ khung hình, transport │ tìm, nhập, lưới    │
+│           ├─────────────────────┴───────────────────────┴────────────────────┤
+│           │ 5 Timeline: thanh công cụ, thước, track, clip                    │
+└───────────┴──────────────────────────────────────────────────────────────────┘
+```
+
+Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát, timeline cơ bản. Chưa có: nội dung cho sidebar, chat và media, lưu file, undo, âm thanh.
+
+## Ý tưởng đáng học
+
+1. **Một tài liệu, một đường sửa.** Người dùng và agent cùng sửa dự án qua một lịch sử. Mỗi lượt chạy của agent là một bước hoàn tác được cả cụm, và lịch sử ghi rõ ai sửa.
+2. **Khóa timeline khi agent đang sửa**, để hai bên không ghi đè nhau.
+3. **Panel tự co theo luật cố định**, không cho kéo thả tự do. Thiếu chỗ thì panel gập thành dải hẹp, preview luôn còn chỗ.
+4. **Nền giấy sáng, sân khấu đen.** Khung hình là vùng tối duy nhất nên mắt luôn về đó.
+5. **Nút bị tắt nói lý do**, ví dụ "Chọn một clip để cắt" hoặc "Đưa playhead vào trong clip để cắt".
+6. **Panel trống chỉ ra việc tiếp theo**, ví dụ "Thả video, ảnh hoặc âm thanh vào đây".
+
+## Quyết định kỹ thuật
+
+| Vấn đề | Chọn | Lý do |
+| --- | --- | --- |
+| Timeline | Tự vẽ phần nhìn, giữ `TimelineState` của Rune cho bắt dính, zoom, kéo, cắt mép | Widget `Timeline` vẽ clip thành hình khối: không có chỗ cho tên, ảnh thu nhỏ hay sóng âm; thước ghi `30f` thay vì `00:01`. API kéo (`begin_drag`, `preview_drag`, `commit_drag`) là public nên dùng lại được |
+| Bố cục | Hàm thuần tính bề rộng + tay kéo, không dùng `Dock` | Vị trí panel cố định, và hàm thuần thì test được |
+| Undo | Ngăn xếp `Arc<Project>` kèm nhãn và người sửa | Dự án chỉ là dữ liệu nhỏ, không cần tính thao tác ngược |
+| Tỉ lệ khung | Một `Composition<W, H>` cho mỗi tỉ lệ: 16:9, 9:16, 1:1, 4:5 | fframes lấy kích thước lúc biên dịch |
+| Âm thanh preview | `AudioMixer` của fframes đẩy vào `AudioOutput` của Rune | Cùng bộ trộn với lúc xuất file, nên nghe giống nhau. Không dùng `MultiTrackMixer` vì sẽ thành hai bộ trộn |
+| Ảnh thu nhỏ | `Thumbnails` của Rune cho file video; `FrameRender` thu nhỏ cho clip đồ họa | `ThumbnailStripPool` cần tự viết bộ giải mã: Rune không kèm cái nào |
+| Video trong preview | Bản nhẹ 540p toàn keyframe; xuất file dùng file gốc | File gốc rớt 14–33% khung hình khi có nhát cắt (đo ở giai đoạn 0) |
+| Agent | Chạy CLI `claude` có sẵn trên máy, trao đổi bằng `stream-json` | HyperFrames làm đúng cách này; không phải giữ khóa API |
+
+Hai crate mới, đều không phụ thuộc Rune: `crates/library` (dự án và file media trên đĩa) và `crates/agent` (chạy CLI, đọc luồng sự kiện).
+
+## Giai đoạn 0: thử hai rủi ro (đã xong)
+
+Đo bằng bản release trên MacBook M1, màn hình 60 Hz. Code thử: `crates/app/examples/timeline.rs` và `crates/render/examples/video_clip.rs`; lệnh chạy ghi ở đầu mỗi file.
+
+### Timeline tự vẽ: đạt
+
+10 track, 200 clip có tên và ảnh thu nhỏ, mỗi clip là một phần tử Rune. Ngưỡng là 16 ms mỗi khung hình.
+
+| Thao tác | CPU p95 | Trễ trong cửa sổ thật (2 lần đo × 300 khung) |
+| --- | --- | --- |
+| Cuộn | 1,2 ms | 1 |
+| Zoom, bắt đầu khi thấy cả 200 clip | 2,1 ms | 3 |
+| Kéo clip qua các track | 0,9 ms | 7 |
+
+Không cần phương án dự phòng `canvas_live`. Hai điều mang sang giai đoạn 3:
+- Không dùng `truncate()` cho tên clip. Nó dàn lại chữ ở mỗi bước zoom, làm p95 lên 22 ms và trễ 99 trên 300 khung hình. Để mép clip che phần chữ thừa.
+- Clip đang kéo phải vẽ trên cùng. Bản thử vẽ theo thứ tự danh sách nên nó chui xuống dưới clip khác.
+
+### Clip video trong preview: file gốc không đạt, bản nhẹ đạt
+
+Ngưỡng là rớt không quá 1% khung hình. Bản nhẹ là H.264 960 × 540, khung hình nào cũng là keyframe.
+
+| Nguồn | Phát một đoạn | Cắt mỗi giây | Tua lùi, p95 | Tải lại sau khi sửa, p50 |
+| --- | --- | --- | --- | --- |
+| 1080p30 | 0% | 14% | 146 ms | 124 ms |
+| 1080p60 | 1,5% | 30% | 291 ms | 155 ms |
+| 4K30 HEVC | 1,3% | 33% | 384 ms | 154 ms |
+| Bản nhẹ 540p | 0% | 2,5% | 16 ms | 34 ms |
+| Bản nhẹ 540p, chung bộ giải mã | – | 0% | 9 ms | 33 ms |
+
+- fframes mở một bộ giải mã riêng cho mỗi `Clip`, nên mỗi nhát cắt phải mở lại file. Đọc bằng `Frame::video_frame_at` thì các đoạn của một file dùng chung một bộ.
+- Tua lùi chậm vì phải giải mã lại từ keyframe trước đó.
+- `PreviewEngine` tạo lại `Previewer` sau mỗi lần sửa, tức là đóng mọi bộ giải mã.
+
+**Chốt:** preview đọc bản nhẹ bằng `video_frame_at`; xuất file đọc file gốc. Chưa thử: tạo bản nhẹ ngay trong app, và preview video cùng timeline trong một cửa sổ.
+
+## Giai đoạn 1: khung 5 vùng (đã xong)
+
+**Làm**
+- `theme.rs`: bộ màu sáng từ `Kit::from_palette`, nền giấy, thẻ bo 20, khoảng cách 14, sân khấu đen, một màu nhấn của riêng mình. Theme tối dùng cùng tên màu.
+- `layout.rs`: hàm thuần nhận kích thước cửa sổ và trạng thái gập, trả về bề rộng từng vùng.
+- Tách `view.rs` thành `ui/{header,sidebar,chat,preview,media,timeline}.rs`, cập nhật `rune.toml` để vẫn hot-patch được.
+- Header nằm trong thanh tiêu đề: tên dự án, nút Xuất video. Cần đổi `AppSpec` sang `App::titlebar`.
+- Nhớ bề rộng và trạng thái gập bằng `rune::prefs`. Cửa sổ mặc định tăng lên 1440 × 900.
+
+**Luật bố cục** (theo HyperFrames)
+
+| Vùng | Mặc định | Tối thiểu | Tối đa | Khi gập |
+| --- | --- | --- | --- | --- |
+| Chat | 34% cửa sổ | 280 | 720 | dải 44 |
+| Media | 20% cửa sổ | 268 | 620 | dải 44 |
+| Preview | phần còn lại | 200 | – | không gập |
+| Timeline | khoảng 40% chiều cao | 160 | chừa chỗ cho preview | gập còn thanh công cụ |
+
+Thiếu chỗ thì thu hẹp trước, sau đó gập media, rồi đến chat. Nếu người dùng vừa mở media thì chat nhường chỗ, nên bấm mở panel nào panel đó luôn hiện. Cửa sổ nhỏ nhất là 860 × 560 để luật này luôn đúng.
+
+Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đặt ở giai đoạn 2.
+
+**Xong khi:** test của `layout.rs` qua ở các cỡ 1024, 1280, 1440 và 1920; `cargo snap` cho thấy đủ 5 vùng ở cả hai theme; phát và kéo clip vẫn chạy như trước. Vùng chưa có tính năng hiện trạng thái trống thật, không có dữ liệu giả.
+
+**Kết quả:** phát 8 giây trong cửa sổ thật, 4 trên 5 lần không rớt khung hình nào; lần đầu rớt 2 trên khoảng 240.
+
+## Giai đoạn 2: dự án, undo và Sidebar (phần 1)
+
+Đứng trước các phần khác vì timeline, media và chat đều cần dự án lưu được và hoàn tác được.
+
+**Tài liệu (`crates/project`)**
+- Thêm `version`, `size`, `assets`; track thêm `hidden`, `muted`, `locked`.
+- Enum `Edit` (đặt, cắt đôi, xóa, thêm clip, đổi track, sửa nội dung…) với một hàm `apply`. Mọi thay đổi đi qua đây, thay cho việc UI gọi thẳng `place_clip`.
+- `History`: undo, redo, nhãn, người sửa (`You` hoặc `Agent`).
+- `proptest`: chuỗi `Edit` bất kỳ rồi undo hết phải về đúng bản đầu.
+
+**Lưu trữ (`crates/library`)**
+- Mỗi dự án là một thư mục: `project.json`, `assets/`, `.cache/`. Tự lưu sau khi ngừng sửa, ghi file tạm rồi đổi tên.
+
+**Sidebar**
+- Dự án mới, tìm kiếm, danh sách dự án (ảnh nhỏ, tên, tuổi: `15h`, `1d`, `1mo`), ghim, đổi tên, nhân bản, chuyển vào Thùng rác, Cài đặt. Gập thành dải icon.
+- Dùng `Sidebar`, `SidebarRow`, `Menu` có sẵn trong `rune-kit`.
+
+**Xong khi:** tạo, sửa, thoát và mở lại vẫn còn nguyên; ⌘Z và ⇧⌘Z chạy với mọi thao tác kéo.
+
+## Giai đoạn 3: Timeline (phần 5)
+
+**Nhìn**
+- Thước theo `mm:ss`. Clip bo 8: dải tên đen cao 16, bên dưới là ảnh thu nhỏ; clip âm thanh hiện sóng âm.
+- Đầu track có nút ẩn và tắt tiếng. Cuối track có nút `+`.
+
+**Thao tác**
+- Chọn một hoặc nhiều clip, kéo, cắt mép, cắt đôi, xóa, đóng khoảng trống, menu chuột phải.
+- Clip đang kéo luôn nằm trên cùng.
+- `TimelineState` chỉ kéo một clip mỗi lần. Kéo nhiều clip: áp cùng độ lệch cho cả nhóm, gộp thành một `Edit`.
+- Bắt dính và dồn clip bật/tắt được. Zoom bằng thanh trượt, vừa khung, phóng tới vùng chọn.
+
+| Phím | Việc | Phím | Việc |
+| --- | --- | --- | --- |
+| Space | Phát / dừng | S | Cắt tại playhead |
+| ← → | Lùi / tới 1 khung hình | V / B | Công cụ chọn / cắt |
+| ⇧← ⇧→ | Lùi / tới 10 khung hình | N | Bật tắt bắt dính |
+| J K L | Tua lùi, dừng, tua tới | Z | Phóng tới vùng chọn |
+| I / O | Điểm vào / ra | ⌫ | Xóa clip đang chọn |
+
+**Xong khi:** dựng lại được demo chỉ bằng timeline, từng bước undo được, và `--bench` vẫn cho kết quả như giai đoạn 0.
+
+## Giai đoạn 4: Preview và Xuất video (phần 3)
+
+**Preview**
+- Sân khấu đen, thanh tua mỏng, nút phát, `00:00 / 01:31`, toàn màn hình. Số liệu khung hình chuyển vào menu dành cho lập trình.
+- Menu `⋯`: tỉ lệ khung, chất lượng xem (đủ, 1/2, 1/4; file xuất luôn đủ nét), lưới, vùng an toàn của TikTok, Reels và Shorts.
+- Bấm vào phần tử để chọn, đồng bộ với timeline; kéo để di chuyển, kéo góc để đổi cỡ. `render` trả khung bao của từng clip để UI không phải tự đo chữ.
+- Nhấp đúp vào chữ để sửa; màu và cỡ chữ nằm trên một thanh nổi nhỏ.
+
+**Xuất video**
+- Bảng trong cột phải: độ phân giải, chất lượng, nơi lưu, tiến độ, hủy, mở trong Finder. Tiến độ lấy từ `FFramesLogger`, hủy bằng `AbortSignal`.
+
+**Xong khi:** `cargo measure` vẫn cho thấy preview khớp file xuất ở cả 4 tỉ lệ; hủy giữa chừng không để lại file hỏng.
+
+## Giai đoạn 5: Media và âm thanh (phần 4)
+
+**Panel**
+- Nút `+`, thả file từ Finder, tìm kiếm, lọc theo loại, lưới 2 cột.
+- Ô media có ảnh thu nhỏ, tên cắt giữa (`google-ai-foru...403.png`), thời lượng, và nhãn "Trong video" tính từ các clip đang dùng.
+- Kéo vào timeline hoặc bấm đúp để thêm tại playhead. File bị mất hiện "Không tìm thấy" kèm nút tìm lại.
+
+**Phần dưới**
+- `Content` thêm `Image`, `Video`, `Audio` với điểm bắt đầu trong file gốc và âm lượng. `library` chép file vào `assets/`, tránh trùng bằng mã băm.
+- Khi có âm thanh, `PreviewEngine` lấy đồng hồ từ `AudioOutput` thay cho `Instant`, để hình theo tiếng.
+- Tắt tiếng, âm lượng, fade; sóng âm bằng `WaveformBuilder`.
+- Tạo bản nhẹ 540p ở nền khi nhập video, lưu trong `.cache/`, khoảng 90 MB mỗi phút video. Trong lúc chờ, preview dùng file gốc và ô media hiện tiến độ. Việc đầu tiên của giai đoạn là thử tạo bản này bằng chính fframes (`EncoderOptions::gop_size`) để không cần lệnh `ffmpeg`.
+- Khi dừng hình, preview vẽ lại khung đó từ file gốc cho nét.
+- Tránh tải lại `Previewer` khi chỉ đổi vị trí hoặc nội dung clip, nếu 33 ms mỗi lần sửa vẫn gây khựng.
+
+**Xong khi:** nhập một video, một ảnh và một bản nhạc, dựng rồi xuất; video có 8 nhát cắt phát rớt không quá 1% khung hình; hình và tiếng lệch không quá một khung hình.
+
+## Giai đoạn 6: Chat agent (phần 2)
+
+`CLAUDE.md` đang ghi phần này là "chưa quyết định", nên cần bạn chốt trước khi làm. Để cuối cùng vì agent dùng lại `Edit`, `History` và media.
+
+**Cách chạy**
+- `crates/agent` chạy `claude --print` với `stream-json` hai chiều trong thư mục dự án, nối phiên cũ bằng `--resume`. Agent chỉ được sửa trong thư mục đó; không dùng chế độ bỏ qua quyền.
+- Agent sửa `project.json`. App kiểm tra rồi mới nhận: hợp lệ thì preview đổi ngay, sai thì giữ bản cũ và báo lỗi lại cho agent.
+- Một CLI nhỏ cho agent: `check` (kiểm tra tài liệu) và `still` (xuất một khung hình để agent tự xem kết quả).
+- Trong lúc chạy thì khóa timeline. Cả lượt là một bước undo.
+
+**Giao diện**
+- Tin nhắn Markdown (bật feature `markdown` của `rune-kit`), các bước làm gập lại được, nút xuống cuối.
+- Ô nhập: `+` để đính kèm, `@` để nhắc tới file, Enter để gửi, nút dừng. Tin gửi khi đang chạy được xếp hàng.
+- Thẻ "Đến lượt bạn" khi agent cần hỏi hoặc xin quyền.
+- Chân panel: model, mức suy nghĩ, phần ngữ cảnh đã dùng. Thiếu CLI hoặc chưa đăng nhập thì hiện hướng dẫn.
+
+**Xong khi:** "đổi tiêu đề thành X và cho hiện sớm hơn 1 giây" làm đúng, một lần ⌘Z trả lại tất cả, và một `project.json` hỏng không làm mất dữ liệu.
+
+## Không làm trong plan này
+
+Chia sẻ và đồng bộ cloud, cộng đồng, đăng lên mạng xã hội, tín dụng và gói trả phí, avatar và giọng nói AI, brand kit, bài học, linh vật. Storyboard, phụ đề, keyframe, hiệu ứng và chỉnh màu để sau khi 5 phần chạy ổn.
+
+## Thứ tự và phụ thuộc
+
+```
+0 thử rủi ro → 1 khung → 2 dự án + undo + sidebar ─┬→ 3 timeline ─┬→ 5 media → 6 chat
+                                                   └→ 4 preview  ─┘
+```
+
+Mỗi giai đoạn là một PR chạy được. Giai đoạn 3 và 4 làm song song được sau giai đoạn 2. Sau mỗi giai đoạn, cập nhật các mục "Not built yet" và "Not decided" trong `CLAUDE.md`.

@@ -551,6 +551,8 @@ dependencies = [
  "emotion-render",
  "rune",
  "rune-kit",
+ "serde",
+ "serde_json",
  "tracing",
  "tracing-subscriber",
 ]

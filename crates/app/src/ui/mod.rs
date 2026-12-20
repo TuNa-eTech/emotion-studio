@@ -1,0 +1,194 @@
+//! The window: a header over five zones. Each zone has its own file; this one places them.
+
+mod chat;
+mod header;
+mod icons;
+mod media;
+mod preview;
+mod sidebar;
+mod timeline;
+
+use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, icon, row, text};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
+
+use crate::layout::{GAP, PANEL_HEAD, Panel, STRIP, Zone, layout};
+use crate::studio::Studio;
+use crate::theme::{self, CARD_RADIUS};
+
+pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
+    let k = theme::kit(cx.system_dark());
+    let l = layout(cx.window_size(), &s.panels);
+
+    let top = row()
+        .key("top")
+        .h(l.top)
+        .child(chat::view(l.chat, &k))
+        .child(handle(Panel::Chat, l.chat, &k))
+        .child(preview::view(s, l.preview, &k))
+        .child(handle(Panel::Media, l.media, &k))
+        .child(media::view(l.media, &k));
+    let content = col()
+        .key("content")
+        .w(l.content)
+        .h_full()
+        .child(top)
+        .child(handle(Panel::Timeline, l.timeline, &k))
+        .child(timeline::view(s, l.content, l.timeline, &k));
+    col()
+        .w_full()
+        .h_full()
+        .fill(k.c.page)
+        .child(header::view(s, cx.chrome_insets(), &k))
+        .child(
+            row()
+                .key("body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .px(GAP)
+                .pb(GAP)
+                .gap(GAP)
+                .child(sidebar::view(s, l.sidebar, &k))
+                .child(content),
+        )
+}
+
+/// A panel's surface. Its content is cut at the rounded corners.
+fn card(key: &'static str, k: &Kit) -> El {
+    col()
+        .key(key)
+        .role("region")
+        .fill(k.c.bg_base)
+        .radius(CARD_RADIUS)
+        .clip_rounded(CARD_RADIUS)
+        .border(1.0, k.c.border_muted)
+}
+
+/// An open side panel with its title row, or the strip it folds into.
+fn side_panel(
+    panel: Panel,
+    title: &'static str,
+    glyph: &'static Icon,
+    zone: Zone,
+    content: impl FnOnce() -> El,
+    k: &Kit,
+) -> El {
+    let card = card(title, k).label(title).w(zone.size).h_full();
+    if zone.open {
+        card.child(panel_head(panel, title, true, k))
+            .child(content())
+    } else {
+        card.items_center().child(
+            row()
+                .h(PANEL_HEAD)
+                .center_y()
+                .child(fold_button(panel, title, glyph, false, k)),
+        )
+    }
+}
+
+/// A panel's title and its fold button.
+fn panel_head(panel: Panel, title: &'static str, open: bool, k: &Kit) -> El {
+    let glyph = match (panel, open) {
+        (Panel::Media, _) => &rune_kit::glyphs::CHEVRONS_RIGHT,
+        (Panel::Timeline, true) => &rune_kit::glyphs::CHEVRON_DOWN,
+        (Panel::Timeline, false) => &rune_kit::glyphs::CHEVRON_UP,
+        _ => &rune_kit::glyphs::CHEVRONS_LEFT,
+    };
+    row()
+        .w_full()
+        .h(PANEL_HEAD)
+        .pl(16.0)
+        .pr((STRIP - 28.0) / 2.0)
+        .center_y()
+        .child(
+            text(title)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        )
+        .child(fold_button(panel, title, glyph, open, k))
+}
+
+fn fold_button(panel: Panel, title: &'static str, glyph: &'static Icon, open: bool, k: &Kit) -> El {
+    let action = if open { "Thu gọn" } else { "Mở" };
+    IconButton::new(glyph)
+        .variant(IconButtonVariant::Ghost)
+        .side(28.0)
+        .help(format!("{action} {title}"))
+        .on_press(move |s: &mut Studio| s.set_open(panel, !open))
+        .build(k)
+        .key(format!("fold-{title}"))
+        .expanded(open)
+}
+
+/// The gap beside a panel. Dragging it resizes the panel, unless the panel is folded.
+fn handle(panel: Panel, zone: Zone, k: &Kit) -> El {
+    let across = panel == Panel::Timeline;
+    let gap = if across {
+        el().w_full().h(GAP)
+    } else {
+        el().w(GAP).h_full()
+    };
+    let (key, label, cursor) = match panel {
+        Panel::Timeline => ("resize-timeline", "Chiều cao timeline", Cursor::ResizeRow),
+        Panel::Media => ("resize-media", "Bề rộng media", Cursor::ResizeColumn),
+        _ => ("resize-chat", "Bề rộng chat", Cursor::ResizeColumn),
+    };
+    let gap = gap.key(key);
+    if !zone.open {
+        return gap;
+    }
+    let (min, max) = zone.limits;
+    let grip = if across {
+        el().size(36.0, 4.0)
+    } else {
+        el().size(4.0, 36.0)
+    };
+    gap.role("separator")
+        .label(label)
+        .center()
+        .cursor(cursor)
+        .hover_group()
+        .on_drag(move |s: &mut Studio, drag: &mut Drag, tx: &mut Tx| {
+            let moved = match panel {
+                Panel::Timeline => -drag.dy,
+                Panel::Media => -drag.dx,
+                _ => drag.dx,
+            };
+            match drag.phase {
+                Phase::Down => drag.data = zone.size,
+                Phase::Move => {
+                    tx.instant();
+                    s.panels
+                        .set_size(panel, (drag.data + moved).clamp(min, max));
+                }
+                Phase::Up if drag.cancelled() => s.restore_panels(),
+                Phase::Up => s.save_panels(),
+            }
+        })
+        .child(grip.radius(2.0).group_fill(k.c.border_strong))
+}
+
+/// What an empty panel says: what is missing, and why.
+fn empty(glyph: &'static Icon, title: &'static str, hint: &'static str, k: &Kit) -> El {
+    col()
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .px(24.0)
+        .pb(PANEL_HEAD)
+        .gap(6.0)
+        .center()
+        .child(icon(glyph, 24.0).color(k.c.icon_faint).a11y_hidden())
+        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
+        .child(
+            text(hint)
+                .wrap()
+                .align(rune::Align::Center)
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        )
+}

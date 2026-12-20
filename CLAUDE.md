@@ -46,7 +46,7 @@ cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ## Architecture
 
 ```
-crates/app      Rune window: preview, transport bar, timeline
+crates/app      Rune window: header, sidebar, chat, preview, media, timeline
 crates/render   Project -> fframes: PreviewEngine (live) and export (file)
 crates/project  the document: plain serde data, no UI or fframes dependency
 xtask           `cargo xtask` development tasks; never depends on the crates above
@@ -55,6 +55,8 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - `Project` is the source of truth. Rune's `TimelineState` is a mirror built from it. A finished clip drag arrives as `TimelineDragTransaction::Commit`, changes a copy of the project, and the new `Arc<Project>` goes to the preview.
 - fframes videos are compiled Rust types, so `Composition` is one generic `Video` that interprets a `Project` at runtime. Preview and export both use it with the Skia Metal backend, so they show the same picture. New clip content is added to `Content` in `project` and drawn in `composition.rs`.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
+- In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
+- UI text is Vietnamese. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
 - Keep Rune out of `project` and `render`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
 
 ## Rune
@@ -64,6 +66,7 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - Read the docs at the pinned revision: `crates/rune/README.md`, and `crates/rune-kit-core/src/timeline` for the timeline.
 - Timeline tracks refuse overlapping clips unless `allow_overlap(true)` is set. A `Project` allows them.
 - The timeline does not draw clip labels.
+- The timeline replaces the alpha of `border_muted` and `border_strong`, so give it a kit where both are opaque (`ui/timeline.rs`).
 - `Dock` in `rune-kit` splits panes but has one panel per pane. Tabs like those in HyperFrames have to be built.
 
 ## fframes
@@ -85,7 +88,7 @@ Ask the owner before building on one of these:
 - An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: audio playback, undo, saving projects, importing media, and every panel except preview and timeline.
+Not built yet: audio playback, undo, saving projects, importing media, and exporting from the app. The sidebar lists only the open project; the chat and media panels are empty states.
 
 ## UI reference: HyperFrames Studio
 

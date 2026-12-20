@@ -1,10 +1,12 @@
-//! Emotion Studio prototype: an fframes preview over a timeline, in one Rune window.
+//! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
+mod layout;
 mod studio;
+mod theme;
 mod timeline;
-mod view;
+mod ui;
 
-use rune::AppSpec;
+use rune::{App, AppSpec, Titlebar};
 
 use studio::Studio;
 use tracing_subscriber::EnvFilter;
@@ -17,12 +19,14 @@ fn main() {
         )
         .init();
 
-    rune::run(AppSpec::<Studio> {
-        min_size: Some((720.0, 520.0)),
+    App::new(AppSpec::<Studio> {
+        min_size: Some(layout::WINDOW_MIN),
         setup: Some(Studio::setup),
         poll: Some(Studio::poll),
         on_key: Some(Studio::on_key),
         scenes: &[("middle", |s| s.seek(75))],
-        ..AppSpec::new("Emotion Studio", (1280.0, 860.0), Studio::new, view::view)
-    });
+        ..AppSpec::new("Emotion Studio", layout::WINDOW, Studio::new, ui::view)
+    })
+    .titlebar(Titlebar::new(layout::HEADER))
+    .run();
 }

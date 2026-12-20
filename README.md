@@ -9,8 +9,10 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Xem trước composition 1080p ngay trong cửa sổ, phát lặp.
 - Kéo trên thước thời gian để tua.
 - Kéo hoặc cắt clip trên timeline, hình xem trước cập nhật theo.
+- Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
+- Giao diện sáng hoặc tối theo hệ thống.
 
-Chưa có: âm thanh, hoàn tác, lưu và mở dự án, nhập media, nút xuất video trong app. App luôn mở một dự án mẫu dài 10 giây.
+Chưa có: âm thanh, hoàn tác, lưu và mở dự án, nhập media, nút xuất video trong app. App luôn mở một dự án mẫu dài 10 giây; panel Chat và Media mới chỉ có khung trống.
 
 ## Cài đặt
 

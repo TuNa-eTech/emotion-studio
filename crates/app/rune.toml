@@ -3,4 +3,15 @@
 bin = "emotion-studio"
 features = []
 # Edits to function bodies in these files patch the running app; any other edit rebuilds and restarts.
-patch = ["src/view.rs", "src/timeline.rs", "src/studio.rs"]
+patch = [
+    "src/studio.rs",
+    "src/theme.rs",
+    "src/timeline.rs",
+    "src/ui/mod.rs",
+    "src/ui/header.rs",
+    "src/ui/sidebar.rs",
+    "src/ui/chat.rs",
+    "src/ui/preview.rs",
+    "src/ui/media.rs",
+    "src/ui/timeline.rs",
+]
