@@ -17,7 +17,7 @@ const STILL: u32 = 5;
 impl Studio {
     // Bringing files in
 
-    pub fn choose_media(&mut self, tx: &mut Tx) {
+    pub fn choose_media(&mut self, then: Then, tx: &mut Tx) {
         let all: Vec<&str> = [&VIDEOS[..], &IMAGES[..], &SOUNDS[..]].concat();
         let options = FileDialogOptions {
             title: "Nhập media".into(),
@@ -26,15 +26,15 @@ impl Studio {
         };
         tx.open_files(
             options.filter("Video, ảnh và âm thanh", &all),
-            |s: &mut Studio, answer, _| match answer {
-                Ok(files) => s.import(files.unwrap_or_default(), Then::Nothing),
+            move |s: &mut Studio, answer, _| match answer {
+                Ok(files) => s.import(files.unwrap_or_default(), then.clone()),
                 Err(error) => tracing::warn!(%error, "no open dialog"),
             },
         );
     }
 
     pub fn import(&mut self, files: Vec<PathBuf>, then: Then) {
-        if files.is_empty() {
+        if files.is_empty() || self.locked() {
             return;
         }
         self.media.problem = None;
@@ -124,6 +124,7 @@ impl Studio {
             .map(|asset| Edit::AddAsset { asset })
             .collect();
         let mut clips = Vec::new();
+        let mentions = then == Then::Mention;
         if let Then::Add { track, at } = then {
             // Where a clip goes depends on those before it.
             let mut draft = Project::clone(project);
@@ -154,6 +155,13 @@ impl Studio {
         if !edits.is_empty() {
             self.edit("Nhập media", edits);
         }
+        if mentions {
+            let project = self.history.project();
+            let names = ids.iter().filter_map(|id| project.asset(id));
+            let names: Vec<_> = names.map(|a| format!("@{} ", a.name)).collect();
+            self.chat.composer.insert_user(&names.concat());
+            self.chat.composer.focused = true;
+        }
         if !clips.is_empty() {
             self.timeline.selected = clips.into_iter().collect();
             self.timeline.show_selected(self.history.project());
@@ -164,6 +172,9 @@ impl Studio {
 
     /// Puts an asset on the timeline, on a track or where there is room, and selects its clip.
     pub fn add_media(&mut self, asset: &str, track: Option<&str>, at: u32) {
+        if self.locked() {
+            return;
+        }
         if let Some((clip, edits)) = adding(self.history.project(), asset, track, at) {
             self.edit("Thêm vào timeline", edits);
             self.timeline.selected = [clip].into();

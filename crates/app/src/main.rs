@@ -4,6 +4,8 @@ mod actions;
 mod bench;
 mod canvas;
 mod canvas_actions;
+mod chat;
+mod chat_actions;
 mod export;
 mod importer;
 mod layout;
@@ -16,14 +18,21 @@ mod speaker;
 mod studio;
 mod theme;
 mod timeline;
+mod tools;
 mod ui;
+mod watch;
+
+use std::process::ExitCode;
 
 use rune::{App, AppSpec, Titlebar};
 
 use studio::Studio;
 use tracing_subscriber::EnvFilter;
 
-fn main() {
+fn main() -> ExitCode {
+    if let Some(done) = tools::run() {
+        return done;
+    }
     // `RUST_LOG` overrides the default level, e.g. `RUST_LOG=emotion_studio=debug`.
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -42,4 +51,5 @@ fn main() {
     .titlebar(Titlebar::new(layout::HEADER))
     .on_close(Studio::close)
     .run();
+    ExitCode::SUCCESS
 }

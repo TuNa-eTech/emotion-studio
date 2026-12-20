@@ -18,6 +18,10 @@ use emotion_project::{DocumentError, Files, Project, VERSION};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+mod review;
+
+pub use review::{Problem, keep_before, review};
+
 const DOCUMENT: &str = "project.json";
 const ASSETS: &str = "assets";
 const CACHE: &str = ".cache";
@@ -137,22 +141,7 @@ impl Library {
     }
 
     pub fn load(&self, id: &str) -> Result<Project> {
-        let path = self.folder(id).join(DOCUMENT);
-        let json = fs::read(&path).map_err(at(&path))?;
-        let parse = |source| Error::Json {
-            path: path.clone(),
-            source,
-        };
-        // First, because the rest of a newer document may not parse.
-        let head: Head = serde_json::from_slice(&json).map_err(parse)?;
-        if head.version > VERSION {
-            return Err(DocumentError::Newer(head.version).into());
-        }
-        let mut project: Project = serde_json::from_slice(&json).map_err(parse)?;
-        project.check()?;
-        // So far every older version reads as it is.
-        project.version = VERSION;
-        Ok(project)
+        read(&self.folder(id).join(DOCUMENT))
     }
 
     /// Replaces the document. A crash leaves the old one or the new one, never half of it.
@@ -261,6 +250,25 @@ fn fingerprint(path: &Path) -> io::Result<String> {
     }
     let bytes = hash.finalize();
     Ok(bytes[..8].iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Reads and checks a document.
+fn read(path: &Path) -> Result<Project> {
+    let json = fs::read(path).map_err(at(path))?;
+    let parse = |source| Error::Json {
+        path: path.into(),
+        source,
+    };
+    // First, because the rest of a newer document may not parse.
+    let head: Head = serde_json::from_slice(&json).map_err(parse)?;
+    if head.version > VERSION {
+        return Err(DocumentError::Newer(head.version).into());
+    }
+    let mut project: Project = serde_json::from_slice(&json).map_err(parse)?;
+    project.check()?;
+    // So far every older version reads as it is.
+    project.version = VERSION;
+    Ok(project)
 }
 
 /// Copies files and folders. A missing `from` is an empty one.

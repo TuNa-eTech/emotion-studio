@@ -12,11 +12,13 @@ mod content;
 mod demo;
 mod edit;
 mod history;
+mod review;
 
 pub use arrange::{Gesture, Spot};
 pub use asset::{Asset, Files, Media};
 pub use edit::{Edit, EditError, Placement};
 pub use history::{Author, History};
+pub use review::ReviewError;
 
 /// The document version this code writes. Raise it when older code would misread the file.
 /// 2 added assets.

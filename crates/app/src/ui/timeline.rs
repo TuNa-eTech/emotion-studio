@@ -18,6 +18,8 @@ use crate::theme::STAGE;
 use crate::timeline::{Camera, NARROWEST, TRACK, Tool, handle, timecode};
 
 const HEADER: f32 = 148.0;
+/// Width of the sign over the timeline while an agent works.
+const SIGN: f32 = 280.0;
 const RULER: f32 = 28.0;
 /// Space above and below a clip in its track.
 const PAD: f32 = 4.0;
@@ -37,7 +39,13 @@ pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], k: &Kit) -> El
         .h(zone.size);
     if !zone.open {
         s.timeline.fold();
-        return card.child(panel_head(Panel::Timeline, "Timeline", false, k));
+        return card.child(panel_head(
+            Panel::Timeline,
+            "Timeline",
+            false,
+            Vec::new(),
+            k,
+        ));
     }
     let project = s.history.project();
     let size = [
@@ -61,8 +69,36 @@ pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], k: &Kit) -> El
                     .child(ruler(s, camera, k))
                     .child(lanes(s, project, camera, k))
                     .child(playhead(s, size[1] + RULER, k)),
-            ),
+            )
+            .children(s.chat.is_working().then(|| veil([width, size[1]], k))),
     )
+}
+
+/// Keeps the tracks from being changed while an agent works on them. They can still be looked
+/// at: scrolled, zoomed and played.
+fn veil([width, height]: [f32; 2], k: &Kit) -> El {
+    let sign = row()
+        .absolute((width - SIGN) / 2.0, height - 44.0)
+        .w(SIGN)
+        .h(30.0)
+        .center()
+        .radius(15.0)
+        .fill(k.c.bg_base)
+        .border(1.0, k.c.border_base)
+        .child(
+            text("Agent đang sửa. Timeline mở lại khi xong.")
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        );
+    el().key("veil")
+        .role("status")
+        .absolute(0.0, RULER)
+        .size(width, height)
+        .fill(k.c.bg_base.alpha(0.35))
+        .on_background_press(|_: &mut Studio| {})
+        .on_wheel(wheel)
+        .on_magnify(magnify)
+        .child(sign)
 }
 
 // Track names

@@ -1,0 +1,461 @@
+//! What the chat panel does: sends messages, takes in what an agent does, and keeps its work.
+
+use std::sync::Arc;
+use std::time::Instant;
+
+use emotion_agent::{About, Agent, Event, Failure, Missing, Reply, Run, Turn};
+use emotion_project::{Author, Project};
+use rune::TextEdit;
+
+use crate::chat::{Asking, Chats, Found, Item, Note, Working, prompt};
+use crate::studio::Studio;
+use crate::tools;
+use crate::watch::{Read, Watcher};
+
+/// How an agent has to work, and what a document looks like.
+pub const RULES: &str = include_str!("agent_rules.md");
+
+/// How often an agent is asked to fix a document that cannot be used.
+const FIXES: u32 = 2;
+const STEP: &str = "Agent sửa";
+pub const CHAT: &str = "chat";
+
+impl Studio {
+    // What the person does
+
+    /// Sends what is typed: as an answer if the agent waits for one, else as a message.
+    pub fn send(&mut self) {
+        let text = self.chat.composer.text.trim().to_owned();
+        if text.is_empty() || (self.chat.missing().is_some() && !self.chat.is_working()) {
+            return;
+        }
+        if self.questions_left() {
+            self.clear_composer();
+            return self.answer(text);
+        }
+        self.clear_composer();
+        self.chat.queue.push_back(text);
+        self.start_next();
+    }
+
+    fn clear_composer(&mut self) {
+        self.chat.composer = TextEdit::default();
+        self.chat.composer.focused = true;
+    }
+
+    pub fn stop_agent(&mut self) {
+        if let Some(working) = &self.chat.working {
+            working.run.stop();
+        }
+        self.wait_for_agent();
+    }
+
+    /// Takes a message out of the queue.
+    pub fn unqueue(&mut self, index: usize) {
+        self.chat.queue.remove(index);
+    }
+
+    pub fn new_chat(&mut self) {
+        if !self.locked() {
+            self.chat.chats.start();
+            self.chat.unfolded.clear();
+            self.chat.composer.focused = true;
+        }
+    }
+
+    pub fn open_chat(&mut self, index: usize) {
+        if !self.locked() {
+            self.chat.chats.open(index);
+            self.chat.unfolded.clear();
+        }
+    }
+
+    pub fn choose_agent(&mut self, agent: Agent) {
+        self.chat.choice.agent = agent;
+        self.chat.look_for(&[agent]);
+        self.remember_choice();
+    }
+
+    pub fn choose_model(&mut self, model: Option<String>) {
+        self.chat.choice.set_model(model);
+        self.remember_choice();
+    }
+
+    pub fn choose_effort(&mut self, effort: Option<String>) {
+        self.chat.choice.set_effort(effort);
+        self.remember_choice();
+    }
+
+    fn remember_choice(&mut self) {
+        self.remember(CHAT, &self.chat.choice.clone());
+    }
+
+    /// Puts the marked suggestion, or another one, where its `@` is typed.
+    pub fn take_mention(&mut self, index: usize) {
+        let project = self.history.project();
+        let Some((at, found)) = self.chat.suggestions(project) else {
+            return;
+        };
+        if let Some(mention) = found.get(index) {
+            let composer = &mut self.chat.composer;
+            (composer.anchor, composer.focus) = (at, composer.focus);
+            composer.insert_user(&format!("@{} ", mention.name));
+            self.chat.marked = 0;
+        }
+    }
+
+    // Answering
+
+    /// Whether the agent asked something that words can answer.
+    pub fn questions_left(&self) -> bool {
+        let asking = self.chat.asking.as_ref();
+        asking.is_some_and(|a| matches!(a.ask.about, About::Questions(_)))
+    }
+
+    pub fn allow(&mut self, yes: bool) {
+        if let (Some(asking), Some(working)) = (self.chat.asking.take(), &self.chat.working) {
+            let reply = if yes { Reply::Allow } else { Reply::Refuse };
+            working.run.answer(&asking.ask, &reply);
+            self.wait_for_agent();
+        }
+    }
+
+    /// Answers the question shown and goes to the next, or tells the agent all of them.
+    pub fn answer(&mut self, answer: String) {
+        let Some(mut asking) = self.chat.asking.take() else {
+            return;
+        };
+        let About::Questions(questions) = &asking.ask.about else {
+            self.chat.asking = Some(asking);
+            return;
+        };
+        asking.answers.push(answer);
+        asking.ticked.clear();
+        if asking.answers.len() < questions.len() {
+            self.chat.asking = Some(asking);
+            return;
+        }
+        if let Some(working) = &self.chat.working {
+            let said = questions.iter().zip(&asking.answers);
+            let said: Vec<_> = said.map(|(q, a)| format!("{}\n{a}", q.question)).collect();
+            let items = &mut self.chat.chats.now_mut().items;
+            items.push(Item::You(said.join("\n\n")));
+            let reply = Reply::Answers(asking.answers.clone());
+            working.run.answer(&asking.ask, &reply);
+        }
+        self.wait_for_agent();
+    }
+
+    // Turns
+
+    /// Whether an agent is changing the project, so nobody else can. Says so in the header.
+    pub fn locked(&mut self) -> bool {
+        let locked = self.chat.is_working();
+        if locked {
+            let wait = "Agent đang sửa dự án. Hãy đợi xong hoặc bấm dừng trong Chat.";
+            self.projects.problem = Some(wait.into());
+        }
+        locked
+    }
+
+    /// Starts on the next message if nothing is in the way.
+    fn start_next(&mut self) {
+        // Files on their way in still have to get into the project, and the models of an agent
+        // have to be known.
+        let waits = self.media.importer.waiting > 0 || self.chat.is_looking();
+        if waits || self.chat.is_working() || self.chat.missing().is_some() {
+            return;
+        }
+        let Some(text) = self.chat.queue.pop_front() else {
+            return;
+        };
+        self.finish_writing();
+        self.cancel_canvas();
+        self.timeline.cancel_drag();
+        let agent = self.chat.choice.agent;
+        let project = self.history.project().clone();
+        let chat = self.chat.chats.now_mut();
+        let asked = chat.items.len();
+        let prompt = prompt(
+            &text,
+            &project,
+            self.engine.frame(),
+            &self.timeline.selected,
+            chat.catch_up(agent, asked),
+        );
+        chat.items.push(Item::You(text));
+        self.chat.away = false;
+        self.save_chats();
+        self.work(agent, prompt, asked, project, 0);
+        self.wait_for_agent();
+    }
+
+    fn work(
+        &mut self,
+        agent: Agent,
+        prompt: String,
+        asked: usize,
+        before: Arc<Project>,
+        fixes: u32,
+    ) {
+        let folder = self.projects.library().folder(&self.projects.open);
+        // Agents compare the paths of files with that of their folder.
+        let folder = folder.canonicalize().unwrap_or(folder);
+        // The agent has to find what is on screen.
+        self.save();
+        self.projects.saver.flush();
+        if let Err(error) = emotion_library::keep_before(&folder, &before) {
+            tracing::warn!(%error, "the agent cannot compare with the document before");
+        }
+        let command = tools::install().unwrap_or_else(|error| {
+            tracing::warn!(%error, "the agent gets no commands");
+            std::env::temp_dir()
+        });
+        let (model, effort) = self.chat.model();
+        let (model, effort) = (model.and_then(|m| m.id.clone()), effort.map(Into::into));
+        let chat = self.chat.chats.now();
+        let turn = Turn {
+            agent,
+            document: folder.join("project.json"),
+            folder: folder.clone(),
+            command: (tools::NAME.into(), command),
+            rules: RULES.into(),
+            prompt: prompt.clone(),
+            model,
+            effort,
+            session: chat.session(agent).map(|session| session.id.clone()),
+        };
+        let waker = self.chat.waker();
+        let watcher = Watcher::spawn(folder, before.clone(), waker.clone());
+        let run = Run::start(&turn, self.chat.tools(), move || {
+            if let Some(waker) = &waker {
+                waker();
+            }
+        });
+        self.chat.working = Some(Working {
+            agent,
+            run,
+            watcher,
+            before,
+            prompt,
+            asked,
+            fixes,
+            since: Instant::now(),
+            seconds: 0,
+        });
+    }
+
+    /// Takes in what the agent did. Returns whether something on screen changed.
+    pub fn poll_chat(&mut self) -> bool {
+        let mut news = self.chat.poll_found();
+        let Some(working) = &mut self.chat.working else {
+            let queued = !self.chat.queue.is_empty();
+            if queued {
+                self.start_next();
+            }
+            return news | (queued && self.chat.is_working());
+        };
+        let (events, seen): (Vec<_>, _) = (working.run.events().collect(), working.watcher.seen());
+        news |= !events.is_empty() || seen.is_some();
+        // The time it takes is on screen.
+        let seconds = working.since.elapsed().as_secs();
+        news |= std::mem::replace(&mut working.seconds, seconds) != seconds;
+        if let Some(project) = seen {
+            self.take(project);
+        }
+        for event in events {
+            self.hear(event);
+        }
+        news
+    }
+
+    /// Shows the document an agent wrote. All of a turn is one step to undo.
+    fn take(&mut self, project: Project) {
+        let Some(working) = &self.chat.working else {
+            return;
+        };
+        let before = working.before.clone();
+        if self.history.take(STEP, Author::Agent, &before, project) {
+            // The file has it already.
+            self.show_document();
+        }
+    }
+
+    fn hear(&mut self, event: Event) {
+        let Some(agent) = self.chat.working.as_ref().map(|w| w.agent) else {
+            return;
+        };
+        let chat = self.chat.chats.now_mut();
+        match event {
+            Event::Session(id) => chat.session_mut(agent).id = id,
+            Event::Text(words) => chat.say(agent, &words),
+            Event::Thinking(words) => chat.think(&words),
+            Event::Started(step) => chat.begin_step(step),
+            Event::Finished { id, error } => chat.end_step(&id, error),
+            Event::Context { tokens, of } => {
+                let session = chat.session_mut(agent);
+                session.tokens = tokens;
+                session.of = of.or(session.of);
+            }
+            Event::Asks(ask) => {
+                self.chat.asking = Some(Asking {
+                    ask,
+                    answers: Vec::new(),
+                    ticked: Default::default(),
+                });
+            }
+            Event::Ended(how) => self.end_turn(how),
+        }
+    }
+
+    fn end_turn(&mut self, how: Result<(), Failure>) {
+        let Some(working) = self.chat.working.take() else {
+            return;
+        };
+        self.chat.asking = None;
+        let Working {
+            agent,
+            run,
+            watcher,
+            before,
+            prompt,
+            asked,
+            fixes,
+            ..
+        } = working;
+        drop(run);
+        let last = watcher.finish();
+        let chat = self.chat.chats.now_mut();
+        chat.end_steps();
+
+        if how == Err(Failure::SessionGone) && chat.session(agent).is_some() {
+            // It starts over, with the conversation told again.
+            chat.forget_session(agent);
+            let earlier = chat.catch_up(agent, asked);
+            let prompt = match earlier {
+                Some(earlier) if !prompt.starts_with("<earlier_conversation>") => {
+                    format!(
+                        "<earlier_conversation>\n{earlier}\n</earlier_conversation>\n\n{prompt}"
+                    )
+                }
+                _ => prompt,
+            };
+            return self.work(agent, prompt, asked, before, fixes);
+        }
+
+        let wrong = self.keep(last, &before);
+        let chat = self.chat.chats.now_mut();
+        if let (Some(wrong), Ok(())) = (&wrong, &how)
+            && fixes < FIXES
+        {
+            chat.items.push(Item::Note(Note::Fixing));
+            chat.is_up_to_date(agent);
+            let prompt = format!(
+                "The app cannot use the document as you left it, so the person sees the last one \
+                 that worked. Fix it.\n\n{wrong}"
+            );
+            return self.work(agent, prompt, asked, before, fixes + 1);
+        }
+
+        let changed = **self.history.project() != *before;
+        if wrong.is_some() || changed {
+            // In the app's own writing, and over a document that cannot be used.
+            self.projects.save(self.history.project().clone());
+        } else {
+            // It may have said that the project is locked.
+            self.projects.problem = None;
+        }
+        let chat = self.chat.chats.now_mut();
+        if let Some(wrong) = wrong {
+            chat.items.push(Item::Note(Note::Broken(wrong)));
+        }
+        let went_well = how.is_ok();
+        if let Err(failure) = how {
+            if failure == Failure::SignedOut {
+                let missing = Found::Missing(Missing::SignedOut);
+                self.chat.set_found(agent, missing);
+            }
+            let note = match failure {
+                Failure::Stopped => Note::Stopped,
+                Failure::SignedOut => Note::SignedOut(agent),
+                Failure::Refused(what) => Note::Refused(what),
+                Failure::SessionGone => Note::Failed("phiên trò chuyện không còn".into()),
+                Failure::Other(words) => Note::Failed(words),
+            };
+            self.chat.chats.now_mut().items.push(Item::Note(note));
+        }
+        let chat = self.chat.chats.now_mut();
+        // Last, as it has the button to undo the turn.
+        if changed {
+            chat.items.push(Item::Note(Note::Changed));
+        }
+        chat.is_up_to_date(agent);
+        self.save_chats();
+        if went_well {
+            self.start_next();
+        } else {
+            self.give_back_queue();
+        }
+    }
+
+    /// Shows the document a turn ended with. Returns what is wrong if it cannot be used.
+    fn keep(&mut self, last: Read, before: &Arc<Project>) -> Option<String> {
+        match last {
+            Ok(project) => {
+                if self.history.take(STEP, Author::Agent, before, project) {
+                    self.show_document();
+                }
+                None
+            }
+            Err(problems) => Some(tools::list(&problems)),
+        }
+    }
+
+    /// After a turn that did not go well the person decides about the messages behind it.
+    fn give_back_queue(&mut self) {
+        if self.chat.queue.is_empty() {
+            return;
+        }
+        let mut texts: Vec<_> = self.chat.queue.drain(..).collect();
+        let typed = std::mem::take(&mut self.chat.composer.text);
+        texts.extend((!typed.trim().is_empty()).then_some(typed));
+        let mut edit = TextEdit::new(texts.join("\n\n"));
+        (edit.anchor, edit.focus) = (edit.text.len(), edit.text.len());
+        edit.focused = true;
+        self.chat.composer = edit;
+    }
+
+    /// Ends a turn as the window closes. What the agent changed so far stays.
+    pub fn close_chat(&mut self) {
+        if let Some(working) = &self.chat.working {
+            working.run.finish();
+            self.chat.queue.clear();
+            self.poll_chat();
+        }
+    }
+
+    // Keeping conversations
+
+    pub fn read_chats(&self) -> Chats {
+        let folder = self.projects.library().folder(&self.projects.open);
+        Chats::read(std::fs::read(folder.join(FILE)).ok())
+    }
+
+    fn save_chats(&mut self) {
+        match serde_json::to_vec(&self.chat.chats) {
+            Ok(json) => self.projects.save_beside(FILE, json),
+            Err(error) => tracing::warn!(%error, "the conversation was not saved"),
+        }
+    }
+
+    /// A snapshot shows the end of a turn, or the question it waits with.
+    pub fn wait_for_agent(&mut self) {
+        while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.poll_chat();
+        }
+    }
+}
+
+/// Beside the document. It stays with the project but is no part of it.
+const FILE: &str = "chat.json";

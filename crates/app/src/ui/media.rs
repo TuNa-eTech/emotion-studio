@@ -11,6 +11,7 @@ use rune_kit::{
 
 use super::{card, empty, fold_button, icons};
 use crate::canvas::minutes;
+use crate::importer::Then;
 use crate::layout::{PANEL_HEAD, Panel, STRIP, Zone};
 use crate::media::{Filter, loudest};
 use crate::studio::Studio;
@@ -52,7 +53,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
                 .variant(IconButtonVariant::Ghost)
                 .side(28.0)
                 .help("Nhập file")
-                .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(tx))
+                .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Nothing, tx))
                 .build(k)
                 .key("import"),
         )
@@ -112,7 +113,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
             .children((!busy).then(|| {
                 Button::new("Chọn file…")
                     .variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(tx))
+                    .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Nothing, tx))
                     .build(k)
                     .key("choose-media")
                     .mt(8.0)

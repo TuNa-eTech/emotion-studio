@@ -15,18 +15,30 @@ const SCALE: f64 = 0.1;
 /// Writes a small PNG that stands for the project in lists: the frame a quarter of the way in,
 /// because the first one is often empty.
 pub fn poster(project: Arc<Project>, files: &Arc<Files>, output: &Path) -> Result<(), Error> {
+    let frame = project.duration / 4;
+    still(project, files, frame, SCALE, output)
+}
+
+/// Writes one frame as a PNG, `scale` times the size of the composition.
+pub fn still(
+    project: Arc<Project>,
+    files: &Arc<Files>,
+    frame: u32,
+    scale: f64,
+    output: &Path,
+) -> Result<(), Error> {
     let mut sources = Sources::new(files);
     let media = sources.load_pictures(&project).provider(&project);
     let options = RenderOptions {
         media: Some(&media),
         override_fps: Some(project.fps as usize),
-        scale_resolution: SCALE,
+        scale_resolution: scale,
         ..Default::default()
     };
-    let frame = project.duration as usize / 4;
+    let frame = frame.min(project.duration.saturating_sub(1)) as usize;
     let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
-    with_composition!(project.clone(), &media, SCALE, video => Previewer::new(&video, &options)?
+    with_composition!(project.clone(), &media, scale, video => Previewer::new(&video, &options)?
         .render(frame, &mut renderer)?
         .save_png(output))
 }

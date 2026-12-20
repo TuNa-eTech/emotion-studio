@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh và xuất video đã chạy. Chưa có: nội dung cho chat.
+Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh, xuất video và chat với agent đã chạy.
 
 ## Ý tưởng đáng học
 
@@ -212,12 +212,12 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Mỗi clip video chỉ có một ảnh thu nhỏ, lặp lại theo chiều dài.
 - "Tìm lại" chỉ nhận đúng file đã mất, so bằng mã băm.
 
-## Giai đoạn 6: Chat agent (phần 2)
+## Giai đoạn 6: Chat agent (phần 2) (đã xong)
 
-`CLAUDE.md` đang ghi phần này là "chưa quyết định", nên cần bạn chốt trước khi làm. Để cuối cùng vì agent dùng lại `Edit`, `History` và media.
+Đã chốt: dùng CLI của Claude, Codex và Antigravity có sẵn trên máy, như app tham chiếu.
 
 **Cách chạy**
-- `crates/agent` chạy `claude --print` với `stream-json` hai chiều trong thư mục dự án, nối phiên cũ bằng `--resume`. Agent chỉ được sửa trong thư mục đó; không dùng chế độ bỏ qua quyền.
+- `crates/agent` chạy `claude`, `codex` hoặc `agy` trong thư mục dự án, mỗi lượt một tiến trình, và nối phiên cũ. Agent chỉ được sửa trong thư mục đó; không dùng chế độ bỏ qua quyền.
 - Agent sửa `project.json`. App kiểm tra rồi mới nhận: hợp lệ thì preview đổi ngay, sai thì giữ bản cũ và báo lỗi lại cho agent.
 - Một CLI nhỏ cho agent: `check` (kiểm tra tài liệu) và `still` (xuất một khung hình để agent tự xem kết quả).
 - Trong lúc chạy thì khóa timeline. Cả lượt là một bước undo.
@@ -229,6 +229,18 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Chân panel: model, mức suy nghĩ, phần ngữ cảnh đã dùng. Thiếu CLI hoặc chưa đăng nhập thì hiện hướng dẫn.
 
 **Xong khi:** "đổi tiêu đề thành X và cho hiện sớm hơn 1 giây" làm đúng, một lần ⌘Z trả lại tất cả, và một `project.json` hỏng không làm mất dữ liệu.
+
+**Kết quả**
+- Claude (Haiku, Opus) và Antigravity làm đúng yêu cầu thử trên máy thật, và một lần hoàn tác trả lại cả lượt. Một lượt Claude mất khoảng 10–15 giây, Antigravity khoảng 50 giây.
+- File hỏng thì app giữ bản còn tốt và nhờ agent sửa lại, nhiều nhất 2 lần.
+- Đã thử Antigravity ghi ra ngoài thư mục và ghép lệnh khác vào `studio`: đều bị từ chối.
+- `studio still` nhờ app vẽ hộ khi sandbox của agent chặn GPU.
+
+**Giới hạn**
+- Codex chưa chạy thử một lượt thật, vì CLI trên máy chưa đăng nhập. Mới thử sandbox, danh sách model và cách đọc tham số; phần đọc sự kiện dựa trên mẫu viết tay.
+- Chỉ Claude hỏi và xin phép được. Codex và Antigravity bị từ chối luôn khi làm việc ngoài phạm vi.
+- Antigravity báo số token nhưng không báo giới hạn; Codex không báo số nào dùng được.
+- Khi agent đang chạy thì không chuyển dự án được.
 
 ## Không làm trong plan này
 

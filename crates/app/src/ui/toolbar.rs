@@ -17,6 +17,12 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     let none = s.history.project().clips.is_empty();
     let idle = t.selected.is_empty();
     let ripple = t.switches.ripple;
+    // An agent at work has the timeline to itself.
+    let locked = s.chat.is_working();
+    let why = |help: String| match locked {
+        true => "Agent đang sửa dự án".into(),
+        false => help,
+    };
     let trash = if ripple {
         "Xóa clip đang chọn và dồn lại"
     } else {
@@ -56,16 +62,16 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(button(
             "split",
             &icons::SPLIT,
-            "Cắt tại vạch phát (S)",
-            none,
+            why("Cắt tại vạch phát (S)".into()),
+            none || locked,
             Studio::split_at_playhead,
             k,
         ))
         .child(button(
             "delete",
             &icons::TRASH,
-            format!("{trash} (⌫)"),
-            idle,
+            why(format!("{trash} (⌫)")),
+            idle || locked,
             |s| s.delete_selected(s.timeline.switches.ripple),
             k,
         ))
@@ -73,7 +79,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             button(
                 "mix",
                 &icons::SOUND,
-                "Âm lượng và fade",
+                why("Âm lượng và fade".into()),
                 super::mix::clip(s).is_none(),
                 |s| s.media.mixing ^= true,
                 k,

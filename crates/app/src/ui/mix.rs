@@ -15,6 +15,9 @@ const WIDTH: f32 = 236.0;
 /// The clip the panel is about, as it looks while a slider moves.
 pub fn clip(s: &Studio) -> Option<&Clip> {
     let project = s.history.project();
+    if s.chat.is_working() {
+        return None;
+    }
     let clip = s.selected_clip().filter(|c| !project.is_locked(&c.track))?;
     let draft = s.mixing_draft.as_ref().filter(|d| d.id == clip.id);
     Some(draft.unwrap_or(clip))

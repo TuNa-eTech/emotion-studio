@@ -49,11 +49,21 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
     let fit = s.canvas.measure(size, project.size);
     let [left, top, width, height] = fit.rect([0.0, 0.0, fit.size[0], fit.size[1]]);
     let still = !s.engine.is_playing();
-    let bar = (still && s.canvas.drag.is_none()).then(|| bar(s, fit, size, k));
+    // Nothing can be dragged while an agent changes the project.
+    let free = still && !s.chat.is_working();
+    let bar = (free && s.canvas.drag.is_none()).then(|| bar(s, fit, size, k));
     stage
         .role("image")
         .label("Khung hình xem trước")
-        .on_drag(on_drag)
+        .on_drag(match s.chat.is_working() {
+            true => |s: &mut Studio, drag: &mut Drag, _: &mut Tx| {
+                // A click still stops playback.
+                if drag.phase == Phase::Down && s.engine.is_playing() {
+                    s.pause();
+                }
+            },
+            false => on_drag,
+        })
         .child(
             el().key("picture")
                 .absolute(left, top)
@@ -66,7 +76,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
                 .size(size[0], size[1])
                 .shape(guides(s, fit, still)),
         )
-        .children(still.then(|| handles(s, fit)).into_iter().flatten())
+        .children(free.then(|| handles(s, fit)).into_iter().flatten())
         .children(bar.flatten())
 }
 

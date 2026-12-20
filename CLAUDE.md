@@ -50,7 +50,8 @@ cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
 crates/app      Rune window: header, sidebar, chat, preview, media, timeline
 crates/render   Project -> fframes: PreviewEngine (live) and export (file)
-crates/library  projects on disk: a folder each, with project.json, assets/ and .cache/
+crates/library  projects on disk: a folder each, with project.json, chat.json, assets/ and .cache/
+crates/agent    runs the claude, codex and agy CLIs: arguments, event readers, process groups
 crates/project  the document: plain serde data, edits and undo; no UI or fframes dependency
 xtask           `cargo xtask` development tasks; never depends on the crates above
 ```
@@ -68,10 +69,16 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - The preview edits elements like the timeline edits clips. `app/canvas.rs` is hit tests, snapping and the drag, all pure; `canvas_actions.rs` applies it. While a drag or typing goes on, `Studio::try_out` shows a draft `Project` in the preview only, and one `Edit` comes at the end. `Frames::boxes` says where the clips are, read from the laid-out picture, so the UI never measures text. The engine sends boxes only while paused.
 - `Edit::SetSize` moves everything by half the difference in size, so elements keep their place around the middle.
 - `export` writes next to the output and renames at the end; `app/export.rs` runs it on its own thread. Keep it that way: a failed or cancelled export must not touch the user's file.
+- Agents edit `project.json` in the project's folder, one process per turn. `app/watch.rs` reads it as it is saved; `emotion_library::review` refuses what breaks the rules of `project/review.rs`. `History::take` makes the whole turn one step. A document that ends wrong goes back to the agent twice, then the last good one is saved over it.
+- While an agent works, `Studio::locked` refuses every other edit. Check it in anything new that writes to the project or its folder.
+- The app binary is also the agent's command: named `studio` it runs `check` and `still` (`app/tools.rs`). Agent sandboxes block the GPU, so `still` then asks the running app through `.cache/*.want`.
+- `app/agent_rules.md` is what agents know about the document. Change it together with `Content`, `Clip` or the review; a test checks its example.
+- Never give an agent a mode that skips permission checks (a test looks for the flags). Claude may edit only the document and asks the person for the rest; Codex and Antigravity cannot ask, so their sandboxes refuse.
+- `EMOTION_STUDIO_AGENTS` is a search path that replaces the person's, for tests with a stand-in CLI. Headless runs look for no agents without it. `cargo run -p emotion-agent --example agents` lists what is installed.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
 - In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
 - UI text is Vietnamese. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
-- Keep Rune out of `project`, `library` and `render`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
+- Keep Rune out of `project`, `library`, `render` and `agent`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
 
 ## Rune
 
@@ -99,12 +106,11 @@ Read from the 1.5.0 source. Recheck when upgrading.
 
 ## Not decided
 
-Ask the owner before building on one of these:
+Ask the owner before building on this:
 
-- An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: the chat panel is an empty state, and nothing adds new text or shapes. Sounds are decoded into memory as a whole (about 23 MB a minute).
+Not built yet: no button adds new text or shapes (an agent can). Codex has not been run signed in. Sounds are decoded into memory as a whole (about 23 MB a minute).
 
 ## UI reference: HyperFrames Studio
 

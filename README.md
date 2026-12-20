@@ -19,9 +19,10 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
+- Nhờ agent sửa video trong panel Chat: Claude, Codex hoặc Antigravity, dùng CLI và tài khoản có sẵn trên máy bạn. Gõ `@` để nhắc tới clip hay media, `+` để thêm file. Timeline khóa trong lúc agent sửa, và một lần `⌘Z` trả lại cả lượt.
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có: panel Chat mới chỉ là khung trống, và chưa thêm được chữ hay hình khối mới. Tiếng chỉ phát ở tốc độ thường.
+Chưa có nút thêm chữ hay hình khối mới, nhưng nhờ agent thêm được. Codex chưa được thử với tài khoản thật. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -96,7 +97,8 @@ Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả
 | `crates/project` | Dữ liệu dự án: track, clip, nội dung. Không phụ thuộc giao diện hay fframes. |
 | `crates/render` | Vẽ dự án bằng fframes, cho cả xem trước và xuất file. |
 | `crates/library` | Dự án trên đĩa: mỗi dự án một thư mục, kèm file media đã nhập. |
-| `crates/app` | Cửa sổ Rune: xem trước, media, timeline, xuất file. |
+| `crates/agent` | Chạy CLI của Claude, Codex, Antigravity và đọc những gì chúng làm. |
+| `crates/app` | Cửa sổ Rune: chat, xem trước, media, timeline, xuất file. |
 | `xtask` | Các lệnh phát triển nhiều bước: `cargo xtask`. |
 
 Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [CLAUDE.md](CLAUDE.md).

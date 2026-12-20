@@ -1,6 +1,7 @@
 //! The window: a header over five zones. Each zone has its own file; this one places them.
 
 mod chat;
+mod composer;
 mod export;
 mod header;
 mod icons;
@@ -41,7 +42,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let top = row()
         .key("top")
         .h(l.top)
-        .child(chat::view(l.chat, &k))
+        .child(chat::view(s, l.chat, &k))
         .child(handle(Panel::Chat, l.chat, &k))
         .child(preview::view(s, [l.preview, l.top], &k))
         .child(handle(Panel::Media, l.media, &k))
@@ -106,18 +107,20 @@ fn card(key: &'static str, k: &Kit) -> El {
         .border(1.0, k.c.border_muted)
 }
 
-/// An open side panel with its title row, or the strip it folds into.
+/// An open side panel with its title row, which can have more buttons, or the strip it folds
+/// into.
 fn side_panel(
     panel: Panel,
     title: &'static str,
     glyph: &'static Icon,
     zone: Zone,
+    buttons: Vec<El>,
     content: impl FnOnce() -> El,
     k: &Kit,
 ) -> El {
     let card = card(title, k).label(title).w(zone.size).h_full();
     if zone.open {
-        card.child(panel_head(panel, title, true, k))
+        card.child(panel_head(panel, title, true, buttons, k))
             .child(content())
     } else {
         card.items_center().child(
@@ -130,7 +133,7 @@ fn side_panel(
 }
 
 /// A panel's title and its fold button.
-fn panel_head(panel: Panel, title: &'static str, open: bool, k: &Kit) -> El {
+fn panel_head(panel: Panel, title: &'static str, open: bool, buttons: Vec<El>, k: &Kit) -> El {
     let glyph = match (panel, open) {
         (Panel::Media, _) => &rune_kit::glyphs::CHEVRONS_RIGHT,
         (Panel::Timeline, true) => &rune_kit::glyphs::CHEVRON_DOWN,
@@ -151,6 +154,7 @@ fn panel_head(panel: Panel, title: &'static str, open: bool, k: &Kit) -> El {
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base),
         )
+        .children(buttons)
         .child(fold_button(panel, title, glyph, open, k))
 }
 

@@ -204,7 +204,7 @@ impl Project {
         Some(edits.collect())
     }
 
-    fn on_track<'a>(&'a self, track: &'a str) -> impl Iterator<Item = &'a Clip> {
+    pub(crate) fn on_track<'a>(&'a self, track: &'a str) -> impl Iterator<Item = &'a Clip> {
         self.clips.iter().filter(move |c| c.track == track)
     }
 

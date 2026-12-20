@@ -1,0 +1,419 @@
+//! Runs the coding agents a person has on their computer: Claude Code, Codex and Antigravity.
+//!
+//! Each is a command line program that signs in by itself. [`Run::start`] starts one for one
+//! turn in a project's folder and turns what it prints into [`Event`]s, which are the same for
+//! all of them. No UI and no knowledge of projects.
+//!
+//! None of them gets a mode that skips its permission checks.
+
+mod antigravity;
+mod claude;
+mod codex;
+mod find;
+mod run;
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub use find::{Missing, Model, Ready, Tools};
+pub use run::Run;
+
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+pub enum Agent {
+    #[default]
+    Claude,
+    Codex,
+    Antigravity,
+}
+
+impl Agent {
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+        }
+    }
+
+    /// The program's file name.
+    pub fn program(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Antigravity => "agy",
+        }
+    }
+
+    /// The command that installs it, from its own documentation.
+    pub fn install(self) -> &'static str {
+        match self {
+            Self::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
+            Self::Codex => "npm install -g @openai/codex",
+            Self::Antigravity => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+        }
+    }
+
+    pub fn sign_in(self) -> &'static str {
+        match self {
+            Self::Claude => "claude auth login",
+            Self::Codex => "codex login",
+            Self::Antigravity => "agy login",
+        }
+    }
+}
+
+/// One message for an agent, and where and how it works on it.
+#[derive(Clone, Debug)]
+pub struct Turn {
+    pub agent: Agent,
+    /// The folder it works in, and the only one it may change.
+    pub folder: PathBuf,
+    /// The only file in it that it may change, where the agent can be told so.
+    pub document: PathBuf,
+    /// A command it may run without asking, and the folder that has it.
+    pub command: (String, PathBuf),
+    /// How to work, for every turn.
+    pub rules: String,
+    pub prompt: String,
+    /// `None` leaves the choice to the agent.
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    /// The session to go on with, from [`Event::Session`].
+    pub session: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// The name to continue under.
+    Session(String),
+    /// More of the answer. A new paragraph starts with line breaks.
+    Text(String),
+    /// More of what the agent thinks, in its own summary.
+    Thinking(String),
+    Started(Step),
+    Finished {
+        id: String,
+        /// What went wrong, if something did.
+        error: Option<String>,
+    },
+    /// The agent waits for [`Run::answer`].
+    Asks(Ask),
+    /// How much of its memory the conversation takes.
+    Context {
+        tokens: u64,
+        of: Option<u64>,
+    },
+    /// The last event.
+    Ended(Result<(), Failure>),
+}
+
+/// Something an agent does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub id: String,
+    pub kind: StepKind,
+    /// The file, command or words it is about.
+    pub what: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StepKind {
+    Read,
+    Edit,
+    Command,
+    Search,
+    Other,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ask {
+    id: String,
+    /// What the agent sent, as the answer has to repeat it.
+    input: Value,
+    pub about: About,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum About {
+    /// It wants to do something it may not do by itself.
+    Permission(Step),
+    Questions(Vec<Question>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Question {
+    pub question: String,
+    /// What can be chosen: a label and what it means.
+    pub options: Vec<(String, String)>,
+    pub several: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reply {
+    Allow,
+    Refuse,
+    /// One for each question, in order.
+    Answers(Vec<String>),
+}
+
+/// Why a turn ended early.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Failure {
+    /// Stopped with [`Run::stop`].
+    Stopped,
+    /// The session to go on with is gone. The same turn works without one.
+    SessionGone,
+    SignedOut,
+    /// The agent gave up because it may not do this.
+    Refused(String),
+    /// In the agent's own words.
+    Other(String),
+}
+
+/// Reads what one agent prints in one turn.
+trait Reader: Send {
+    fn read(&mut self, line: &Value) -> Vec<Event>;
+}
+
+/// How to start an agent for a turn.
+struct Start {
+    args: Vec<String>,
+    /// What it reads first.
+    input: String,
+    /// Keeps the input open for answers.
+    talks: bool,
+    reader: Box<dyn Reader>,
+}
+
+fn start(turn: &Turn) -> Start {
+    match turn.agent {
+        Agent::Claude => claude::start(turn),
+        Agent::Codex => codex::start(turn),
+        Agent::Antigravity => antigravity::start(turn),
+    }
+}
+
+fn args(list: &[&str]) -> Vec<String> {
+    list.iter().map(ToString::to_string).collect()
+}
+
+/// A text field, empty if it is not there.
+fn text<'a>(value: &'a Value, path: &str) -> &'a str {
+    value.pointer(path).and_then(Value::as_str).unwrap_or("")
+}
+
+fn number(value: &Value, path: &str) -> u64 {
+    value.pointer(path).and_then(Value::as_u64).unwrap_or(0)
+}
+
+/// What a failure is about, from an agent's own words.
+fn failure(words: &str) -> Failure {
+    let lower = words.to_lowercase();
+    let says = |parts: &[&str]| parts.iter().any(|part| lower.contains(part));
+    if says(&[
+        "no conversation found",
+        "no rollout found",
+        "session not found",
+    ]) || (lower.contains("conversation \"") && lower.contains("not found"))
+    {
+        Failure::SessionGone
+    } else if says(&[
+        "not logged in",
+        "please run /login",
+        "invalid api key",
+        "oauth token has expired",
+        "401 unauthorized",
+        "not signed in",
+        "please sign in",
+    ]) {
+        Failure::SignedOut
+    } else {
+        Failure::Other(words.trim().into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn turn(agent: Agent) -> Turn {
+        Turn {
+            agent,
+            folder: "/My films/film".into(),
+            document: "/My films/film/project.json".into(),
+            command: ("studio".into(), "/tools".into()),
+            rules: "Be \"brief\".".into(),
+            prompt: "Hello".into(),
+            model: Some("m".into()),
+            effort: Some("high".into()),
+            session: Some("s1".into()),
+        }
+    }
+
+    /// What a recorded turn says, steps and words only, with neighbouring words joined.
+    fn told(agent: Agent, lines: &str) -> (Vec<Event>, String) {
+        let mut reader = start(&turn(agent)).reader;
+        let (mut events, mut words) = (Vec::new(), String::new());
+        for line in lines.lines() {
+            for event in reader.read(&serde_json::from_str(line).unwrap()) {
+                match event {
+                    Event::Text(text) => words.push_str(&text),
+                    event => events.push(event),
+                }
+            }
+        }
+        (events, words)
+    }
+
+    fn steps(events: &[Event]) -> Vec<(StepKind, &str, bool)> {
+        let started = events.iter().filter_map(|event| match event {
+            Event::Started(step) => Some(step),
+            _ => None,
+        });
+        let failed = |id: &str| {
+            let end = events.iter().find_map(|event| match event {
+                Event::Finished { id: of, error } if of == id => Some(error.is_some()),
+                _ => None,
+            });
+            end.expect("every step ends")
+        };
+        started
+            .map(|s| (s.kind, s.what.as_str(), failed(&s.id)))
+            .collect()
+    }
+
+    #[test]
+    fn a_turn_of_claude_is_read() {
+        let (events, words) = told(Agent::Claude, include_str!("lines/claude.jsonl"));
+        assert!(matches!(&events[0], Event::Session(id) if id.starts_with("b74654f9")));
+        assert_eq!(
+            steps(&events),
+            [
+                (StepKind::Search, "words", false),
+                (StepKind::Edit, "/film/project.json", false),
+                (
+                    StepKind::Command,
+                    "studio check; echo \"---\"; ls /Users",
+                    true
+                ),
+                (StepKind::Command, "studio check", false),
+            ]
+        );
+        assert!(words.starts_with("\n\nI changed `words`"), "{words}");
+        let context = events.iter().rev().find_map(|event| match event {
+            Event::Context { tokens, of } => Some((*tokens, *of)),
+            _ => None,
+        });
+        assert!(
+            matches!(context, Some((5_000.., Some(1_000_000)))),
+            "{context:?}"
+        );
+        assert_eq!(events.last(), Some(&Event::Ended(Ok(()))));
+    }
+
+    #[test]
+    fn a_turn_of_codex_is_read() {
+        let (events, words) = told(Agent::Codex, include_str!("lines/codex.jsonl"));
+        assert_eq!(words, "\n\nDone.");
+        assert!(events.contains(&Event::Thinking("\n\n**Reading the document**".into())));
+        assert_eq!(
+            steps(&events),
+            [
+                (StepKind::Command, "studio check", true),
+                // Told at its start and again at its end; this one only at its end.
+                (StepKind::Command, "studio check", true),
+                (StepKind::Edit, "/film/project.json", false),
+            ]
+        );
+        assert_eq!(events.last(), Some(&Event::Ended(Ok(()))));
+    }
+
+    #[test]
+    fn a_turn_of_antigravity_is_read() {
+        let (events, words) = told(Agent::Antigravity, include_str!("lines/antigravity.jsonl"));
+        assert!(
+            words.contains("shown on it.\n\n\nThe words on"),
+            "{words:?}"
+        );
+        assert_eq!(
+            steps(&events),
+            [
+                (StepKind::Command, "studio still 90", false),
+                (StepKind::Read, "/film/.cache/still-90.png", false),
+            ]
+        );
+        assert_eq!(events.last(), Some(&Event::Ended(Ok(()))));
+    }
+
+    #[test]
+    fn failures_are_told_apart() {
+        let says = |agent, line: &str| match told(agent, line).0.pop() {
+            Some(Event::Ended(Err(failure))) => failure,
+            other => panic!("{other:?}"),
+        };
+        let gone = r#"{"type":"result","subtype":"error_during_execution","is_error":true,
+            "errors":["No conversation found with session ID: x"]}"#;
+        let gone = gone.replace('\n', " ");
+        assert_eq!(says(Agent::Claude, &gone), Failure::SessionGone);
+        let gone = r#"{"event":"result","result":{"status":"ERROR","response":"","error":"conversation \"x\" not found"}}"#;
+        assert_eq!(says(Agent::Antigravity, gone), Failure::SessionGone);
+        let refused = r#"{"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command","display_name":"Bash"}]}}"#;
+        assert_eq!(
+            says(Agent::Antigravity, refused),
+            Failure::Refused("Bash".into())
+        );
+        let full = r#"{"type":"turn.failed","error":{"message":"You've hit your usage limit."}}"#;
+        assert_eq!(
+            says(Agent::Codex, full),
+            Failure::Other("You've hit your usage limit.".into())
+        );
+    }
+
+    #[test]
+    fn claude_asks_and_gets_answers() {
+        let line = r#"{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Colour?","options":[{"label":"Red","description":"warm"}],"multiSelect":false}]}}}"#;
+        let (events, _) = told(Agent::Claude, line);
+        let [Event::Asks(ask)] = &events[..] else {
+            panic!("{events:?}");
+        };
+        let About::Questions(questions) = &ask.about else {
+            panic!("{ask:?}");
+        };
+        assert_eq!(questions[0].options, [("Red".into(), "warm".into())]);
+        let answer = claude::answer(ask, &Reply::Answers(vec!["Red".into()]));
+        let answer = &answer["response"];
+        assert_eq!(answer["request_id"], "r1");
+        assert_eq!(answer["response"]["behavior"], "allow");
+        assert_eq!(
+            answer["response"]["updatedInput"]["answers"]["Colour?"],
+            "Red"
+        );
+        let refused = claude::answer(ask, &Reply::Refuse);
+        assert_eq!(refused["response"]["response"]["behavior"], "deny");
+    }
+
+    #[test]
+    fn no_agent_may_skip_its_permission_checks() {
+        for agent in Agent::ALL {
+            let args = start(&turn(agent)).args.join(" ");
+            for word in ["bypass", "dangerously", "full-access"] {
+                assert!(!args.contains(word), "{agent:?}: {args}");
+            }
+            assert!(args.contains("s1"), "{args}");
+        }
+        let claude = start(&turn(Agent::Claude)).args;
+        assert!(claude.contains(&"Edit(//My films/film/project.json)".into()));
+        let codex = start(&turn(Agent::Codex)).args;
+        assert!(codex.contains(&r#"developer_instructions="Be \"brief\".""#.into()));
+        let antigravity = start(&turn(Agent::Antigravity)).args;
+        assert!(antigravity.contains(&"m-high".into()));
+    }
+}

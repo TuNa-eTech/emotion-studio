@@ -91,3 +91,27 @@ pub static SILENT: Icon = icon(
     "silent",
     r#"<path d="M2.500 6.200v3.600h2.300L8 12.500v-9L4.800 6.200zM10.500 6.200l3.500 3.600M14 6.200l-3.500 3.600" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
 );
+pub static SEND: Icon = icon(
+    "send",
+    r#"<path d="M8 13V3.500M4 7.200L8 3.200l4 4" stroke="currentColor" stroke-width="1.500" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static STOP: Icon = icon(
+    "stop",
+    r#"<rect x="4.500" y="4.500" width="7" height="7" rx="1.500" fill="currentColor"/>"#,
+);
+pub static PENCIL: Icon = icon(
+    "pencil",
+    r#"<path d="M3 13l.600-2.800L10.800 3l2.200 2.200L5.800 12.400z" stroke="currentColor" stroke-linejoin="round"/>"#,
+);
+pub static TERMINAL: Icon = icon(
+    "terminal",
+    r#"<path d="M3 4.500L6.500 8 3 11.500M8 12h5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static HISTORY: Icon = icon(
+    "history",
+    r#"<path d="M3 8a5 5 0 1 0 1.500-3.600L3 5.800M3 3v2.800h2.800M8 5.500V8l1.800 1.200" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);
+pub static UNDO: Icon = icon(
+    "undo",
+    r#"<path d="M5.500 3L3 5.500 5.500 8M3 5.500h6a3.500 3.500 0 0 1 0 7H6" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"/>"#,
+);

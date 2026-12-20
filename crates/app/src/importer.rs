@@ -30,6 +30,8 @@ pub enum Then {
     Nothing,
     /// Put them on the timeline one after another: on a track, or where there is room.
     Add { track: Option<String>, at: u32 },
+    /// Name them in the message being typed.
+    Mention,
 }
 
 enum Job {

@@ -130,6 +130,12 @@ impl Projects {
         }
     }
 
+    /// Writes a file beside the open project's document, in the background.
+    pub fn save_beside(&self, name: &str, bytes: Vec<u8>) {
+        let path = self.library.folder(&self.open).join(name);
+        self.saver.write(path, bytes);
+    }
+
     /// Takes in what the saver finished. Returns whether something on screen changed.
     pub fn poll(&mut self) -> bool {
         let done: Vec<_> = self.saver.done().collect();

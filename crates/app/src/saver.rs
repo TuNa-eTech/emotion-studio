@@ -1,6 +1,7 @@
 //! Writes projects and their thumbnails on a worker thread, so the disk never holds up a frame.
 
 use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::thread::JoinHandle;
@@ -13,6 +14,8 @@ enum Job {
     Save(String, Arc<Project>),
     /// Draws the thumbnail of a project that has none.
     Thumbnail(String),
+    /// Writes another file of a project.
+    Write(PathBuf, Vec<u8>),
     /// Answers once every save before it is done.
     Flush(mpsc::Sender<()>),
 }
@@ -72,6 +75,11 @@ impl Saver {
 
     pub fn draw_thumbnail(&self, id: &str) {
         self.send(Job::Thumbnail(id.into()));
+    }
+
+    /// Writes another file of a project. It is there whole or not at all.
+    pub fn write(&self, path: PathBuf, bytes: Vec<u8>) {
+        self.send(Job::Write(path, bytes));
     }
 
     /// Waits until every project given so far is on disk.
@@ -141,6 +149,14 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
             }
             Some(Job::Thumbnail(id)) => {
                 undrawn.insert(id);
+            }
+            Some(Job::Write(path, bytes)) => {
+                let new = path.with_extension("new");
+                let written =
+                    std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path));
+                if let Err(error) = written {
+                    tracing::warn!(%error, path = %path.display(), "file not written");
+                }
             }
             Some(Job::Flush(reply)) => {
                 // A snapshot waits for its pictures too.

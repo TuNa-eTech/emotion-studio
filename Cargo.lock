@@ -563,6 +563,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c91ae510829160d5cfb19eb4ae7b6e01d44b767ca8f727c6cee936e53cc9ae5"
 
 [[package]]
+name = "emotion-agent"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tracing",
+]
+
+[[package]]
 name = "emotion-library"
 version = "0.1.0"
 dependencies = [
@@ -600,6 +611,7 @@ dependencies = [
 name = "emotion-studio"
 version = "0.1.0"
 dependencies = [
+ "emotion-agent",
  "emotion-library",
  "emotion-project",
  "emotion-render",
@@ -2522,6 +2534,7 @@ dependencies = [
  "procwatch",
  "rune",
  "rune-headless",
+ "rune-markdown",
  "rune-motion",
  "rune-unicode",
 ]
@@ -2529,6 +2542,11 @@ dependencies = [
 [[package]]
 name = "rune-layout"
 version = "0.0.1"
+source = "git+https://github.com/anomalyco/rune?rev=1d1f137e66098df549ae0162e7f33b956d165263#1d1f137e66098df549ae0162e7f33b956d165263"
+
+[[package]]
+name = "rune-markdown"
+version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=1d1f137e66098df549ae0162e7f33b956d165263#1d1f137e66098df549ae0162e7f33b956d165263"
 
 [[package]]

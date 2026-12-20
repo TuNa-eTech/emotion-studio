@@ -134,6 +134,9 @@ impl Studio {
 
     /// Copies the selected clips to right behind them and selects the copies.
     pub fn duplicate_selected(&mut self) {
+        if self.locked() {
+            return;
+        }
         let clips = self.editable();
         let start = clips.iter().map(|c| c.start).min().unwrap_or(0);
         let end = clips.iter().map(Clip::end).max().unwrap_or(0);

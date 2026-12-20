@@ -9,6 +9,8 @@ use rune::{KeyEvent, NativeSurface, TextEdit, Tx, Waker};
 
 use crate::bench::Bench;
 use crate::canvas::{Canvas, Look};
+use crate::chat::Chat;
+use crate::chat_actions::CHAT;
 use crate::export::{Choice, Exporter};
 use crate::layout::{Panel, Panels};
 use crate::media::Media;
@@ -47,6 +49,7 @@ pub struct Studio {
     pub canvas: Canvas,
     pub exporter: Exporter,
     pub media: Media,
+    pub chat: Chat,
     /// The selected clip while its volume or a fade is being dragged.
     pub mixing_draft: Option<Clip>,
     pub pictures: Pictures,
@@ -146,6 +149,7 @@ impl Studio {
             canvas: Canvas::new(look),
             exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
             media,
+            chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
             mixing_draft: None,
             pictures: Pictures::spawn(),
             history: History::new(project),
@@ -170,6 +174,7 @@ impl Studio {
             studio.show(Bench::project());
             studio.bench = Some(Bench::default());
         }
+        studio.chat.show(studio.read_chats());
         studio
             .pictures
             .want(studio.history.project(), &studio.media.files);
@@ -215,6 +220,13 @@ impl Studio {
         redraw |= self.take_rendered();
         redraw |= self.exporter.poll();
         redraw |= self.poll_media();
+        if self.panels.chat_open {
+            self.chat.look_for(&[self.chat.choice.agent]);
+        }
+        redraw |= self.poll_chat();
+        if self.chat.is_working() {
+            tx.wake_after(Duration::from_secs(1));
+        }
         if now - self.looked_at >= LOOK_EVERY {
             self.looked_at = now;
             redraw |= self.media.look_for(self.history.project());
@@ -361,6 +373,9 @@ impl Studio {
 
     /// Makes one undoable step of `edits`.
     pub fn edit(&mut self, label: &str, edits: impl IntoIterator<Item = Edit>) {
+        if self.locked() {
+            return;
+        }
         match self.history.edit(label, Author::You, edits) {
             Ok(true) => self.changed(),
             Ok(false) => {}
@@ -382,11 +397,18 @@ impl Studio {
 
     /// Whether nothing is half done that a change would pull away.
     fn is_idle(&self) -> bool {
-        self.timeline.drag.is_none() && self.canvas.drag.is_none()
+        self.timeline.drag.is_none() && self.canvas.drag.is_none() && !self.chat.is_working()
     }
 
     /// Shows the new document and plans to save it.
     fn changed(&mut self) {
+        self.show_document();
+        self.unsaved = true;
+        self.save_at = None;
+    }
+
+    /// Shows the document as it is now.
+    pub fn show_document(&mut self) {
         self.mixing_draft = None;
         let project = self.history.project();
         self.engine.set_project(project.clone());
@@ -396,12 +418,10 @@ impl Studio {
         // The video may have become shorter.
         self.show_playhead(self.engine.frame());
         self.wait_if_headless(self.engine.frame());
-        self.unsaved = true;
-        self.save_at = None;
     }
 
     /// Saves now, if there is something to save.
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         if std::mem::take(&mut self.unsaved) {
             self.projects.save(self.history.project().clone());
             if rune::is_headless() {
@@ -412,6 +432,7 @@ impl Studio {
 
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
+        self.close_chat();
         self.exporter.finish();
         self.media.importer.finish();
         self.poll_media();
@@ -440,7 +461,7 @@ impl Studio {
     }
 
     pub fn open_project(&mut self, id: &str) {
-        if id == self.projects.open {
+        if id == self.projects.open || self.locked() {
             return;
         }
         // Files still on their way in belong to this project.
@@ -454,6 +475,9 @@ impl Studio {
     }
 
     pub fn new_project(&mut self) {
+        if self.locked() {
+            return;
+        }
         if let Some(id) = self.projects.create() {
             self.open_project(&id);
             self.projects.search = TextEdit::default();
@@ -462,6 +486,9 @@ impl Studio {
     }
 
     pub fn duplicate_project(&mut self, id: &str) {
+        if id == self.projects.open && self.locked() {
+            return;
+        }
         self.save();
         self.projects.saver.flush();
         self.projects.duplicate(id);
@@ -470,6 +497,9 @@ impl Studio {
     pub fn trash_project(&mut self, id: &str) {
         // Nothing may write to the folder after it moved.
         let open = id == self.projects.open;
+        if open && self.locked() {
+            return;
+        }
         if open {
             self.media.importer.stop();
         }
@@ -539,6 +569,7 @@ impl Studio {
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.canvas.leave();
         self.history = History::new(project);
+        self.chat.show(self.read_chats());
         self.show_playhead(0);
         (self.unsaved, self.save_at) = (false, None);
         self.remember(OPEN, &self.projects.open.clone());
@@ -549,7 +580,7 @@ impl Studio {
         self.remember(PINNED, &self.projects.pinned.clone());
     }
 
-    fn remember<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {
+    pub fn remember<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {
         if let Err(error) = self.prefs.set(key, value) {
             tracing::warn!(%error, key, "setting not saved");
         }

@@ -186,10 +186,7 @@ impl Project {
                 self.clips.retain(|c| c.track != track);
             }
         }
-        // The video ends with its last clip. One without clips keeps its length.
-        if let Some(end) = self.clips.iter().map(Clip::end).max() {
-            self.duration = end;
-        }
+        self.settle();
         Ok(())
     }
 
