@@ -253,7 +253,7 @@ fn missing<'a>([x, y, width, height]: [f32; 4]) -> Svgr<'a> {
             <rect x={x} y={y} width={width} height={height} fill="#3f3f46" />
             <text x={cx} y={cy + side / 3.0} font-family={FONT} font-size={side} font-weight="500"
                   fill="#d4d4d8" text-anchor="middle">
-                {"Thiếu file"}
+                {"File missing"}
             </text>
         </g>
     )

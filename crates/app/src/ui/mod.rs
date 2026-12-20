@@ -92,7 +92,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         })
         .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| {
             s.media
-                .complain("Chỉ nhập được video, ảnh và âm thanh.".into());
+                .complain("Only videos, images and audio can be imported.".into());
         })
 }
 
@@ -159,7 +159,7 @@ fn panel_head(panel: Panel, title: &'static str, open: bool, buttons: Vec<El>, k
 }
 
 fn fold_button(panel: Panel, title: &'static str, glyph: &'static Icon, open: bool, k: &Kit) -> El {
-    let action = if open { "Thu gọn" } else { "Mở" };
+    let action = if open { "Collapse" } else { "Open" };
     IconButton::new(glyph)
         .variant(IconButtonVariant::Ghost)
         .side(28.0)
@@ -179,9 +179,9 @@ fn handle(panel: Panel, zone: Zone, k: &Kit) -> El {
         el().w(GAP).h_full()
     };
     let (key, label, cursor) = match panel {
-        Panel::Timeline => ("resize-timeline", "Chiều cao timeline", Cursor::ResizeRow),
-        Panel::Media => ("resize-media", "Bề rộng media", Cursor::ResizeColumn),
-        _ => ("resize-chat", "Bề rộng chat", Cursor::ResizeColumn),
+        Panel::Timeline => ("resize-timeline", "Timeline height", Cursor::ResizeRow),
+        Panel::Media => ("resize-media", "Media width", Cursor::ResizeColumn),
+        _ => ("resize-chat", "Chat width", Cursor::ResizeColumn),
     };
     let gap = gap.key(key);
     if !zone.open {

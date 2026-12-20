@@ -22,13 +22,13 @@ const BAR_ROW: f32 = 36.0;
 const AWAY: f32 = 10.0;
 
 const COLORS: [(&str, &str); 7] = [
-    ("#ffffff", "Trắng"),
-    ("#0b1020", "Đen"),
-    ("#4f46e5", "Chàm"),
-    ("#0ea5e9", "Xanh"),
-    ("#10b981", "Lục"),
-    ("#f59e0b", "Cam"),
-    ("#ef4444", "Đỏ"),
+    ("#ffffff", "White"),
+    ("#0b1020", "Black"),
+    ("#4f46e5", "Indigo"),
+    ("#0ea5e9", "Blue"),
+    ("#10b981", "Green"),
+    ("#f59e0b", "Orange"),
+    ("#ef4444", "Red"),
 ];
 
 pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
@@ -39,7 +39,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
         .fill(STAGE);
     if let Some(error) = &s.error {
         return stage.padding(16.0).child(
-            text(format!("Xem trước đã dừng: {error}"))
+            text(format!("The preview stopped: {error}"))
                 .wrap()
                 .font(k.ty.ui)
                 .color(k.c.white),
@@ -54,7 +54,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
     let bar = (free && s.canvas.drag.is_none()).then(|| bar(s, fit, size, k));
     stage
         .role("image")
-        .label("Khung hình xem trước")
+        .label("Preview frame")
         .on_drag(match s.chat.is_working() {
             true => |s: &mut Studio, drag: &mut Drag, _: &mut Tx| {
                 // A click still stops playback.
@@ -229,7 +229,7 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
     let bar = col()
         .key("element-bar")
         .role("toolbar")
-        .label("Phần tử đang chọn")
+        .label("Selected element")
         .absolute(left, top)
         .size(width, height)
         .radius(10.0)
@@ -244,7 +244,7 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
             text_input(edit, k.ty.ui)
                 .single_line()
                 .key("words")
-                .label("Nội dung chữ")
+                .label("Text content")
                 .grow(1.0)
                 .min_w(0.0)
                 .py(4.0)
@@ -281,48 +281,36 @@ fn main_row(content: &Content, k: &Kit) -> El {
         row()
             .key("font-size")
             .center_y()
-            .child(button(
-                "smaller",
-                &glyphs::MINUS,
-                "Chữ nhỏ hơn",
-                k,
-                |s| {
-                    s.grow_font(-4.0);
-                },
-            ))
+            .child(button("smaller", &glyphs::MINUS, "Smaller text", k, |s| {
+                s.grow_font(-4.0);
+            }))
             .child(
                 text(format!("{size:.0}"))
                     .key("font-size-value")
-                    .label(format!("Cỡ chữ {size:.0}"))
+                    .label(format!("Text size {size:.0}"))
                     .w(32.0)
                     .align(rune::Align::Center)
                     .font(k.ty.small)
                     .color(k.c.text_base),
             )
-            .child(button(
-                "larger",
-                &glyphs::PLUS,
-                "Chữ lớn hơn",
-                k,
-                |s| {
-                    s.grow_font(4.0);
-                },
-            ))
+            .child(button("larger", &glyphs::PLUS, "Larger text", k, |s| {
+                s.grow_font(4.0);
+            }))
     });
     let write = content.text().map(|_| {
         button(
             "write",
             &glyphs::CURSOR_TEXT,
-            "Sửa chữ (bấm đúp)",
+            "Edit text (double-click)",
             k,
             Studio::start_writing,
         )
     });
     let name = match content {
-        Content::Rect { .. } => "Hình khối",
-        Content::Glow { .. } => "Quầng sáng",
-        Content::Text { .. } => "Chữ",
-        Content::FrameCounter { .. } => "Bộ đếm",
+        Content::Rect { .. } => "Shape",
+        Content::Glow { .. } => "Glow",
+        Content::Text { .. } => "Text",
+        Content::FrameCounter { .. } => "Counter",
         Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => "Media",
     };
     line()
@@ -340,8 +328,8 @@ fn main_row(content: &Content, k: &Kit) -> El {
         .children(content.color().map(|color| {
             swatch(color, 20.0, k)
                 .key("color")
-                .help("Màu")
-                .label("Màu")
+                .help("Color")
+                .label("Color")
                 .on_press(|s: &mut Studio| s.toggle_palette())
         }))
 }
@@ -367,7 +355,7 @@ fn palette(s: &Studio, content: &Content, width: f32, k: &Kit) -> El {
         text_input(&s.canvas.color, k.ty.small)
             .single_line()
             .key("color-code")
-            .label("Mã màu")
+            .label("Color code")
             .grow(1.0)
             .min_w(0.0)
             .py(4.0)

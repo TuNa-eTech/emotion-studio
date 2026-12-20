@@ -42,9 +42,9 @@ pub enum Detail {
 
 impl Detail {
     pub const ALL: [(Self, &'static str); 3] = [
-        (Self::Full, "Đầy đủ"),
-        (Self::Half, "Một nửa"),
-        (Self::Quarter, "Một phần tư"),
+        (Self::Full, "Full"),
+        (Self::Half, "Half"),
+        (Self::Quarter, "Quarter"),
     ];
 
     pub fn scale(self) -> f64 {
@@ -509,8 +509,8 @@ impl Canvas {
             }
         }
         match drag.grip {
-            Grip::Body => "Di chuyển phần tử",
-            Grip::Corner(_) => "Đổi cỡ phần tử",
+            Grip::Body => "Move element",
+            Grip::Corner(_) => "Resize element",
         }
     }
 }
@@ -714,7 +714,7 @@ mod tests {
             unreachable!()
         };
         assert_eq!([x, y], [230.0, 190.0]);
-        assert_eq!(canvas.release(&mut selected), "Di chuyển phần tử");
+        assert_eq!(canvas.release(&mut selected), "Move element");
         assert_eq!(canvas.find("rect"), Some([270.0, 190.0, 400.0, 200.0]));
     }
 

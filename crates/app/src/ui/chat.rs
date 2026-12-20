@@ -11,6 +11,7 @@ use rune_kit::{
 use super::{composer, icons, side_panel};
 use crate::chat::{Found, Item, Note, State};
 use crate::layout::{Panel, Zone};
+use crate::projects::count;
 use crate::studio::Studio;
 
 const MESSAGES: &str = "messages";
@@ -19,9 +20,9 @@ const SIDE: f32 = 16.0;
 
 /// What to start with, for somebody who does not know what an agent can do.
 const IDEAS: [&str; 3] = [
-    "Đổi tiêu đề và cho nó hiện sớm hơn 1 giây",
-    "Thêm một dòng chữ giới thiệu ở 3 giây đầu",
-    "Đổi màu nền và chữ cho dễ đọc hơn",
+    "Show the title 1 second earlier",
+    "Add intro text at the start",
+    "Make the text easier to read",
 ];
 
 pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
@@ -30,17 +31,17 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
             .variant(IconButtonVariant::Ghost)
             .side(28.0)
             .help(match s.chat.is_working() {
-                true => "Đợi agent làm xong đã",
+                true => "Wait for the agent to finish",
                 false => help,
             })
             .disabled(s.chat.is_working())
     };
     let mut buttons = Vec::new();
     if !s.chat.chats.titles().is_empty() {
-        let history = button(&icons::HISTORY, "Các cuộc trò chuyện");
+        let history = button(&icons::HISTORY, "Conversations");
         let history = history.on_press(|s: &mut Studio, tx: &mut Tx| chats(s, tx));
         buttons.push(history.build(k).key("chats"));
-        let new = button(&glyphs::PLUS, "Trò chuyện mới");
+        let new = button(&glyphs::PLUS, "New conversation");
         buttons.push(new.on_press(Studio::new_chat).build(k).key("new-chat"));
     }
     let content = || {
@@ -108,7 +109,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     let messages = col()
         .key(MESSAGES)
         .role("log")
-        .label("Cuộc trò chuyện")
+        .label("Conversation")
         .w_full()
         .grow(1.0)
         .min_h(0.0)
@@ -126,7 +127,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
             IconButton::new(&glyphs::CHEVRON_DOWN)
                 .variant(IconButtonVariant::Outline)
                 .side(30.0)
-                .help("Xuống cuối")
+                .help("Scroll to the end")
                 .on_press(|_: &mut Studio, tx: &mut Tx| tx.scroll_to_bottom(MESSAGES))
                 .build(k)
                 .key("scroll-down")
@@ -164,12 +165,12 @@ fn start(s: &Studio, k: &Kit) -> El {
         .center()
         .child(icon(&icons::CHAT, 24.0).color(k.c.icon_faint).a11y_hidden())
         .child(
-            text("Nhờ agent sửa video")
+            text("Edit your video with an agent")
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base),
         )
         .child(
-            text("Nói điều bạn muốn. Agent sửa ngay trên timeline, ⌘Z trả lại cả lượt.")
+            text("Say what you want changed. ⌘Z undoes the whole turn.")
                 .wrap()
                 .align(rune::Align::Center)
                 .font(k.ty.small)
@@ -220,20 +221,19 @@ fn work(s: &Studio, first: usize, items: &[Item], end: usize, k: &Kit) -> El {
     let open = s.chat.unfolded.contains(&first);
     let last = s.chat.is_working() && end == s.chat.chats.now().items.len();
     let steps = items.iter().filter(|i| matches!(i, Item::Step(..))).count();
-    let failed = items
-        .iter()
-        .any(|i| matches!(i, Item::Step(_, State::Failed(_))));
+    let failed = |i: &&Item| matches!(i, Item::Step(_, State::Failed(_)));
+    let failed = items.iter().filter(failed).count();
     let now = items.iter().rev().find_map(|item| match item {
         Item::Step(step, State::Going) => Some(says(step)),
         _ => None,
     });
     let title = match (now.filter(|_| last), steps) {
         (Some(now), _) => now,
-        (None, 0) => "Suy nghĩ".into(),
-        (None, steps) => format!("{steps} bước"),
+        (None, 0) => "Thought process".into(),
+        (None, steps) => count(steps as u64, "step"),
     };
-    let title = match failed && !last {
-        true => format!("{title}, có bước không được"),
+    let title = match failed > 0 && !last {
+        true => format!("{title}, {failed} failed"),
         false => title,
     };
     let chevron = match open {
@@ -347,22 +347,24 @@ pub fn says(step: &Step) -> String {
         .and_then(|f| f.strip_suffix(".png"));
     match step.kind {
         StepKind::Read | StepKind::Edit if file == "project.json" => match step.kind {
-            StepKind::Read => "Đọc dự án".into(),
-            _ => "Sửa dự án".into(),
+            StepKind::Read => "Read project".into(),
+            _ => "Edit project".into(),
         },
         StepKind::Read => match still {
-            Some(frame) => format!("Nhìn khung hình {frame}"),
-            None => format!("Đọc {file}"),
+            Some(frame) => format!("View frame {frame}"),
+            None => format!("Read {file}"),
         },
-        StepKind::Edit => format!("Sửa {file}"),
+        StepKind::Edit => format!("Edit {file}"),
         StepKind::Command => match what.strip_prefix("studio ").map(str::trim) {
-            Some("check") => "Kiểm tra dự án".into(),
+            Some("check") => "Check project".into(),
             Some(command) if command.starts_with("still ") => {
-                format!("Vẽ khung hình {}", command["still ".len()..].trim())
+                let frames = command["still ".len()..].trim();
+                let many = frames.contains(' ');
+                format!("Render frame{} {frames}", if many { "s" } else { "" })
             }
-            _ => format!("Chạy {what}"),
+            _ => format!("Run {what}"),
         },
-        StepKind::Search => format!("Tìm {what}"),
+        StepKind::Search => format!("Search for {what}"),
         StepKind::Other => what.into(),
     }
 }
@@ -372,14 +374,10 @@ fn going(s: &Studio, k: &Kit) -> Option<El> {
     let working = s.chat.working.as_ref()?;
     let name = working.agent.name();
     let words = match (&s.chat.asking, working.seconds) {
-        (Some(_), _) => format!("{name} đang đợi bạn"),
-        (None, 0..3) => format!("{name} đang làm"),
-        (None, seconds @ 3..60) => format!("{name} đang làm · {seconds} giây"),
-        (None, seconds) => format!(
-            "{name} đang làm · {} phút {} giây",
-            seconds / 60,
-            seconds % 60
-        ),
+        (Some(_), _) => format!("{name} is waiting for you"),
+        (None, 0..3) => format!("{name} is working"),
+        (None, seconds @ 3..60) => format!("{name} is working · {seconds}s"),
+        (None, seconds) => format!("{name} is working · {}m {}s", seconds / 60, seconds % 60),
     };
     Some(
         row()
@@ -402,21 +400,21 @@ fn going(s: &Studio, k: &Kit) -> Option<El> {
 fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
     let mut wrong = None;
     let words = match note {
-        Note::Changed => "Đã sửa dự án.".to_owned(),
-        Note::Stopped => "Bạn đã dừng lượt này.".into(),
-        Note::Fixing => "Bản vừa sửa còn lỗi, agent đang sửa lại.".into(),
+        Note::Changed => "Project edited.".to_owned(),
+        Note::Stopped => "You stopped this turn.".into(),
+        Note::Fixing => "That edit has errors. The agent is fixing them.".into(),
         Note::Broken(problems) => {
             wrong = Some(problems);
-            "Bản agent viết không dùng được, nên app giữ bản gần nhất còn tốt.".into()
+            "The agent's version can't be used, so the last good one was kept.".into()
         }
-        Note::SignedOut(agent) => format!("{} chưa đăng nhập.", agent.name()),
+        Note::SignedOut(agent) => format!("{} is not signed in.", agent.name()),
         Note::Refused(what) => {
-            format!("Agent dừng lại vì không được phép dùng {what}. Hãy thử nói cách khác.")
+            format!(
+                "The agent stopped because it isn't allowed to use {what}. Try asking in another way."
+            )
         }
-        Note::Failed(words) if words.is_empty() => {
-            "Agent dừng giữa chừng mà không nói lý do.".into()
-        }
-        Note::Failed(words) => format!("Agent gặp lỗi: {words}"),
+        Note::Failed(words) if words.is_empty() => "The agent stopped without saying why.".into(),
+        Note::Failed(words) => format!("The agent ran into a problem: {words}"),
     };
     let bad = !matches!(note, Note::Changed | Note::Stopped | Note::Fixing);
     let color = if bad { k.c.danger.fg } else { k.c.text_muted };
@@ -426,11 +424,11 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
         .next_undo()
         .is_some_and(|(_, by)| by == Author::Agent);
     let undo = (*note == Note::Changed && last && mine && !s.chat.is_working()).then(|| {
-        Button::new("Hoàn tác")
+        Button::new("Undo")
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .icon(&icons::UNDO)
-            .help("Trả lại dự án như trước lượt này (⌘Z)")
+            .help("Put the project back as it was before this turn (⌘Z)")
             .on_press(Studio::undo)
             .build(k)
             .key("undo-turn")
@@ -467,19 +465,19 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
     let name = agent.name();
     let (title, hint, command) = match missing {
         Missing::NotInstalled => (
-            format!("Chưa cài {name}"),
-            "Chạy lệnh này trong Terminal, rồi bấm Kiểm tra lại.".into(),
+            format!("{name} is not installed"),
+            "Run this command in Terminal, then press Check again.".into(),
             Some(agent.install()),
         ),
         Missing::SignedOut => (
-            format!("{name} chưa đăng nhập"),
-            "Chạy lệnh này trong Terminal để đăng nhập, rồi bấm Kiểm tra lại.".into(),
+            format!("{name} is not signed in"),
+            "Run this command in Terminal to sign in, then press Check again.".into(),
             Some(agent.sign_in()),
         ),
         Missing::Broken(why) => (
-            format!("{name} không trả lời"),
+            format!("{name} is not responding"),
             format!(
-                "Thử chạy `{}` trong Terminal xem nó báo gì ({why}).",
+                "Run `{}` in Terminal to see what it says ({why}).",
                 agent.program()
             ),
             None,
@@ -507,8 +505,8 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
             )
             .child(
                 CopyButton::new(command)
-                    .help("Sao chép lệnh")
-                    .copied_help("Đã sao chép")
+                    .help("Copy command")
+                    .copied_help("Copied")
                     .build(k)
                     .key("copy-command"),
             )
@@ -517,7 +515,7 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
         .into_iter()
         .filter(|other| *other != agent && matches!(s.chat.found(*other), Some(Found::Ready(_))));
     let others = others.map(|other| {
-        Button::new(format!("Dùng {}", other.name()))
+        Button::new(format!("Use {}", other.name()))
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .on_press(move |s: &mut Studio| s.choose_agent(other))
@@ -546,7 +544,7 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
                         row()
                             .gap(6.0)
                             .child(
-                                Button::new("Kiểm tra lại")
+                                Button::new("Check again")
                                     .variant(ButtonVariant::Outline)
                                     .control_size(ControlSize::Small)
                                     .on_press(move |s: &mut Studio| s.chat.look_again(agent))
@@ -573,17 +571,17 @@ mod tests {
                 what: what.into(),
             })
         };
-        assert_eq!(says(StepKind::Edit, "/a b/project.json"), "Sửa dự án");
-        assert_eq!(says(StepKind::Read, "project.json"), "Đọc dự án");
+        assert_eq!(says(StepKind::Edit, "/a b/project.json"), "Edit project");
+        assert_eq!(says(StepKind::Read, "project.json"), "Read project");
         assert_eq!(
             says(StepKind::Read, "/a/.cache/still-75.png"),
-            "Nhìn khung hình 75"
+            "View frame 75"
         );
-        assert_eq!(says(StepKind::Command, "studio check"), "Kiểm tra dự án");
+        assert_eq!(says(StepKind::Command, "studio check"), "Check project");
         assert_eq!(
             says(StepKind::Command, "studio still 0 75"),
-            "Vẽ khung hình 0 75"
+            "Render frames 0 75"
         );
-        assert_eq!(says(StepKind::Command, "ls -la"), "Chạy ls -la");
+        assert_eq!(says(StepKind::Command, "ls -la"), "Run ls -la");
     }
 }

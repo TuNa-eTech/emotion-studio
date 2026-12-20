@@ -113,7 +113,7 @@ impl Studio {
             .filter(can_cut)
             .zip(project.free_ids("clip"))
             .map(|(clip, second)| Edit::Split { clip, at, second });
-        self.edit("Cắt clip", edits.collect::<Vec<_>>());
+        self.edit("Split clip", edits.collect::<Vec<_>>());
     }
 
     /// The selected clips that may be edited.
@@ -129,7 +129,7 @@ impl Studio {
     pub fn delete_selected(&mut self, ripple: bool) {
         let clips = self.editable().into_iter().map(|c| c.id).collect();
         let edits = self.history.project().removing(&clips, ripple);
-        self.edit("Xóa clip", edits);
+        self.edit("Delete clip", edits);
     }
 
     /// Copies the selected clips to right behind them and selects the copies.
@@ -154,7 +154,7 @@ impl Studio {
         }
         let ids = copies.iter().map(|c| c.id.clone()).collect();
         self.edit(
-            "Nhân bản clip",
+            "Duplicate clip",
             copies.into_iter().map(|clip| Edit::Add { clip }),
         );
         self.timeline.selected = ids;
@@ -163,7 +163,7 @@ impl Studio {
     /// Closes the gap of a track at a frame.
     pub fn close_gap(&mut self, track: &str, frame: u32) {
         if let Some(edits) = self.history.project().closing_gap(track, frame) {
-            self.edit("Đóng khoảng trống", edits);
+            self.edit("Close gap", edits);
         }
     }
 
@@ -180,7 +180,7 @@ impl Studio {
             ..Track::default()
         };
         self.edit(
-            "Thêm track",
+            "Add track",
             [Edit::AddTrack {
                 track,
                 at: usize::MAX,
@@ -189,7 +189,7 @@ impl Studio {
     }
 
     pub fn remove_track(&mut self, id: &str) {
-        self.edit("Xóa track", [Edit::RemoveTrack { track: id.into() }]);
+        self.edit("Delete track", [Edit::RemoveTrack { track: id.into() }]);
     }
 
     /// Changes a track with `change`.
@@ -221,7 +221,7 @@ impl Studio {
         };
         let name = edit.text.trim();
         if !name.is_empty() {
-            self.set_track(&id, "Đổi tên track", |t| t.name = name.into());
+            self.set_track(&id, "Rename track", |t| t.name = name.into());
         }
     }
 

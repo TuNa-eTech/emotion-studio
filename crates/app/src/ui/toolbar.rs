@@ -20,13 +20,13 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     // An agent at work has the timeline to itself.
     let locked = s.chat.is_working();
     let why = |help: String| match locked {
-        true => "Agent đang sửa dự án".into(),
+        true => "The agent is editing the project".into(),
         false => help,
     };
     let trash = if ripple {
-        "Xóa clip đang chọn và dồn lại"
+        "Delete selected clips and close the gap"
     } else {
-        "Xóa clip đang chọn"
+        "Delete selected clips"
     };
     row()
         .key("toolbar")
@@ -45,7 +45,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(toggle(
             "tool-select",
             &icons::SELECT,
-            "Công cụ chọn (V)",
+            "Select tool (V)",
             t.tool == Tool::Select,
             |s| s.timeline.tool = Tool::Select,
             k,
@@ -53,7 +53,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(toggle(
             "tool-cut",
             &icons::BLADE,
-            "Công cụ cắt (B)",
+            "Split tool (B)",
             t.tool == Tool::Cut,
             |s| s.timeline.tool = Tool::Cut,
             k,
@@ -62,7 +62,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(button(
             "split",
             &icons::SPLIT,
-            why("Cắt tại vạch phát (S)".into()),
+            why("Split at playhead (S)".into()),
             none || locked,
             Studio::split_at_playhead,
             k,
@@ -79,7 +79,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             button(
                 "mix",
                 &icons::SOUND,
-                why("Âm lượng và fade".into()),
+                why("Volume and fades".into()),
                 super::mix::clip(s).is_none(),
                 |s| s.media.mixing ^= true,
                 k,
@@ -90,7 +90,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(toggle(
             "snapping",
             &icons::MAGNET,
-            "Bắt dính (N)",
+            "Snapping (N)",
             t.switches.snapping,
             |s| s.switch(|s| s.snapping ^= true),
             k,
@@ -98,7 +98,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(toggle(
             "ripple",
             &icons::RIPPLE,
-            "Dồn clip khi cắt mép và xóa",
+            "Ripple when trimming and deleting",
             ripple,
             |s| s.switch(|s| s.ripple ^= true),
             k,
@@ -109,7 +109,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(button(
             "zoom-out",
             &glyphs::MINUS,
-            "Thu nhỏ",
+            "Zoom out",
             false,
             |s| s.timeline.zoom_by(1.0 / 1.5),
             k,
@@ -118,7 +118,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(button(
             "zoom-in",
             &glyphs::PLUS,
-            "Phóng to",
+            "Zoom in",
             false,
             |s| s.timeline.zoom_by(1.5),
             k,
@@ -126,7 +126,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .child(button(
             "zoom-fit",
             &glyphs::FIT,
-            "Vừa khung",
+            "Zoom to fit",
             false,
             |s| s.timeline.zoom_to_fit(),
             k,
@@ -169,7 +169,7 @@ fn zoom(s: &Studio, k: &Kit) -> El {
     let zoom = s.timeline.camera().zoom.max(ZOOM.start);
     let value = ((zoom / ZOOM.start).ln() / range) as f32;
     Slider::new("zoom", value)
-        .label("Độ phóng")
+        .label("Zoom")
         .hide_label()
         .width(100.0)
         .on_change(move |s: &mut Studio, value, _| {

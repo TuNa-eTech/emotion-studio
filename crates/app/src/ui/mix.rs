@@ -41,7 +41,7 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                     let to = if (to - 1.0).abs() < 0.03 { 1.0 } else { to };
                     s.mix(done, |clip| clip.content.set_volume(to));
                 }),
-            "Âm lượng",
+            "Volume",
             format!("{:.0}%", volume * 100.0),
             k,
         )
@@ -58,18 +58,18 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                     s.mix(done, |clip| clip.fade[side] = frames);
                 }),
             name,
-            format!("{seconds:.1} s").replace('.', ","),
+            format!("{seconds:.1} s"),
             k,
         )
     };
     let body = col()
         .gap(12.0)
         .children(volume)
-        .child(fade("fade-in", "Hiện dần", 0))
-        .child(fade("fade-out", "Tắt dần", 1));
+        .child(fade("fade-in", "Fade in", 0))
+        .child(fade("fade-out", "Fade out", 1));
     Popover::new("mixer")
         .anchor_key("mix")
-        .label("Âm lượng và fade")
+        .label("Volume and fades")
         .width(WIDTH)
         .placement(Placement::Top)
         .open(true)

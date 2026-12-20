@@ -22,7 +22,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         .pr((STRIP - 28.0) / 2.0)
         .center_y()
         .child(
-            text("Xuất video")
+            text("Export video")
                 .grow(1.0)
                 .font(k.ty.ui_medium)
                 .color(k.c.text_base),
@@ -31,13 +31,13 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
             IconButton::new(&glyphs::CLOSE)
                 .variant(IconButtonVariant::Ghost)
                 .side(28.0)
-                .help("Đóng")
+                .help("Close")
                 .on_press(Studio::toggle_export)
                 .build(k)
                 .key("close-export"),
         );
     card("export-panel", k)
-        .label("Xuất video")
+        .label("Export video")
         .w(zone.size)
         .h_full()
         .child(head)
@@ -54,13 +54,13 @@ fn content(s: &Studio, k: &Kit) -> El {
         .pixels()
         .map(|side| (f64::from(side) * SIZES[choice.size].1).round());
     let facts = format!(
-        "{} · {width} × {height} · {} hình/giây · {}",
+        "{} · {width} × {height} · {} fps · {}",
         project.size.name(),
         project.fps,
         minutes(project.duration, project.fps),
     );
     let sizes = pick(
-        "Độ phân giải",
+        "Resolution",
         SIZES.map(|s| s.0),
         choice.size,
         busy,
@@ -68,7 +68,7 @@ fn content(s: &Studio, k: &Kit) -> El {
         k,
     );
     let qualities = pick(
-        "Chất lượng",
+        "Quality",
         QUALITIES.map(|q| q.0),
         choice.quality,
         busy,
@@ -88,7 +88,7 @@ fn content(s: &Studio, k: &Kit) -> El {
         Some(status) => body.child(running(&status, k)),
         None => body
             .child(
-                Button::new("Chọn nơi lưu và xuất…")
+                Button::new("Choose location and export…")
                     .variant(ButtonVariant::Contrast)
                     .control_size(ControlSize::Large)
                     .disabled(empty)
@@ -97,7 +97,7 @@ fn content(s: &Studio, k: &Kit) -> El {
                     .key("start-export")
                     .w_full(),
             )
-            .children(empty.then(|| note("Dự án chưa có clip nào để xuất.".into(), k)))
+            .children(empty.then(|| note("This project has no clips to export yet.".into(), k)))
             .children(s.exporter.end.as_ref().map(|end| ended(end, k))),
     }
 }
@@ -129,12 +129,12 @@ fn pick<const N: usize>(
 fn running(status: &Status, k: &Kit) -> El {
     let Status { done, frames, left } = status;
     let left = match left {
-        Some(left) => format!(" · còn {}", spoken(*left)),
+        Some(left) => format!(" · {} left", spoken(*left)),
         None => String::new(),
     };
     let what = match done == frames {
-        true => "Đang ghép file…".to_owned(),
-        false => format!("{done} / {frames} khung hình{left}"),
+        true => "Finishing the file…".to_owned(),
+        false => format!("{done} / {frames} frames{left}"),
     };
     col()
         .key("export-running")
@@ -142,13 +142,13 @@ fn running(status: &Status, k: &Kit) -> El {
         .gap(10.0)
         .child(
             Progress::new(Some(status.share()))
-                .label("Tiến độ xuất video")
+                .label("Export progress")
                 .color(k.c.icon_accent)
                 .build(k),
         )
         .child(note(what, k))
         .child(
-            Button::new("Hủy")
+            Button::new("Cancel")
                 .variant(ButtonVariant::Neutral)
                 .control_size(ControlSize::Large)
                 .on_press(|s: &mut Studio| s.exporter.cancel())
@@ -163,11 +163,11 @@ fn ended(end: &End, k: &Kit) -> El {
     let (file, bytes) = match end {
         End::Done { file, bytes } => (file.clone(), *bytes),
         End::Cancelled => {
-            return shown.child(note("Đã hủy, không có file nào được ghi.".into(), k));
+            return shown.child(note("Cancelled. No file was written.".into(), k));
         }
         End::Failed(error) => {
             return shown.child(
-                note(format!("Không xuất được: {error}"), k)
+                note(format!("Couldn't export: {error}"), k)
                     .role("alert")
                     .color(k.c.danger.fg),
             );
@@ -185,12 +185,12 @@ fn ended(end: &End, k: &Kit) -> El {
             .key(key)
     };
     shown
-        .child(note(format!("Đã xuất {name} ({})", megabytes(bytes)), k))
+        .child(note(format!("Exported {name} ({})", megabytes(bytes)), k))
         .child(
             row()
                 .gap(8.0)
-                .child(button("reveal", "Mở trong Finder"))
-                .child(button("play-file", "Phát")),
+                .child(button("reveal", "Show in Finder"))
+                .child(button("play-file", "Play")),
         )
 }
 
@@ -204,7 +204,7 @@ fn note(words: String, k: &Kit) -> El {
 
 fn spoken(left: Duration) -> String {
     match left.as_secs() {
-        s if s < 60 => format!("{} giây", s.max(1)),
-        s => format!("{} phút", s.div_ceil(60)),
+        s if s < 60 => format!("{} s", s.max(1)),
+        s => format!("{} min", s.div_ceil(60)),
     }
 }

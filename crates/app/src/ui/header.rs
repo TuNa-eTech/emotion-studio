@@ -24,8 +24,8 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
     }
     // The progress stays in view with the panel closed.
     let export = match s.exporter.status() {
-        Some(status) => format!("Đang xuất {:.0}%", status.share() * 100.0),
-        None => "Xuất video".into(),
+        Some(status) => format!("Exporting {:.0}%", status.share() * 100.0),
+        None => "Export video".into(),
     };
     bar.trailing(
         Button::new(export)

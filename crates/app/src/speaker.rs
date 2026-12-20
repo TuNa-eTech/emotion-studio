@@ -16,7 +16,7 @@ pub fn open() -> Option<Arc<dyn Speaker>> {
     let spec = AudioOutputSpec::new(SampleFormat::F32, RATE, 2)
         .buffer_duration(AHEAD)
         .app_name("Emotion Studio")
-        .stream_name("Xem trước");
+        .stream_name("Preview");
     match AudioOutput::open(spec) {
         Ok(output) => Some(Arc::new(Output(output))),
         Err(error) => {

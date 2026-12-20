@@ -83,7 +83,7 @@ impl Drop for Opened {
     reason = "fframes does not say how long a file is, how it is turned or whether it has sound"
 )]
 fn probe_streams(path: &Path) -> Result<Probe, Error> {
-    let unreadable = || Error::Custom("không đọc được video hay âm thanh trong file này".into());
+    let unreadable = || Error::Custom("this file has no video or audio that can be read".into());
     let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| unreadable())?;
     // SAFETY: every pointer is checked or comes from a call that succeeded, and they are all
     // owned by the context, which `Opened` keeps until the end.
@@ -114,7 +114,7 @@ fn probe_streams(path: &Path) -> Result<Probe, Error> {
             let all = (*context).duration as f64 / f64::from(ff::AV_TIME_BASE);
             // Files without a length have a large negative number there.
             let found = [own, all].into_iter().find(|s| s.is_finite() && *s > 0.0);
-            found.ok_or_else(|| Error::Custom("file không cho biết dài bao lâu".into()))
+            found.ok_or_else(|| Error::Custom("the file does not say how long it is".into()))
         };
         let sound = best(ff::AVMediaType::AVMEDIA_TYPE_AUDIO);
         // The cover of a song is a video stream too.

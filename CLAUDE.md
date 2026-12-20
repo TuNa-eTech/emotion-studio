@@ -77,7 +77,7 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - `EMOTION_STUDIO_AGENTS` is a search path that replaces the person's, for tests with a stand-in CLI. Headless runs look for no agents without it. `cargo run -p emotion-agent --example agents` lists what is installed.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
 - In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
-- UI text is Vietnamese. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
+- UI text is English, in sentence case. Keep button and suggestion texts short enough for the smallest window (860 × 560). Projects and chats may be in any language. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
 - Keep Rune out of `project`, `library`, `render` and `agent`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
 
 ## Rune

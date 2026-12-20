@@ -52,7 +52,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
             IconButton::new(&glyphs::PLUS)
                 .variant(IconButtonVariant::Ghost)
                 .side(28.0)
-                .help("Nhập file")
+                .help("Import files")
                 .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Nothing, tx))
                 .build(k)
                 .key("import"),
@@ -93,7 +93,7 @@ fn problem(words: &str, k: &Kit) -> El {
             IconButton::new(&glyphs::CLOSE)
                 .variant(IconButtonVariant::Ghost)
                 .side(20.0)
-                .help("Đóng")
+                .help("Close")
                 .on_press(|s: &mut Studio| s.media.problem = None)
                 .build(k)
                 .key("close-problem"),
@@ -105,13 +105,13 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
     let busy = s.media.importer.waiting > 0;
     if project.assets.is_empty() {
         let (title, hint) = match busy {
-            true => ("Đang nhập…", "File được chép vào dự án."),
-            false => ("Chưa có media", "Thả video, ảnh hoặc nhạc vào đây."),
+            true => ("Importing…", "Files are copied into the project."),
+            false => ("No media yet", "Drop videos, images or music here."),
         };
         return empty(&icons::MEDIA, title, hint, k)
             .key("no-media")
             .children((!busy).then(|| {
-                Button::new("Chọn file…")
+                Button::new("Choose files…")
                     .variant(ButtonVariant::Outline)
                     .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Nothing, tx))
                     .build(k)
@@ -120,8 +120,8 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
             }));
     }
     let search = TextInput::new(&s.media.search)
-        .label("Tìm media")
-        .placeholder("Tìm media")
+        .label("Search media")
+        .placeholder("Search media")
         .leading_icon(k.glyph.search)
         .width(None)
         .on_edit(|s: &mut Studio| &mut s.media.search);
@@ -132,7 +132,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
     let now = Filter::ALL.iter().position(|f| *f == s.media.filter);
     let filter = SegmentedControl::new(&Filter::ALL.map(Filter::name), now)
         .key("media-filter")
-        .label("Loại media")
+        .label("Media type")
         .width(None)
         .on_pick(|s: &mut Studio, i, _| s.media.filter = Filter::ALL[i])
         .build(k);
@@ -151,7 +151,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
         });
     let none = found
         .is_empty()
-        .then(|| note("Không có media nào khớp.", k).key("none"));
+        .then(|| note("No matching media.", k).key("none"));
     col()
         .key("media-content")
         .w_full()
@@ -167,7 +167,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
                 .child(search.build(k).key("search-media"))
                 .child(filter),
         )
-        .children(busy.then(|| note("Đang nhập…", k).key("importing").px(SIDE)))
+        .children(busy.then(|| note("Importing…", k).key("importing").px(SIDE)))
         .child(
             col()
                 .key("media-list")
@@ -209,7 +209,7 @@ fn tile(s: &Studio, asset: &Asset, width: f32, k: &Kit) -> El {
         })),
     };
     let picture = picture
-        .children(used.then(|| tag("Trong video", k).absolute(5.0, 5.0)))
+        .children(used.then(|| tag("In video", k).absolute(5.0, 5.0)))
         .children(length.map(|length| {
             // Wide enough for an hour.
             row()
@@ -232,7 +232,7 @@ fn tile(s: &Studio, asset: &Asset, width: f32, k: &Kit) -> El {
     };
     let help = match s.media.importer.share(&id) {
         Some(share) => format!(
-            "{}\nĐang tạo bản nhẹ để xem trước: {:.0}%",
+            "{}\nMaking a light copy for the preview: {:.0}%",
             asset.name,
             share * 100.0
         ),
@@ -291,12 +291,12 @@ fn gone(id: &str, width: f32, height: f32, k: &Kit) -> El {
         .gap(5.0)
         .center()
         .child(
-            text("Không tìm thấy")
+            text("File missing")
                 .font(TextStyle::new(11.0, 600.0))
                 .color(Color::WHITE),
         )
         .child(
-            Button::new("Tìm lại…")
+            Button::new("Locate…")
                 .variant(ButtonVariant::Neutral)
                 .on_press(move |s: &mut Studio, tx: &mut Tx| s.find_media(&id, tx))
                 .build(k)
@@ -344,13 +344,13 @@ fn on_drag(s: &mut Studio, id: &str, drag: &mut Drag, tx: &mut Tx) {
 
 fn menu(id: &str, used: bool, missing: bool, at: impl Into<PopupAnchor>, tx: &mut Tx) {
     let remove = match used {
-        true => "Xóa media và clip dùng nó",
-        false => "Xóa media",
+        true => "Delete media and its clips",
+        false => "Delete media",
     };
     let menu = PopupMenu::new()
-        .item(PopupItem::new("add", "Thêm vào timeline").enabled(!missing))
-        .item(PopupItem::new("reveal", "Mở trong Finder").enabled(!missing))
-        .item(PopupItem::new("find", "Tìm lại file…").enabled(missing))
+        .item(PopupItem::new("add", "Add to timeline").enabled(!missing))
+        .item(PopupItem::new("reveal", "Show in Finder").enabled(!missing))
+        .item(PopupItem::new("find", "Locate file…").enabled(missing))
         .separator()
         .item(PopupItem::new("remove", remove));
     let id = id.to_owned();

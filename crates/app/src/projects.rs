@@ -144,7 +144,7 @@ impl Projects {
             match done {
                 Done::Saved(Ok(())) => changed |= self.problem.take().is_some(),
                 Done::Saved(Err(error)) => {
-                    self.problem = Some(format!("Chưa lưu được: {error}"));
+                    self.problem = Some(format!("Couldn't save: {error}"));
                     changed = true;
                 }
                 Done::Thumbnail(id) => {
@@ -159,7 +159,7 @@ impl Projects {
     /// Makes `id` the open project and returns it, unless it cannot be read.
     pub fn switch(&mut self, id: &str) -> Option<Project> {
         let project = self.library.load(id);
-        let project = self.tell("Không mở được", project)?;
+        let project = self.tell("Couldn't open the project", project)?;
         self.open = id.into();
         Some(project)
     }
@@ -169,7 +169,7 @@ impl Projects {
         let titles = self.entries.iter().filter_map(|e| e.title.as_deref());
         let project = Project::new(free_title(NEW, titles));
         let id = self.library.create(&project);
-        let id = self.tell("Không tạo được dự án", id)?;
+        let id = self.tell("Couldn't create a project", id)?;
         self.refresh();
         self.saver.draw_thumbnail(&id);
         Some(id)
@@ -180,7 +180,7 @@ impl Projects {
         let Some(title) = self.title(id) else { return };
         let titles = self.entries.iter().filter_map(|e| e.title.as_deref());
         let copy = self.library.duplicate(id, free_title(&title, titles));
-        self.tell("Không nhân bản được", copy);
+        self.tell("Couldn't duplicate the project", copy);
         self.refresh();
     }
 
@@ -190,7 +190,7 @@ impl Projects {
             project.title = title.into();
             self.library.save(id, &project)
         });
-        self.tell("Không đổi tên được", renamed);
+        self.tell("Couldn't rename the project", renamed);
         self.refresh();
     }
 
@@ -207,7 +207,7 @@ impl Projects {
     pub fn trash(&mut self, id: &str) -> bool {
         let trashed = self.library.trash(id);
         let gone = self
-            .tell("Không chuyển vào Thùng rác được", trashed)
+            .tell("Couldn't move the project to the Trash", trashed)
             .is_some();
         if gone {
             self.pinned.retain(|p| p != id);
@@ -244,7 +244,7 @@ impl Projects {
     }
 }
 
-const NEW: &str = "Dự án mới";
+const NEW: &str = "New project";
 
 fn folder() -> PathBuf {
     if let Some(folder) = std::env::var_os(FOLDER) {
@@ -272,7 +272,13 @@ fn free_title<'a>(title: &str, taken: impl Iterator<Item = &'a str>) -> String {
         .unwrap_or_default()
 }
 
-/// How long ago, in one unit: "15 giờ".
+/// "1 step", "2 steps".
+pub fn count(number: u64, name: &str) -> String {
+    let end = if number == 1 { "" } else { "s" };
+    format!("{number} {name}{end}")
+}
+
+/// How long ago, in one unit: "15 hours ago".
 pub fn age(since: SystemTime, now: SystemTime) -> String {
     const MINUTE: u64 = 60;
     const HOUR: u64 = 60 * MINUTE;
@@ -280,15 +286,15 @@ pub fn age(since: SystemTime, now: SystemTime) -> String {
     let passed = now.duration_since(since).unwrap_or(Duration::ZERO);
     let passed = passed.as_secs();
     let units = [
-        (365 * DAY, "năm"),
-        (30 * DAY, "tháng"),
-        (DAY, "ngày"),
-        (HOUR, "giờ"),
-        (MINUTE, "phút"),
+        (365 * DAY, "year"),
+        (30 * DAY, "month"),
+        (DAY, "day"),
+        (HOUR, "hour"),
+        (MINUTE, "minute"),
     ];
     match units.iter().find(|(unit, _)| passed >= *unit) {
-        Some((unit, name)) => format!("{} {name}", passed / unit),
-        None => "Vừa xong".into(),
+        Some((unit, name)) => format!("{} ago", count(passed / unit, name)),
+        None => "Just now".into(),
     }
 }
 
@@ -300,13 +306,13 @@ mod tests {
     fn ages_use_one_unit() {
         let now = SystemTime::now();
         let ago = |seconds| age(now - Duration::from_secs(seconds), now);
-        assert_eq!(ago(59), "Vừa xong");
-        assert_eq!(ago(60), "1 phút");
-        assert_eq!(ago(15 * 3600), "15 giờ");
-        assert_eq!(ago(29 * 86400), "29 ngày");
-        assert_eq!(ago(364 * 86400), "12 tháng");
-        assert_eq!(ago(800 * 86400), "2 năm");
-        assert_eq!(age(now + Duration::from_secs(5), now), "Vừa xong");
+        assert_eq!(ago(59), "Just now");
+        assert_eq!(ago(60), "1 minute ago");
+        assert_eq!(ago(15 * 3600), "15 hours ago");
+        assert_eq!(ago(29 * 86400), "29 days ago");
+        assert_eq!(ago(364 * 86400), "12 months ago");
+        assert_eq!(ago(800 * 86400), "2 years ago");
+        assert_eq!(age(now + Duration::from_secs(5), now), "Just now");
     }
 
     #[test]
@@ -316,8 +322,8 @@ mod tests {
         assert_eq!(free("Demo", &["Demo"]), "Demo 2");
         assert_eq!(free("Demo 2", &["Demo", "Demo 2"]), "Demo 3");
         assert_eq!(
-            free("Dự án mới", &["Dự án mới", "Dự án mới 3"]),
-            "Dự án mới 2"
+            free("New project", &["New project", "New project 3"]),
+            "New project 2"
         );
     }
 }

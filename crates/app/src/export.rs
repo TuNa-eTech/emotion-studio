@@ -13,9 +13,9 @@ use serde::{Deserialize, Serialize};
 /// The short side of the video, and its size against the composition.
 pub const SIZES: [(&str, f64); 3] = [("720p", 2.0 / 3.0), ("1080p", 1.0), ("4K", 2.0)];
 pub const QUALITIES: [(&str, Quality); 3] = [
-    ("Nhẹ", Quality::Small),
-    ("Vừa", Quality::Good),
-    ("Cao", Quality::Best),
+    ("Low", Quality::Small),
+    ("Medium", Quality::Good),
+    ("High", Quality::Best),
 ];
 
 /// Indexes into [`SIZES`] and [`QUALITIES`], saved between runs.
@@ -184,7 +184,7 @@ impl Exporter {
                 return job.shown != before;
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                Err(Error::Custom("luồng xuất file đã dừng".into()))
+                Err(Error::Custom("the export stopped unexpectedly".into()))
             }
         };
         let file = std::mem::take(&mut job.file);
@@ -195,7 +195,7 @@ impl Exporter {
                 file,
             },
             Err(Error::Aborted) => End::Cancelled,
-            Err(Error::MissingRequiredMedia(name)) => End::Failed(format!("không tìm thấy {name}")),
+            Err(Error::MissingRequiredMedia(name)) => End::Failed(format!("{name} is missing")),
             Err(error) => {
                 tracing::warn!(%error, "export failed");
                 End::Failed(error.to_string())
@@ -223,7 +223,7 @@ pub fn file_name(title: &str) -> String {
 
 /// `5,4 MB`.
 pub fn megabytes(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1e6).replace('.', ",")
+    format!("{:.1} MB", bytes as f64 / 1e6)
 }
 
 /// Where videos go unless the user says otherwise.

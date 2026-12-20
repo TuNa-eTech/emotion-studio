@@ -17,7 +17,7 @@ const WIDE: f32 = 300.0;
 
 pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
     card("preview", k)
-        .label("Xem trước")
+        .label("Preview")
         .size(size[0], size[1])
         .child(content(s, size, k))
 }
@@ -26,7 +26,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
 pub fn full_screen(s: &Studio, size: [f32; 2]) -> El {
     let k = theme::kit(true);
     el().key("full-screen")
-        .label("Xem trước toàn màn hình")
+        .label("Full screen preview")
         .size(size[0], size[1])
         .fill(k.c.bg_base)
         .child(content(s, size, &k))
@@ -60,7 +60,7 @@ fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
         .live_offset(&s.canvas.thumb);
     el().key("seek")
         .role("slider")
-        .label("Thanh tua")
+        .label("Seek bar")
         .size(width, SEEK)
         .clip_soft(0.0)
         .cursor(Cursor::Pointer)
@@ -82,19 +82,19 @@ fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
 fn transport(s: &Studio, width: f32, k: &Kit) -> El {
     let wide = width >= WIDE;
     let play = match s.engine.is_playing() {
-        true => (&icons::PAUSE, "Dừng (Space)"),
-        false => (&icons::PLAY, "Phát (Space)"),
+        true => (&icons::PAUSE, "Pause (Space)"),
+        false => (&icons::PLAY, "Play (Space)"),
     };
     let full = match s.canvas.is_full() {
-        true => (&icons::SHRINK, "Thoát toàn màn hình (Esc)"),
-        false => (&icons::EXPAND, "Toàn màn hình (F)"),
+        true => (&icons::SHRINK, "Exit full screen (Esc)"),
+        false => (&icons::EXPAND, "Full screen (F)"),
     };
     let project = s.history.project();
     let time = |frame| minutes(frame, project.fps);
     let ratio = Button::new(project.size.name())
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .help("Tỉ lệ khung")
+        .help("Aspect ratio")
         .on_press(|s: &mut Studio, tx: &mut Tx| ratios(s, tx))
         .build(k)
         .key("ratio");
@@ -108,7 +108,7 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
         .children(wide.then(|| {
             button(
                 "back",
-                (&icons::PREVIOUS, "Lùi một khung hình (,)"),
+                (&icons::PREVIOUS, "Back one frame (,)"),
                 k,
                 |s, _| {
                     s.step(-1);
@@ -119,7 +119,7 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
         .children(wide.then(|| {
             button(
                 "forward",
-                (&icons::NEXT, "Tới một khung hình (.)"),
+                (&icons::NEXT, "Forward one frame (.)"),
                 k,
                 |s, _| {
                     s.step(1);
@@ -145,7 +145,7 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
             false => el().grow(1.0),
         })
         .child(ratio)
-        .child(button("more", (&icons::MORE, "Tùy chọn xem"), k, options))
+        .child(button("more", (&icons::MORE, "View options"), k, options))
         .child(button("full", full, k, Studio::toggle_full_screen))
 }
 
@@ -166,7 +166,7 @@ fn button(
 
 fn numbers(s: &Studio, k: &Kit) -> El {
     let stats = format!(
-        "{} khung hình, rớt {}, {:.1} ms",
+        "{} frames, {} dropped, {:.1} ms",
         s.stats.played,
         s.stats.dropped,
         s.stats.last_cost.as_secs_f64() * 1000.0,
@@ -201,20 +201,20 @@ fn options(s: &mut Studio, tx: &mut Tx) {
     let details = PopupMenu::new().items(
         Detail::ALL.map(|(detail, name)| PopupItem::new(name, name).checked(detail == look.detail)),
     );
-    let none = PopupItem::new("no-safe", "Không hiện").checked(look.safe.is_none());
+    let none = PopupItem::new("no-safe", "None").checked(look.safe.is_none());
     let zones = PopupMenu::new().item(none).items(
         Safe::ALL.map(|(safe, name)| PopupItem::new(name, name).checked(look.safe == Some(safe))),
     );
     let menu = PopupMenu::new()
-        .submenu("Chất lượng xem", details)
+        .submenu("Preview quality", details)
         .separator()
-        .item(PopupItem::new("grid", "Lưới").checked(look.grid));
+        .item(PopupItem::new("grid", "Grid").checked(look.grid));
     let menu = match vertical {
-        true => menu.submenu("Vùng an toàn", zones),
+        true => menu.submenu("Safe zones", zones),
         // Says why, as the zones are those of apps for vertical videos.
-        false => menu.item(PopupItem::new("safe", "Vùng an toàn (chỉ 9:16)").enabled(false)),
+        false => menu.item(PopupItem::new("safe", "Safe zones (9:16 only)").enabled(false)),
     };
-    let numbers = PopupItem::new("numbers", "Số liệu khung hình").checked(look.numbers);
+    let numbers = PopupItem::new("numbers", "Frame stats").checked(look.numbers);
     tx.popup_menu(
         menu.separator().item(numbers),
         "more",

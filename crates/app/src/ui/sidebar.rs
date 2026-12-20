@@ -20,15 +20,15 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
     let side = col()
         .key("sidebar")
         .role("navigation")
-        .label("Dự án")
+        .label("Projects")
         .w(zone.size)
         .h_full();
-    let fold = fold_button(Panel::Sidebar, "dự án", &icons::SIDEBAR, zone.open, k);
+    let fold = fold_button(Panel::Sidebar, "projects", &icons::SIDEBAR, zone.open, k);
     if !zone.open {
         let new = IconButton::new(&glyphs::PLUS)
             .variant(IconButtonVariant::Ghost)
             .side(28.0)
-            .help("Dự án mới")
+            .help("New project")
             .on_press(|s: &mut Studio| {
                 // The new project's name is typed in its row.
                 s.set_open(Panel::Sidebar, true);
@@ -49,13 +49,13 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         .pl(8.0)
         .center_y()
         .child(
-            text("Dự án")
+            text("Projects")
                 .grow(1.0)
                 .font(k.ty.ui_medium)
                 .color(k.c.text_muted),
         )
         .child(fold);
-    let new = Button::new("Dự án mới")
+    let new = Button::new("New project")
         .variant(ButtonVariant::Outline)
         .control_size(ControlSize::Large)
         .icon(&glyphs::PLUS)
@@ -64,8 +64,8 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         .key("new-project")
         .w_full();
     let search = TextInput::new(&s.projects.search)
-        .label("Tìm dự án")
-        .placeholder("Tìm dự án")
+        .label("Search projects")
+        .placeholder("Search projects")
         .leading_icon(k.glyph.search)
         .width(None)
         .on_edit(|s: &mut Studio| &mut s.projects.search);
@@ -95,7 +95,7 @@ fn list(s: &Studio, k: &Kit) -> El {
         .scroll(ScrollSpec::default());
     if pinned.is_empty() && others.is_empty() {
         return list.child(
-            text("Không có dự án nào khớp.")
+            text("No matching projects.")
                 .px(8.0)
                 .font(k.ty.small)
                 .color(k.c.text_muted),
@@ -110,9 +110,9 @@ fn list(s: &Studio, k: &Kit) -> El {
             .color(k.c.text_muted)
     };
     let titled = !pinned.is_empty();
-    list.children(titled.then(|| label("Đã ghim")))
+    list.children(titled.then(|| label("Pinned")))
         .children(pinned.into_iter().map(|e| project(s, e, true, k)))
-        .children((titled && !others.is_empty()).then(|| label("Khác")))
+        .children((titled && !others.is_empty()).then(|| label("Others")))
         .children(others.into_iter().map(|e| project(s, e, false, k)))
 }
 
@@ -147,7 +147,7 @@ fn project(s: &Studio, entry: &Entry, pinned: bool, k: &Kit) -> El {
             text_input(edit, k.ty.ui)
                 .single_line()
                 .key("rename")
-                .label("Tên dự án")
+                .label("Project name")
                 .grow(1.0)
                 .min_w(0.0)
                 .color(k.c.text_base)
@@ -174,7 +174,7 @@ fn project(s: &Studio, entry: &Entry, pinned: bool, k: &Kit) -> El {
     let when = if readable {
         age(entry.modified, SystemTime::now())
     } else {
-        "Không đọc được".into()
+        "Can't be read".into()
     };
     let names = col()
         .grow(1.0)
@@ -190,7 +190,7 @@ fn project(s: &Studio, entry: &Entry, pinned: bool, k: &Kit) -> El {
     let menu_button = IconButton::new(&icons::MORE)
         .variant(IconButtonVariant::Ghost)
         .side(24.0)
-        .label(format!("Thao tác với {title}"))
+        .label(format!("Actions for {title}"))
         .on_press({
             let (id, anchor) = (id.clone(), more.clone());
             move |_: &mut Studio, tx: &mut Tx| menu(&id, pinned, readable, anchor.as_str(), tx)
@@ -214,13 +214,13 @@ fn project(s: &Studio, entry: &Entry, pinned: bool, k: &Kit) -> El {
 
 /// Opens a project's menu. A project that cannot be read can only be thrown away.
 fn menu(id: &str, pinned: bool, readable: bool, at: impl Into<PopupAnchor>, tx: &mut Tx) {
-    let pin = if pinned { "Bỏ ghim" } else { "Ghim" };
+    let pin = if pinned { "Unpin" } else { "Pin" };
     let menu = PopupMenu::new()
         .item(PopupItem::new("pin", pin).enabled(readable))
-        .item(PopupItem::new("rename", "Đổi tên").enabled(readable))
-        .item(PopupItem::new("duplicate", "Nhân bản").enabled(readable))
+        .item(PopupItem::new("rename", "Rename").enabled(readable))
+        .item(PopupItem::new("duplicate", "Duplicate").enabled(readable))
         .separator()
-        .item(PopupItem::new("trash", "Chuyển vào Thùng rác"));
+        .item(PopupItem::new("trash", "Move to Trash"));
     let id = id.to_owned();
     tx.popup_menu(menu, at, move |s: &mut Studio, picked, _| match picked {
         Some("pin") => s.toggle_pin(&id),
@@ -236,7 +236,7 @@ fn settings(k: &Kit) -> El {
         IconButton::new(&icons::SETTINGS)
             .variant(IconButtonVariant::Ghost)
             .side(28.0)
-            .help("Cài đặt")
+            .help("Settings")
             .on_press(|s: &mut Studio, tx: &mut Tx| {
                 let menu = PopupMenu::new().items(Theme::ALL.map(|theme| {
                     PopupItem::new(theme.title(), theme.title()).checked(theme == s.theme)

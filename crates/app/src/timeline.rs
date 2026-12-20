@@ -495,8 +495,8 @@ impl Timeline {
                 }
                 ""
             }
-            Grip::Clip { part, .. } if *part == Part::Body => "Di chuyển clip",
-            _ => "Cắt mép clip",
+            Grip::Clip { part, .. } if *part == Part::Body => "Move clip",
+            _ => "Trim clip",
         };
         (label, Project::placing(drag.placed).collect())
     }

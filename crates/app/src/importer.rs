@@ -433,7 +433,7 @@ fn to_jpeg(path: &Path) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     match run.status.success() && to.is_file() {
         true => Ok(to),
-        false => Err("macOS không đọc được ảnh này".into()),
+        false => Err("macOS can't read this image".into()),
     }
 }
 

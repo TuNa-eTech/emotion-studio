@@ -101,7 +101,7 @@ impl Studio {
         let (mut projects, project) = match opened {
             Ok(opened) => opened,
             Err(error) => {
-                eprintln!("Không mở được thư mục dự án: {error}");
+                eprintln!("Couldn't open the projects folder: {error}");
                 std::process::exit(1);
             }
         };
@@ -551,7 +551,7 @@ impl Studio {
         }
         if id == self.projects.open {
             let title = title.into();
-            self.edit("Đổi tên dự án", [Edit::Rename { title }]);
+            self.edit("Rename project", [Edit::Rename { title }]);
             self.save();
         } else {
             self.projects.rename(&id, title);

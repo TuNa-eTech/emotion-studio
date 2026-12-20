@@ -17,7 +17,7 @@ pub const RULES: &str = include_str!("agent_rules.md");
 
 /// How often an agent is asked to fix a document that cannot be used.
 const FIXES: u32 = 2;
-const STEP: &str = "Agent sửa";
+const STEP: &str = "Agent edit";
 pub const CHAT: &str = "chat";
 
 impl Studio {
@@ -152,7 +152,8 @@ impl Studio {
     pub fn locked(&mut self) -> bool {
         let locked = self.chat.is_working();
         if locked {
-            let wait = "Agent đang sửa dự án. Hãy đợi xong hoặc bấm dừng trong Chat.";
+            let wait =
+                "The agent is editing the project. Wait for it to finish, or stop it in Chat.";
             self.projects.problem = Some(wait.into());
         }
         locked
@@ -379,7 +380,7 @@ impl Studio {
                 Failure::Stopped => Note::Stopped,
                 Failure::SignedOut => Note::SignedOut(agent),
                 Failure::Refused(what) => Note::Refused(what),
-                Failure::SessionGone => Note::Failed("phiên trò chuyện không còn".into()),
+                Failure::SessionGone => Note::Failed("the conversation no longer exists".into()),
                 Failure::Other(words) => Note::Failed(words),
             };
             self.chat.chats.now_mut().items.push(Item::Note(note));

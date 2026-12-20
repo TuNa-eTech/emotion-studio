@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh, xuất video và chat với agent đã chạy.
+Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh, xuất video và chat với agent đã chạy. Chữ trong app là tiếng Anh; các nhãn tiếng Việt trong plan này chỉ để mô tả.
 
 ## Ý tưởng đáng học
 

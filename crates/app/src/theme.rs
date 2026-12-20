@@ -38,9 +38,9 @@ impl Theme {
 
     pub fn title(self) -> &'static str {
         match self {
-            Self::System => "Giao diện theo hệ thống",
-            Self::Light => "Giao diện sáng",
-            Self::Dark => "Giao diện tối",
+            Self::System => "Match system appearance",
+            Self::Light => "Light appearance",
+            Self::Dark => "Dark appearance",
         }
     }
 }

@@ -24,10 +24,10 @@ impl Filter {
 
     pub fn name(self) -> &'static str {
         match self {
-            Self::All => "Tất cả",
+            Self::All => "All",
             Self::Video => "Video",
-            Self::Image => "Ảnh",
-            Self::Sound => "Tiếng",
+            Self::Image => "Image",
+            Self::Sound => "Audio",
         }
     }
 

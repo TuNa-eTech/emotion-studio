@@ -86,7 +86,7 @@ fn veil([width, height]: [f32; 2], k: &Kit) -> El {
         .fill(k.c.bg_base)
         .border(1.0, k.c.border_base)
         .child(
-            text("Agent đang sửa. Timeline mở lại khi xong.")
+            text("The agent is editing. The timeline unlocks when it's done.")
                 .font(k.ty.small)
                 .color(k.c.text_muted),
         );
@@ -109,7 +109,7 @@ fn headers(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
     let add = IconButton::new(&glyphs::PLUS)
         .variant(IconButtonVariant::Ghost)
         .side(28.0)
-        .help("Thêm track")
+        .help("Add track")
         .on_press(Studio::add_track)
         .build(k)
         .key("add-track")
@@ -149,7 +149,7 @@ fn header(s: &Studio, track: &Track, y: f32, k: &Kit) -> El {
             text_input(edit, k.ty.ui_compact)
                 .single_line()
                 .key("rename-track")
-                .label("Tên track")
+                .label("Track name")
                 .grow(1.0)
                 .min_w(0.0)
                 .color(k.c.text_base)
@@ -171,14 +171,14 @@ fn header(s: &Studio, track: &Track, y: f32, k: &Kit) -> El {
         );
     }
     let (eye, eye_help) = match track.hidden {
-        true => (&glyphs::EYE_OFF, "Hiện track"),
-        false => (&glyphs::EYE, "Ẩn track"),
+        true => (&glyphs::EYE_OFF, "Show track"),
+        false => (&glyphs::EYE, "Hide track"),
     };
     let (sound, sound_help) = match track.muted {
-        true => (&icons::SILENT, "Bật tiếng track"),
-        false => (&icons::SOUND, "Tắt tiếng track"),
+        true => (&icons::SILENT, "Unmute track"),
+        false => (&icons::SOUND, "Mute track"),
     };
-    let lock = (&glyphs::LOCK, "Mở khóa track");
+    let lock = (&glyphs::LOCK, "Unlock track");
     base.on_secondary_press({
         let track = track.clone();
         move |_: &mut Studio, press, tx: &mut Tx| track_menu(&track, press, tx)
@@ -236,22 +236,18 @@ fn track_button(
 
 fn track_menu(track: &Track, at: rune::PointerPress, tx: &mut Tx) {
     let locked = track.locked;
-    let lock = if locked { "Mở khóa" } else { "Khóa" };
+    let lock = if locked { "Unlock" } else { "Lock" };
     let menu = PopupMenu::new()
-        .item(PopupItem::new("rename", "Đổi tên"))
+        .item(PopupItem::new("rename", "Rename"))
         .item(PopupItem::new("lock", lock))
         .separator()
-        .item(PopupItem::new("add", "Thêm track"))
-        .item(PopupItem::new("remove", "Xóa track và clip của nó").enabled(!locked));
+        .item(PopupItem::new("add", "Add track"))
+        .item(PopupItem::new("remove", "Delete track and its clips").enabled(!locked));
     let id = track.id.clone();
     tx.popup_menu(menu, at, move |s: &mut Studio, picked, _| match picked {
         Some("rename") => s.start_renaming_track(&id),
         Some("lock") => {
-            let label = if locked {
-                "Mở khóa track"
-            } else {
-                "Khóa track"
-            };
+            let label = if locked { "Unlock track" } else { "Lock track" };
             s.set_track(&id, label, |t| t.locked ^= true);
         }
         Some("add") => s.add_track(),
@@ -293,7 +289,7 @@ fn ruler(s: &Studio, camera: Camera, k: &Kit) -> El {
             .color(k.c.text_muted)
     });
     el().key("ruler")
-        .label("Thước thời gian")
+        .label("Time ruler")
         .size(width, RULER)
         .clip_soft(0.0)
         .shape(marks)
@@ -307,10 +303,10 @@ fn ruler(s: &Studio, camera: Camera, k: &Kit) -> El {
             s.seek(s.timeline.camera().frame(at.x).floor() as i64);
             let marked = s.timeline.region.is_some();
             let menu = PopupMenu::new()
-                .item(PopupItem::new("in", "Bắt đầu vùng phát ở đây"))
-                .item(PopupItem::new("out", "Kết thúc vùng phát ở đây"))
+                .item(PopupItem::new("in", "Start loop here"))
+                .item(PopupItem::new("out", "End loop here"))
                 .separator()
-                .item(PopupItem::new("clear", "Bỏ vùng phát").enabled(marked));
+                .item(PopupItem::new("clear", "Clear loop").enabled(marked));
             tx.popup_menu(
                 menu,
                 at.window(),
@@ -402,7 +398,7 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
         Tool::Cut => Cursor::Crosshair,
     };
     el().key("lanes")
-        .label("Các clip")
+        .label("Clips")
         .size(width, height)
         .clip_soft(0.0)
         .shape(lines)
@@ -630,7 +626,7 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
         };
         let track = project.tracks[track].clone();
         let can = !track.locked && project.closing_gap(&track.id, frame).is_some();
-        let menu = PopupMenu::new().item(PopupItem::new("gap", "Đóng khoảng trống").enabled(can));
+        let menu = PopupMenu::new().item(PopupItem::new("gap", "Close gap").enabled(can));
         return tx.popup_menu(menu, at.window(), move |s: &mut Studio, picked, _| {
             if picked.is_some() {
                 s.close_gap(&track.id, frame);
@@ -645,12 +641,12 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
     let cuts = selected.any(|c| c.start < playhead && playhead < c.end());
     let open = !project.is_locked(&clip.track);
     let menu = PopupMenu::new()
-        .item(PopupItem::new("split", "Cắt tại vạch phát").enabled(open && cuts))
-        .item(PopupItem::new("duplicate", "Nhân bản").enabled(open))
-        .item(PopupItem::new("zoom", "Phóng tới vùng chọn"))
+        .item(PopupItem::new("split", "Split at playhead").enabled(open && cuts))
+        .item(PopupItem::new("duplicate", "Duplicate").enabled(open))
+        .item(PopupItem::new("zoom", "Zoom to selection"))
         .separator()
-        .item(PopupItem::new("delete", "Xóa").enabled(open))
-        .item(PopupItem::new("ripple", "Xóa và dồn clip").enabled(open));
+        .item(PopupItem::new("delete", "Delete").enabled(open))
+        .item(PopupItem::new("ripple", "Ripple delete").enabled(open));
     tx.popup_menu(
         menu,
         at.window(),

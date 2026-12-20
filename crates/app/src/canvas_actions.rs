@@ -35,7 +35,7 @@ impl Studio {
 
     pub fn set_size(&mut self, size: Size) {
         if size != self.history.project().size {
-            self.edit("Đổi tỉ lệ khung", [Edit::SetSize { size }]);
+            self.edit("Change aspect ratio", [Edit::SetSize { size }]);
         }
     }
 
@@ -102,7 +102,7 @@ impl Studio {
     }
 
     pub fn grow_font(&mut self, by: f32) {
-        self.change_content("Đổi cỡ chữ", |content| {
+        self.change_content("Change text size", |content| {
             if let Some(size) = content.font_size() {
                 let size = (size + by).round().clamp(*FONT.start(), *FONT.end());
                 content.set_font_size(size);
@@ -111,7 +111,7 @@ impl Studio {
     }
 
     pub fn set_color(&mut self, color: &str) {
-        self.change_content("Đổi màu", |content| content.set_color(color));
+        self.change_content("Change color", |content| content.set_color(color));
     }
 
     pub fn toggle_palette(&mut self) {
@@ -179,7 +179,7 @@ impl Studio {
         // Words left empty could not be clicked any more: that is a clip to delete.
         match edits.is_empty() || edit.text.trim().is_empty() {
             true => self.try_out(self.history.project().clone()),
-            false => self.edit("Sửa chữ", edits),
+            false => self.edit("Edit text", edits),
         }
     }
 
@@ -211,10 +211,10 @@ impl Studio {
     /// Asks where the video goes and starts writing it.
     pub fn choose_export(&mut self, tx: &mut Tx) {
         let options = FileDialogOptions {
-            title: "Xuất video".into(),
+            title: "Export video".into(),
             directory: self.export_folder(),
             file_name: Some(file_name(&self.history.project().title)),
-            confirm_label: Some("Xuất".into()),
+            confirm_label: Some("Export".into()),
             ..FileDialogOptions::default()
         };
         tx.save_file(

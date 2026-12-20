@@ -53,7 +53,7 @@ pub fn view(s: &Studio, k: &Kit) -> El {
         boxed(k)
             .key("mentions")
             .role("listbox")
-            .label("Nhắc tới")
+            .label("Mention")
             .px(4.0)
             .py(4.0)
             .children(rows)
@@ -69,7 +69,7 @@ pub fn view(s: &Studio, k: &Kit) -> El {
             .radius(10.0)
             .fill(k.c.pressed)
             .center_y()
-            .child(small("Gửi sau:", k))
+            .child(small("Up next:", k))
             .child(
                 text(words.lines().next().unwrap_or_default())
                     .grow(1.0)
@@ -82,7 +82,7 @@ pub fn view(s: &Studio, k: &Kit) -> El {
                 IconButton::new(&glyphs::CLOSE)
                     .variant(IconButtonVariant::Ghost)
                     .side(24.0)
-                    .help("Bỏ tin này")
+                    .help("Remove this message")
                     .on_press(move |s: &mut Studio| s.unqueue(index))
                     .build(k)
                     .key(format!("unqueue-{index}")),
@@ -118,13 +118,13 @@ fn field(s: &Studio, k: &Kit) -> El {
     let chat = &s.chat;
     let answers = s.questions_left();
     let placeholder = match (answers, chat.is_working()) {
-        (true, _) => "Hoặc gõ câu trả lời của bạn",
-        (false, true) => "Gõ tiếp, tin sẽ gửi khi agent xong",
-        (false, false) => "Nhờ agent sửa video, gõ @ để nhắc tới clip",
+        (true, _) => "Or type your answer",
+        (false, true) => "Queue a message for later",
+        (false, false) => "Ask for an edit, @ to mention",
     };
     let input = text_input(&chat.composer, k.ty.ui)
         .key(FIELD)
-        .label("Tin nhắn cho agent")
+        .label("Message to the agent")
         .placeholder(placeholder, k.c.text_muted)
         .w_full()
         .min_h(40.0)
@@ -141,8 +141,8 @@ fn field(s: &Studio, k: &Kit) -> El {
         .variant(IconButtonVariant::Ghost)
         .side(28.0)
         .help(match chat.is_working() {
-            true => "Đợi agent làm xong đã",
-            false => "Thêm file vào dự án và nhắc tới nó",
+            true => "Wait for the agent to finish",
+            false => "Add a file to the project and mention it",
         })
         .disabled(chat.is_working())
         .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Mention, tx))
@@ -209,7 +209,7 @@ fn send(s: &Studio, k: &Kit) -> El {
             .help(help)
     };
     if s.chat.is_working() && empty {
-        return button(&icons::STOP, "Dừng agent")
+        return button(&icons::STOP, "Stop the agent")
             .on_press(Studio::stop_agent)
             .build(k)
             .key("stop")
@@ -217,9 +217,9 @@ fn send(s: &Studio, k: &Kit) -> El {
     }
     let missing = s.chat.missing().is_some() && !s.chat.is_working();
     let help = match (missing, empty) {
-        (true, _) => "Agent này chưa dùng được",
-        (false, true) => "Gõ tin nhắn trước đã",
-        (false, false) => "Gửi (⏎)",
+        (true, _) => "This agent isn't ready yet",
+        (false, true) => "Type a message first",
+        (false, false) => "Send (⏎)",
     };
     button(&icons::SEND, help)
         .disabled(missing || empty)
@@ -239,7 +239,7 @@ fn agent(s: &Studio, k: &Kit) -> El {
     Button::new(label)
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
-        .help("Chọn agent và model")
+        .help("Choose agent and model")
         .trailing_with(|ink| icon(&glyphs::CHEVRON_DOWN, 10.0).color(ink))
         .on_press(|s: &mut Studio, tx: &mut Tx| agents(s, tx))
         .build(k)
@@ -253,12 +253,12 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
         let name = agent.name();
         let title = match s.chat.found(agent) {
             Some(Found::Missing(emotion_agent::Missing::NotInstalled)) => {
-                format!("{name} (chưa cài)")
+                format!("{name} (not installed)")
             }
             Some(Found::Missing(emotion_agent::Missing::SignedOut)) => {
-                format!("{name} (chưa đăng nhập)")
+                format!("{name} (not signed in)")
             }
-            Some(Found::Missing(_)) => format!("{name} (không trả lời)"),
+            Some(Found::Missing(_)) => format!("{name} (not responding)"),
             _ => name.into(),
         };
         PopupItem::new(agent.program(), title).checked(agent == choice.agent)
@@ -269,8 +269,8 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
         for (index, model) in ready.models.iter().enumerate() {
             let title = match (&model.id, model.name.as_str()) {
                 (Some(_), name) => name.into(),
-                (None, "") => "Model mặc định".into(),
-                (None, name) => format!("Mặc định ({name})"),
+                (None, "") => "Default model".into(),
+                (None, name) => format!("Default ({name})"),
             };
             let item = PopupItem::new(format!("model-{index}"), title);
             menu = menu.item(item.checked(now == Some(&model.id)));
@@ -296,12 +296,12 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
 /// Stands for the model's own effort in the menu.
 const OWN: &str = "own";
 const EFFORTS: [(&str, &str); 6] = [
-    ("none", "Không"),
-    ("low", "Ít"),
-    ("medium", "Vừa"),
-    ("high", "Nhiều"),
-    ("xhigh", "Rất nhiều"),
-    ("max", "Tối đa"),
+    ("none", "None"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+    ("xhigh", "Extra high"),
+    ("max", "Max"),
 ];
 
 /// How much the model thinks, if that can be chosen.
@@ -310,12 +310,12 @@ fn effort(s: &Studio, k: &Kit) -> Option<El> {
     if model?.efforts.is_empty() {
         return None;
     }
-    let name = effort.map_or("Mặc định", effort_name);
+    let name = effort.map_or("Default", effort_name);
     Some(
-        Button::new(format!("Nghĩ: {name}"))
+        Button::new(format!("Effort: {name}"))
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
-            .help("Mức suy nghĩ")
+            .help("Reasoning effort")
             .trailing_with(|ink| icon(&glyphs::CHEVRON_DOWN, 10.0).color(ink))
             .on_press(|s: &mut Studio, tx: &mut Tx| efforts(s, tx))
             .build(k)
@@ -332,7 +332,7 @@ fn efforts(s: &mut Studio, tx: &mut Tx) {
     let (Some(model), now) = s.chat.model() else {
         return;
     };
-    let mut menu = PopupMenu::new().item(PopupItem::new(OWN, "Mặc định").checked(now.is_none()));
+    let mut menu = PopupMenu::new().item(PopupItem::new(OWN, "Default").checked(now.is_none()));
     for effort in &model.efforts {
         let item = PopupItem::new(effort, effort_name(effort));
         menu = menu.item(item.checked(now == Some(effort)));
@@ -350,13 +350,13 @@ fn memory(s: &Studio, k: &Kit) -> Option<El> {
     if session.tokens == 0 {
         return None;
     }
-    let used = format!("{:.0}k token", session.tokens as f64 / 1000.0);
+    let used = format!("{:.0}k tokens", session.tokens as f64 / 1000.0);
     let Some(of) = session.of.filter(|of| *of > 0) else {
-        return Some(small(used, k).px(6.0).help("Ngữ cảnh đã dùng"));
+        return Some(small(used, k).px(6.0).help("Context used"));
     };
     let share = (session.tokens as f64 / of as f64).min(1.0) as f32;
     let percent = format!("{:.0}%", share * 100.0);
-    let words = format!("Đã dùng {percent} ngữ cảnh ({used})");
+    let words = format!("{percent} of context used ({used})");
     Some(
         row()
             .key("memory")
@@ -381,12 +381,12 @@ fn question(asking: &Asking, k: &Kit) -> El {
     let card = boxed(k)
         .key("asking")
         .role("group")
-        .label("Đến lượt bạn")
+        .label("Your turn")
         .px(14.0)
         .py(12.0)
         .gap(8.0)
         .border(1.0, k.c.icon_accent)
-        .child(text("Đến lượt bạn").font(k.ty.small).color(k.c.text_accent));
+        .child(text("Your turn").font(k.ty.small).color(k.c.text_accent));
     match &asking.ask.about {
         About::Permission(step) => {
             let button = |key: &'static str, name: &'static str, variant, yes| {
@@ -398,7 +398,7 @@ fn question(asking: &Asking, k: &Kit) -> El {
                     .key(key)
             };
             card.child(
-                text("Agent xin phép làm việc này:")
+                text("The agent asks to do this:")
                     .wrap()
                     .font(k.ty.ui)
                     .color(k.c.text_base),
@@ -414,13 +414,13 @@ fn question(asking: &Asking, k: &Kit) -> El {
             .child(
                 row()
                     .gap(8.0)
-                    .child(button("refuse", "Không", ButtonVariant::Outline, false))
                     .child(button(
-                        "allow",
-                        "Cho phép lần này",
-                        ButtonVariant::Contrast,
-                        true,
-                    )),
+                        "refuse",
+                        "Don't allow",
+                        ButtonVariant::Outline,
+                        false,
+                    ))
+                    .child(button("allow", "Allow once", ButtonVariant::Contrast, true)),
             )
         }
         About::Questions(questions) => match questions.get(asking.answers.len()) {
@@ -472,7 +472,7 @@ fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit
         }
     });
     let done = several.then(|| {
-        Button::new("Xong")
+        Button::new("Done")
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Regular)
             .disabled(asking.ticked.is_empty())
@@ -490,7 +490,7 @@ fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit
             .font(k.ty.ui)
             .color(k.c.text_base),
     )
-    .children((count > 1).then(|| small(format!("Câu {number} trong {count}"), k)))
+    .children((count > 1).then(|| small(format!("Question {number} of {count}"), k)))
     .children(options)
     .children(done)
 }

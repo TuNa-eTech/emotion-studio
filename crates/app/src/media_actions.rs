@@ -8,6 +8,7 @@ use rune::{FileDialogOptions, Tx};
 use crate::actions::free_track_name;
 use crate::importer::{Done, IMAGES, SOUNDS, Then, VIDEOS};
 use crate::media::Held;
+use crate::projects::count;
 use crate::studio::Studio;
 use crate::timeline::Landing;
 
@@ -20,12 +21,12 @@ impl Studio {
     pub fn choose_media(&mut self, then: Then, tx: &mut Tx) {
         let all: Vec<&str> = [&VIDEOS[..], &IMAGES[..], &SOUNDS[..]].concat();
         let options = FileDialogOptions {
-            title: "Nhập media".into(),
-            confirm_label: Some("Nhập".into()),
+            title: "Import media".into(),
+            confirm_label: Some("Import".into()),
             ..FileDialogOptions::default()
         };
         tx.open_files(
-            options.filter("Video, ảnh và âm thanh", &all),
+            options.filter("Video, images and audio", &all),
             move |s: &mut Studio, answer, _| match answer {
                 Ok(files) => s.import(files.unwrap_or_default(), then.clone()),
                 Err(error) => tracing::warn!(%error, "no open dialog"),
@@ -99,10 +100,10 @@ impl Studio {
             [] => {}
             [(name, why)] => self
                 .media
-                .complain(format!("Không nhập được {name}: {why}.")),
+                .complain(format!("Couldn't import {name}: {why}.")),
             [(name, why), rest @ ..] => self.media.complain(format!(
-                "Không nhập được {name} ({why}) và {} file khác.",
-                rest.len()
+                "Couldn't import {name} ({why}) and {}.",
+                count(rest.len() as u64, "other file")
             )),
         }
         let project = self.history.project();
@@ -153,7 +154,7 @@ impl Studio {
             }
         }
         if !edits.is_empty() {
-            self.edit("Nhập media", edits);
+            self.edit("Import media", edits);
         }
         if mentions {
             let project = self.history.project();
@@ -176,7 +177,7 @@ impl Studio {
             return;
         }
         if let Some((clip, edits)) = adding(self.history.project(), asset, track, at) {
-            self.edit("Thêm vào timeline", edits);
+            self.edit("Add to timeline", edits);
             self.timeline.selected = [clip].into();
             self.timeline.show_selected(self.history.project());
         }
@@ -188,7 +189,7 @@ impl Studio {
 
     pub fn remove_media(&mut self, asset: &str) {
         let asset = asset.to_owned();
-        self.edit("Xóa media", [Edit::RemoveAsset { asset }]);
+        self.edit("Delete media", [Edit::RemoveAsset { asset }]);
     }
 
     /// Asks for the file of an asset that is gone.
@@ -197,8 +198,8 @@ impl Studio {
             return;
         };
         let options = FileDialogOptions {
-            title: format!("Tìm lại {}", asset.name),
-            confirm_label: Some("Chọn".into()),
+            title: format!("Locate {}", asset.name),
+            confirm_label: Some("Choose".into()),
             ..FileDialogOptions::default()
         };
         tx.open_file(options, move |s: &mut Studio, answer, _| {
@@ -221,11 +222,11 @@ impl Studio {
             Err(error) => {
                 return self
                     .media
-                    .complain(format!("Không đọc được file: {error}."));
+                    .complain(format!("Couldn't read the file: {error}."));
             }
             Ok(false) => {
                 return self.media.complain(format!(
-                    "File này khác với {} đã mất, nên không thay vào được.",
+                    "This isn't the same file as the missing {}, so it can't replace it.",
                     asset.name
                 ));
             }
@@ -341,7 +342,7 @@ impl Studio {
             if self.mixing_draft.take().is_some() && changed_nothing(&project, &edits) {
                 return self.try_out(project);
             }
-            return self.edit("Chỉnh tiếng và fade", edits);
+            return self.edit("Adjust volume and fades", edits);
         }
         let mut draft = Project::clone(&project);
         if edits.into_iter().all(|edit| draft.apply(edit).is_ok()) {
