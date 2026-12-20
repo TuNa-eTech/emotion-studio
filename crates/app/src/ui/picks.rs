@@ -1,0 +1,136 @@
+//! The elements a message is about, as small labels: over the field of the chat, in what was
+//! sent, and as numbers on the preview.
+
+use rune::{El, Icon, col, icon, row, text};
+use rune_kit::{IconButton, IconButtonVariant, Kit};
+
+use super::icons;
+use crate::request::{Kind, Pick, Request};
+use crate::studio::Studio;
+use crate::theme::{STAGE, on_stage};
+
+/// More than these are counted.
+const SHOWN: usize = 4;
+const GAP: f32 = 4.0;
+
+fn glyph(kind: Kind) -> &'static Icon {
+    match kind {
+        Kind::Text | Kind::Counter => &icons::TEXT,
+        Kind::Shape | Kind::Glow => &icons::LOGO,
+        Kind::Image => &icons::MEDIA,
+        Kind::Video => &icons::DEMO,
+        Kind::Audio => &icons::MUSIC,
+    }
+}
+
+/// The number a message can name an element by.
+pub fn number(number: usize, k: &Kit) -> El {
+    row()
+        .h(16.0)
+        .min_w(16.0)
+        .px(4.0)
+        .radius(8.0)
+        .center()
+        .fill(on_stage())
+        .child(
+            text(number.to_string())
+                .font(k.ty.small)
+                .color(STAGE)
+                .a11y_hidden(),
+        )
+}
+
+/// What is selected now and goes with the next message.
+pub fn selected(s: &Studio, width: f32, k: &Kit) -> Option<El> {
+    let project = s.history.project();
+    let clips = s.timeline.selected.iter().filter_map(|id| project.clip(id));
+    let picks: Vec<_> = clips.map(|clip| Pick::new(clip, None, None)).collect();
+    lines(&picks, width, k, |chip, pick| {
+        let clip = pick.clip.clone();
+        let close = IconButton::new(&icons::CLOSE)
+            .variant(IconButtonVariant::Ghost)
+            .side(20.0)
+            .help("Leave out")
+            .on_press(move |s: &mut Studio| {
+                s.timeline.selected.shift_remove(&clip);
+            })
+            .build(k)
+            .key("leave-out");
+        chip.pr(2.0).child(close)
+    })
+}
+
+/// What a message that was sent is about. A press shows the element.
+pub fn sent(request: &Request, width: f32, k: &Kit) -> Option<El> {
+    lines(&request.picks, width, k, |chip, pick| {
+        let (clip, frame) = (pick.clip.clone(), request.frame);
+        k.interactive(chip)
+            .role("button")
+            .label(format!("Show {}", pick.label))
+            .on_press(move |s: &mut Studio| s.show_pick(&clip, frame))
+    })
+}
+
+/// Two to a line, so that names stay readable in a narrow chat.
+fn lines(picks: &[Pick], width: f32, k: &Kit, finish: impl Fn(El, &Pick) -> El) -> Option<El> {
+    if picks.is_empty() {
+        return None;
+    }
+    let several = picks.len() > 1;
+    let widest = match several {
+        true => (width - GAP) / 2.0,
+        false => width,
+    };
+    let chip = |(index, pick): (usize, &Pick)| {
+        let chip = row()
+            .key(format!("pick-{}", pick.clip))
+            .max_w(widest)
+            .h(24.0)
+            .px(6.0)
+            .gap(5.0)
+            .radius(8.0)
+            .border(1.0, k.c.border_base)
+            .fill(k.c.bg_base)
+            .center_y()
+            .children(several.then(|| number(index + 1, k)))
+            .child(icon(glyph(pick.kind), 13.0).color(k.c.icon_muted))
+            .child(
+                text(pick.label.clone())
+                    .min_w(0.0)
+                    .truncate()
+                    .font(k.ty.small)
+                    .color(k.c.text_base),
+            );
+        finish(chip, pick)
+    };
+    let chips: Vec<_> = picks.iter().enumerate().take(SHOWN).map(chip).collect();
+    let mut chips = chips.into_iter();
+    let mut rows = Vec::new();
+    while let Some(first) = chips.next() {
+        rows.push(row().gap(GAP).child(first).children(chips.next()));
+    }
+    let more = picks.len().saturating_sub(SHOWN);
+    let more = (more > 0).then(|| {
+        text(format!("+{more} more"))
+            .pl(6.0)
+            .font(k.ty.small)
+            .color(k.c.text_muted)
+    });
+    Some(
+        col()
+            .key("picks")
+            .items_start()
+            .gap(GAP)
+            .children(rows)
+            .children(more),
+    )
+}
+
+/// The names of the elements, for where there is one line.
+pub fn names(request: &Request) -> Option<String> {
+    let first = request.picks.first()?;
+    Some(match request.picks.len() {
+        1 => first.label.clone(),
+        count => format!("{} +{}", first.label, count - 1),
+    })
+}

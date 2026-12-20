@@ -4,13 +4,17 @@
 //! clips would go ([`Drag::placed`]), and [`Timeline::release`] returns the edits.
 
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 use emotion_project::{Clip, Content, Edit, Gesture, Placement, Project, Spot};
+use indexmap::IndexSet;
 use rune::{Live, LiveText, TextEdit};
 use rune_kit::timeline::{RulerTick, compute_ruler_ticks, zoom_around_x};
 use serde::{Deserialize, Serialize};
+
+/// The ids of the selected clips, in the order they were selected: the chat numbers them.
+pub type Selection = IndexSet<String>;
 
 /// Height of a track.
 pub const TRACK: f32 = 56.0;
@@ -128,7 +132,7 @@ enum Grip {
         alone: bool,
     },
     /// Empty space: draws a frame around clips, added to those selected before.
-    Nothing { before: BTreeSet<String> },
+    Nothing { before: Selection },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -165,7 +169,7 @@ pub struct Timeline {
     /// The playhead's place, live so that playback does not rebuild the view.
     pub playhead_at: Live<[f32; 2]>,
     pub clock: LiveText,
-    pub selected: BTreeSet<String>,
+    pub selected: Selection,
     pub tool: Tool,
     pub switches: Switches,
     /// What playback loops over.
@@ -183,7 +187,7 @@ impl Timeline {
             playhead: 0,
             playhead_at: Live::new([0.0, 0.0]),
             clock: LiveText::new(timecode(0, fps)),
-            selected: BTreeSet::new(),
+            selected: Selection::new(),
             tool: Tool::Select,
             switches,
             region: None,
@@ -394,7 +398,7 @@ impl Timeline {
                 let id = clip.id.clone();
                 let was = self.selected.contains(&id);
                 if add && was {
-                    self.selected.remove(&id);
+                    self.selected.shift_remove(&id);
                 } else if !was {
                     if !add {
                         self.selected.clear();
@@ -455,7 +459,7 @@ impl Timeline {
                 ripple,
             },
             Part::Body => Gesture::Move {
-                clips: self.selected.clone(),
+                clips: self.selected.iter().cloned().collect(),
                 by,
                 up: rows_between(drag.to[1], drag.from[1], project.tracks.len()),
             },
@@ -491,7 +495,7 @@ impl Timeline {
         let label = match &drag.grip {
             Grip::Clip { id, alone, .. } if !drag.moved => {
                 if *alone {
-                    self.selected = BTreeSet::from([id.clone()]);
+                    self.selected = [id.clone()].into();
                 }
                 ""
             }
@@ -568,7 +572,7 @@ fn rows_between(to: f64, from: f64, rows: usize) -> i64 {
 /// The edges a drag moves, and the frames they may snap to.
 fn snapping(
     project: &Project,
-    selected: &BTreeSet<String>,
+    selected: &Selection,
     (id, part): (&str, Part),
     ripple: bool,
     playhead: u32,
@@ -697,7 +701,7 @@ mod tests {
         t.switches.snapping = false;
         let edits = drag(&mut t, &p, (160.0, TITLES), (180.0, 10.0));
         assert_eq!(edits, [place("title", "overlay", 25, 130)]);
-        assert_eq!(t.selected, BTreeSet::from(["title".into()]));
+        assert_eq!(t.selected, Selection::from(["title".into()]));
     }
 
     #[test]
@@ -734,9 +738,9 @@ mod tests {
             t.selected.iter().cloned().collect::<Vec<_>>()
         };
         assert_eq!(click(160.0, TITLES, false), ["title"]);
-        assert_eq!(click(100.0, 10.0, true), ["counter", "title"]);
+        assert_eq!(click(100.0, 10.0, true), ["title", "counter"]);
         assert_eq!(click(100.0, 10.0, true), ["title"]);
-        assert_eq!(click(100.0, 10.0, true), ["counter", "title"]);
+        assert_eq!(click(100.0, 10.0, true), ["title", "counter"]);
         // Of several selected clips a plain click leaves one.
         assert_eq!(click(160.0, TITLES, false), ["title"]);
         assert!(click(10.0, TITLES, false).is_empty());
@@ -749,7 +753,7 @@ mod tests {
         assert!(drag(&mut t, &p, (10.0, TITLES), (60.0, 30.0)).is_empty());
         assert_eq!(
             t.selected,
-            BTreeSet::from(["counter".into(), "title".into()])
+            Selection::from(["counter".into(), "title".into()])
         );
         t.press(10.0, TITLES, false, &p);
         t.drag_to(60.0, TITLES, false, &p);

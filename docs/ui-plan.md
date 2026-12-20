@@ -260,6 +260,19 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 
 **Còn lại:** Brand kits và Creative DNA có thể làm ngay trên máy, dưới dạng file mà agent đọc. Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
 
+## Giai đoạn 8: Trỏ vào element để nhờ agent sửa (đã xong)
+
+- Element đang chọn hiện thành chip trên ô nhập và đi kèm tin nhắn. Chip luôn khớp vùng chọn; nút × bỏ chọn. Từ 2 element trở lên thì preview và chip có cùng số, để viết được "cho 1 to hơn 2".
+- Phím `A` hoặc nút "Ask" trên thanh của element mở ô hỏi ngay trên preview. Enter gửi ngay, ⌘Enter đưa vào danh sách chờ, Esc đóng.
+- Danh sách chờ gửi nhiều yêu cầu trong một lượt, một bước undo. Nó được lưu cùng cuộc chat; lượt hỏng thì các tin còn xếp hàng về lại đây.
+- Agent đang chạy vẫn chọn và hỏi được trên preview. Kéo, sửa và timeline vẫn khóa.
+- Element, vị trí, điểm bấm và playhead được ghi lại lúc gửi. Trước đây chúng được đọc khi lượt bắt đầu, nên tin xếp hàng có thể sửa nhầm clip.
+- `studio still 75 --around CLIP` cho agent nhìn gần một element. Agent tự gọi khi cần; app không chụp sẵn mỗi lần gửi.
+
+**Kết quả:** Claude làm đúng ba lượt thử trong cửa sổ thật: hai element theo số, một tin xếp hàng sau khi đã chọn element khác, và ba yêu cầu gửi chung. Mỗi lượt hoàn tác bằng một lần ⌘Z. Chưa thử tính năng này với Codex và Antigravity.
+
+**Chưa làm:** mũi tên "dời tới đây", vẽ tay lên khung hình, ghim khoảng thời gian, chỉnh hướng lượt đang chạy.
+
 ## Thứ tự và phụ thuộc
 
 ```

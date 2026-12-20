@@ -8,11 +8,13 @@ use rune_kit::{
     MarkdownStyle, Spinner,
 };
 
-use super::{composer, icons, side_panel};
+use super::{composer, icons, picks, side_panel};
 use crate::chat::{Found, Item, Note, State};
 use crate::layout::{Panel, Zone};
 use crate::projects::count;
+use crate::request::Message;
 use crate::studio::Studio;
+use crate::tools::parse_name;
 
 const MESSAGES: &str = "messages";
 /// Space beside the messages.
@@ -81,7 +83,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     let groups = chat.groups().into_iter().map(|group| {
         let first = group.start;
         match &chat.items[first] {
-            Item::You(words) => you(first, words, width, k),
+            Item::You(message) => you(first, message, width, k),
             Item::Agent(agent, words) => {
                 // Names matter once there are two of them.
                 let other = by.replace(*agent).is_some_and(|by| by != *agent);
@@ -179,26 +181,41 @@ fn start(s: &Studio, k: &Kit) -> El {
         .child(col().w_full().pt(10.0).gap(8.0).children(ideas))
 }
 
-fn you(index: usize, words: &str, width: f32, k: &Kit) -> El {
+fn you(index: usize, message: &Message, width: f32, k: &Kit) -> El {
+    let widest = width - 2.0 * SIDE - 32.0;
+    let several = message.0.len() > 1;
+    let requests = message.0.iter().enumerate().map(|(number, request)| {
+        let words = match several {
+            true => format!("{}. {}", number + 1, request.words),
+            false => request.words.clone(),
+        };
+        col()
+            .key(format!("request-{number}"))
+            .items_start()
+            .gap(6.0)
+            .children(picks::sent(request, widest - 24.0, k))
+            .child(
+                text(words)
+                    .wrap()
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .font(k.ty.ui)
+                    .color(k.c.text_base),
+            )
+    });
     row()
         .key(format!("item-{index}"))
         .w_full()
         .justify_end()
         .child(
             col()
-                .max_w(width - 2.0 * SIDE - 32.0)
+                .max_w(widest)
                 .px(12.0)
                 .py(8.0)
+                .gap(12.0)
                 .radius(14.0)
                 .fill(k.c.pressed)
-                .child(
-                    text(words)
-                        .wrap()
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .font(k.ty.ui)
-                        .color(k.c.text_base),
-                ),
+                .children(requests),
         )
 }
 
@@ -342,16 +359,15 @@ fn line(index: usize, item: &Item, k: &Kit) -> El {
 pub fn says(step: &Step) -> String {
     let what = step.what.trim();
     let file = what.rsplit('/').next().unwrap_or(what);
-    let still = file
-        .strip_prefix("still-")
-        .and_then(|f| f.strip_suffix(".png"));
+    let still = file.strip_suffix(".png").and_then(parse_name);
     match step.kind {
         StepKind::Read | StepKind::Edit if file == "project.json" => match step.kind {
             StepKind::Read => "Read project".into(),
             _ => "Edit project".into(),
         },
         StepKind::Read => match still {
-            Some(frame) => format!("View frame {frame}"),
+            Some((frame, Some(clip))) => format!("View {clip} in frame {frame}"),
+            Some((frame, None)) => format!("View frame {frame}"),
             None => format!("Read {file}"),
         },
         StepKind::Edit => format!("Edit {file}"),
@@ -359,8 +375,12 @@ pub fn says(step: &Step) -> String {
             Some("check") => "Check project".into(),
             Some(command) if command.starts_with("still ") => {
                 let frames = command["still ".len()..].trim();
-                let many = frames.contains(' ');
-                format!("Render frame{} {frames}", if many { "s" } else { "" })
+                let (frames, clip) = match frames.split_once(" --around ") {
+                    Some((frames, clip)) => (frames, format!(" around {clip}")),
+                    None => (frames, String::new()),
+                };
+                let many = if frames.contains(' ') { "s" } else { "" };
+                format!("Render frame{many} {frames}{clip}")
             }
             _ => format!("Run {what}"),
         },
@@ -581,6 +601,14 @@ mod tests {
         assert_eq!(
             says(StepKind::Command, "studio still 0 75"),
             "Render frames 0 75"
+        );
+        assert_eq!(
+            says(StepKind::Command, "studio still 75 --around clip-3"),
+            "Render frame 75 around clip-3"
+        );
+        assert_eq!(
+            says(StepKind::Read, "/a/.cache/still-75-clip-3.png"),
+            "View clip-3 in frame 75"
         );
         assert_eq!(says(StepKind::Command, "ls -la"), "Run ls -la");
     }

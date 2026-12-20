@@ -12,6 +12,7 @@ mod media;
 mod mix;
 mod page;
 mod palette;
+mod picks;
 mod preview;
 mod settings;
 mod sidebar;

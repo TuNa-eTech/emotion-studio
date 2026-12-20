@@ -8,6 +8,7 @@ use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
 use crate::export::{Before, End, file_name, movies};
 use crate::layout::Panel;
+use crate::request::Message;
 use crate::studio::Studio;
 
 /// Font sizes the buttons can reach.
@@ -22,8 +23,10 @@ impl Studio {
         }
         match &event.key {
             Key::Escape if self.canvas.is_full() => self.toggle_full_screen(tx),
+            Key::Escape if self.canvas.asking.is_some() => self.canvas.asking = None,
             Key::Escape if self.canvas.palette => self.canvas.palette = false,
             Key::Text(text) if text.eq_ignore_ascii_case("f") => self.toggle_full_screen(tx),
+            Key::Text(text) if text.eq_ignore_ascii_case("a") => self.ask(tx),
             _ => return false,
         }
         true
@@ -47,12 +50,20 @@ impl Studio {
             return self.pause();
         }
         let project = self.history.project().clone();
+        self.canvas.point_at(x, y, self.engine.frame(), &project);
         let selected = &mut self.timeline.selected;
         let before = selected.clone();
         self.canvas.press(x, y, add, selected, &project);
         if *selected != before {
             self.canvas.palette = false;
         }
+        self.keep_asking();
+    }
+
+    /// Selects what is at a point and nothing more, for while an agent changes the project.
+    pub fn pick_canvas(&mut self, x: f32, y: f32, add: bool) {
+        self.press_canvas(x, y, add);
+        self.canvas.release(&mut self.timeline.selected);
     }
 
     pub fn drag_canvas(&mut self, x: f32, y: f32, free: bool, even: bool) {
@@ -154,6 +165,9 @@ impl Studio {
         (edit.anchor, edit.focus) = (0, edit.text.len());
         edit.focused = true;
         self.canvas.palette = false;
+        if let Some(asking) = &mut self.canvas.asking {
+            asking.focused = false;
+        }
         self.canvas.writing = Some((clip, edit, text));
     }
 
@@ -186,6 +200,67 @@ impl Studio {
     pub fn cancel_writing(&mut self) {
         if self.canvas.writing.take().is_some() {
             self.try_out(self.history.project().clone());
+        }
+    }
+
+    // Asking an agent
+
+    /// Opens the field beside the selected elements, or goes to the chat if none of them shows.
+    pub fn ask(&mut self, tx: &mut Tx) {
+        if self.engine.is_playing() {
+            self.pause();
+        }
+        if self.shows_selected() && self.chat.takes_messages() {
+            self.finish_writing();
+            self.canvas.palette = false;
+            self.canvas.asking.get_or_insert_default().focused = true;
+            return;
+        }
+        if self.canvas.is_full() {
+            self.toggle_full_screen(tx);
+        }
+        self.set_open(Panel::Chat, true);
+        self.chat.composer.focused = true;
+    }
+
+    /// Whether any selected element is in the frame. Where it is can be unknown: right after
+    /// playing the engine has not said yet.
+    fn shows_selected(&self) -> bool {
+        let frame = self.engine.frame();
+        let mut selected = self.timeline.selected_clips(self.history.project());
+        selected.any(|clip| {
+            let sound = matches!(clip.content, Content::Audio { .. });
+            !sound && (clip.start..clip.end()).contains(&frame)
+        })
+    }
+
+    /// After a press: the words stay with the field, which goes to what is selected now.
+    fn keep_asking(&mut self) {
+        let Some(edit) = &mut self.canvas.asking else {
+            return;
+        };
+        edit.focused = true;
+        if self.timeline.selected.is_empty() && edit.text.trim().is_empty() {
+            self.canvas.asking = None;
+        }
+    }
+
+    /// Sends what was typed beside the elements. `now` is false to gather it with others.
+    pub fn finish_asking(&mut self, now: bool) {
+        let typed = self.canvas.asking.as_ref();
+        let words = typed.map(|edit| edit.text.trim().to_owned());
+        let Some(words) = words.filter(|words| !words.is_empty()) else {
+            return;
+        };
+        let request = self.request(words);
+        self.canvas.asking = None;
+        match now {
+            true => self.send_message(Message(vec![request])),
+            false => {
+                self.add_waiting(request);
+                // That is where they are sent from.
+                self.set_open(Panel::Chat, true);
+            }
         }
     }
 

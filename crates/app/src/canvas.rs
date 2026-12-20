@@ -4,12 +4,13 @@
 //! would do, which the preview shows meanwhile.
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
 
 use emotion_project::{Content, Edit, Project, Size};
 use emotion_render::ClipBox;
 use rune::{Live, LiveText, TextEdit};
 use serde::{Deserialize, Serialize};
+
+use crate::timeline::Selection;
 
 /// Space left around the picture, so the handles at its edges can be taken hold of.
 const MARGIN: f32 = 12.0;
@@ -182,8 +183,12 @@ pub struct Canvas {
     /// Where the clips are in the paused frame, in drawing order.
     pub boxes: Vec<ClipBox>,
     pub drag: Option<Drag>,
+    /// The element clicked last, at which pixel, and the frame it was in.
+    pointed: Option<(String, [f32; 2], u32)>,
     /// The words being changed: the clip, the field, and the words the preview shows.
     pub writing: Option<(String, TextEdit, String)>,
+    /// What the person types about the selected elements, beside them.
+    pub asking: Option<TextEdit>,
     /// Whether the colours are open.
     pub palette: bool,
     /// The colour being typed.
@@ -206,7 +211,9 @@ impl Canvas {
             look,
             boxes: Vec::new(),
             drag: None,
+            pointed: None,
             writing: None,
+            asking: None,
             palette: false,
             color: TextEdit::default(),
             fit: Cell::default(),
@@ -222,6 +229,7 @@ impl Canvas {
     pub fn leave(&mut self) {
         self.boxes.clear();
         (self.drag, self.writing, self.palette) = (None, None, false);
+        (self.pointed, self.asking) = (None, None);
     }
 
     /// Called as the stage is drawn, with the size it has.
@@ -303,7 +311,7 @@ impl Canvas {
     /// Where the selected elements are, with the drag going on.
     pub fn outlines<'a>(
         &'a self,
-        selected: &'a BTreeSet<String>,
+        selected: &'a Selection,
     ) -> impl Iterator<Item = (&'a str, [f32; 4])> {
         self.boxes
             .iter()
@@ -349,8 +357,33 @@ impl Canvas {
         }
     }
 
+    /// What surrounds all selected elements that show.
+    pub fn around(&self, selected: &Selection) -> Option<[f32; 4]> {
+        let outlines = self.outlines(selected);
+        let boxes = outlines.map(|(clip, rect)| ClipBox {
+            clip: clip.into(),
+            rect,
+        });
+        union(&boxes.collect::<Vec<_>>())
+    }
+
+    /// Remembers what is at a point of the stage, for what the person says about it.
+    pub fn point_at(&mut self, x: f32, y: f32, frame: u32, project: &Project) {
+        let at = self.fit.get().pixel(x, y);
+        let top = self.element_at(at, project).map(String::from);
+        self.pointed = top.map(|clip| (clip, at, frame));
+    }
+
+    /// Where a clip was clicked, if it was the last and still is in that place.
+    pub fn clicked(&self, clip: &str, frame: u32) -> Option<[f32; 2]> {
+        let (pointed, at, when) = self.pointed.as_ref()?;
+        let [x, y, width, height] = self.find(clip)?;
+        let inside = (x..=x + width).contains(&at[0]) && (y..=y + height).contains(&at[1]);
+        (pointed == clip && *when == frame && inside).then_some(*at)
+    }
+
     /// The element whose corners can be dragged.
-    pub fn stretchable(&self, selected: &BTreeSet<String>, project: &Project) -> Option<&ClipBox> {
+    pub fn stretchable(&self, selected: &Selection, project: &Project) -> Option<&ClipBox> {
         let id = selected.first().filter(|_| selected.len() == 1)?;
         let free = !project.is_locked(&project.clip(id)?.track);
         self.boxes.iter().find(|b| free && b.clip == *id)
@@ -362,7 +395,7 @@ impl Canvas {
         x: f32,
         y: f32,
         add: bool,
-        selected: &mut BTreeSet<String>,
+        selected: &mut Selection,
         project: &Project,
     ) {
         let fit = self.fit.get();
@@ -391,7 +424,7 @@ impl Canvas {
             .any(|b| selected.contains(&b.clip) && self.covers(b, at, project));
         match &top {
             Some(top) if add => {
-                if !selected.remove(top) {
+                if !selected.shift_remove(top) {
                     selected.insert(top.clone());
                 }
             }
@@ -417,6 +450,7 @@ impl Canvas {
             return;
         };
         drag.moved = true;
+        self.pointed = None;
         let by = [at[0] - drag.from[0], at[1] - drag.from[1]];
         let near = if snaps { SNAP / fit.zoom } else { 0.0 };
         drag.snapped = [None; 2];
@@ -492,7 +526,7 @@ impl Canvas {
     }
 
     /// Ends the drag and says how to name its step. Ask for [`Self::edits`] first.
-    pub fn release(&mut self, selected: &mut BTreeSet<String>) -> &'static str {
+    pub fn release(&mut self, selected: &mut Selection) -> &'static str {
         let Some(drag) = self.drag.take() else {
             return "";
         };
@@ -635,7 +669,7 @@ mod tests {
         (canvas, project)
     }
 
-    fn ids<const N: usize>(ids: [&str; N]) -> BTreeSet<String> {
+    fn ids<const N: usize>(ids: [&str; N]) -> Selection {
         ids.into_iter().map(String::from).collect()
     }
 
@@ -662,9 +696,47 @@ mod tests {
     }
 
     #[test]
+    fn elements_keep_the_order_they_were_selected_in() {
+        let (mut canvas, project) = scene();
+        let mut selected = Selection::new();
+        for (x, y) in [(400.0, 300.0), (300.0, 220.0), (1000.0, 500.0)] {
+            canvas.press(x, y, true, &mut selected, &project);
+            canvas.release(&mut selected);
+        }
+        assert!(selected.iter().eq(["text", "rect", "glow"]));
+        // Taking out the first leaves the others in order.
+        canvas.press(400.0, 300.0, true, &mut selected, &project);
+        assert!(selected.iter().eq(["rect", "glow"]));
+    }
+
+    #[test]
+    fn a_press_that_is_let_go_at_once_only_selects() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["text", "rect"]);
+        canvas.press(400.0, 300.0, false, &mut selected, &project);
+        canvas.release(&mut selected);
+        assert_eq!(selected, ids(["text"]));
+        assert!(canvas.drag.is_none());
+        assert!(canvas.edits(FRAME, &project).is_empty());
+    }
+
+    #[test]
+    fn the_clicked_point_is_kept_until_things_move() {
+        let (mut canvas, project) = scene();
+        let mut selected = Selection::new();
+        canvas.point_at(400.0, 300.0, FRAME, &project);
+        assert_eq!(canvas.clicked("text", FRAME), Some([400.0, 300.0]));
+        assert_eq!(canvas.clicked("rect", FRAME), None);
+        assert_eq!(canvas.clicked("text", FRAME + 1), None);
+        canvas.press(400.0, 300.0, false, &mut selected, &project);
+        canvas.drag_to(450.0, 300.0, false, false, &project);
+        assert_eq!(canvas.clicked("text", FRAME), None);
+    }
+
+    #[test]
     fn a_click_selects_what_is_on_top() {
         let (mut canvas, project) = scene();
-        let mut selected = BTreeSet::new();
+        let mut selected = Selection::new();
         let mut click = |x, y, add| {
             canvas.press(x, y, add, &mut selected, &project);
             canvas.release(&mut selected);
@@ -690,7 +762,7 @@ mod tests {
             ..Track::default()
         });
         project.clips[2].track = "top".into();
-        let mut selected = BTreeSet::new();
+        let mut selected = Selection::new();
         canvas.press(400.0, 300.0, false, &mut selected, &project);
         assert_eq!(selected, ids(["rect"]));
         // Selected on the timeline, it still does not move.

@@ -54,6 +54,9 @@ image = "0.25"
 # Names imported files after their content.
 sha2 = "0.10"
 
+# Sets that remember their order. fframes and Rune already build it.
+indexmap = "2"
+
 # Stops an agent together with the commands it started.
 rustix = { version = "1", features = ["process"] }
 

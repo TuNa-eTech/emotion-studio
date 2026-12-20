@@ -7,8 +7,9 @@ use emotion_agent::{About, Agent, Event, Failure, Missing, Reply, Run, Turn};
 use emotion_project::{Author, Project};
 use rune::TextEdit;
 
-use crate::chat::{Asking, Chats, Found, Item, Note, Working, prompt};
+use crate::chat::{Asking, Chats, Found, Item, Note, Working};
 use crate::pages::Page;
+use crate::request::{Message, Pick, Request};
 use crate::studio::Studio;
 use crate::tools;
 use crate::watch::{Read, Watcher};
@@ -24,19 +25,81 @@ pub const CHAT: &str = "chat";
 impl Studio {
     // What the person does
 
-    /// Sends what is typed: as an answer if the agent waits for one, else as a message.
+    /// Sends what is typed: as an answer if the agent waits for one, else as a message, together
+    /// with the requests that wait.
     pub fn send(&mut self) {
-        let text = self.chat.composer.text.trim().to_owned();
-        if text.is_empty() || (self.chat.missing().is_some() && !self.chat.is_working()) {
+        let words = self.chat.composer.text.trim().to_owned();
+        if words.is_empty() || !self.chat.takes_messages() {
             return;
         }
-        if self.questions_left() {
-            self.clear_composer();
-            return self.answer(text);
-        }
         self.clear_composer();
-        self.chat.queue.push_back(text);
+        if self.questions_left() {
+            return self.answer(words);
+        }
+        let request = self.request(words);
+        let mut requests = std::mem::take(&mut self.chat.chats.waiting);
+        requests.push(request);
+        self.send_message(Message(requests));
+    }
+
+    /// Sends the requests that wait. What is being typed stays.
+    pub fn send_waiting(&mut self) {
+        if self.chat.takes_messages() && !self.chat.chats.waiting.is_empty() {
+            let requests = std::mem::take(&mut self.chat.chats.waiting);
+            self.send_message(Message(requests));
+        }
+    }
+
+    pub fn send_message(&mut self, message: Message) {
+        self.chat.queue.push_back(message);
+        self.save_chats();
         self.start_next();
+    }
+
+    /// The words with what is selected and shown now, which can have changed when an agent gets to
+    /// them.
+    pub fn request(&self, words: String) -> Request {
+        let (project, frame) = (self.history.project(), self.engine.frame());
+        // Where things are is only known while the picture stands still.
+        let still = !self.engine.is_playing();
+        let selected = self.timeline.selected.iter();
+        let picks = selected.filter_map(|id| {
+            let rect = self.canvas.find(id).filter(|_| still);
+            let at = self.canvas.clicked(id, frame).filter(|_| still);
+            Some(Pick::new(project.clip(id)?, rect, at))
+        });
+        Request {
+            words,
+            picks: picks.collect(),
+            frame,
+        }
+    }
+
+    /// Keeps a request until the person sends all of them.
+    pub fn add_waiting(&mut self, request: Request) {
+        self.chat.chats.waiting.push(request);
+        self.save_chats();
+    }
+
+    pub fn remove_waiting(&mut self, index: usize) {
+        self.chat.chats.waiting.remove(index);
+        self.save_chats();
+    }
+
+    /// Selects a clip a message was about and goes to where it was seen.
+    pub fn show_pick(&mut self, clip: &str, frame: u32) {
+        let Some(found) = self.history.project().clip(clip) else {
+            return;
+        };
+        let shows = found.start..found.end();
+        let frame = match shows.contains(&frame) {
+            true => frame,
+            false => shows.start,
+        };
+        self.timeline.selected = [clip.to_owned()].into();
+        self.timeline.show_selected(self.history.project());
+        self.engine.pause();
+        self.seek(frame.into());
     }
 
     fn clear_composer(&mut self) {
@@ -140,7 +203,7 @@ impl Studio {
             let said = questions.iter().zip(&asking.answers);
             let said: Vec<_> = said.map(|(q, a)| format!("{}\n{a}", q.question)).collect();
             let items = &mut self.chat.chats.now_mut().items;
-            items.push(Item::You(said.join("\n\n")));
+            items.push(Item::You(said.join("\n\n").into()));
             let reply = Reply::Answers(asking.answers.clone());
             working.run.answer(&asking.ask, &reply);
         }
@@ -168,7 +231,7 @@ impl Studio {
         if waits || self.chat.is_working() || self.chat.missing().is_some() {
             return;
         }
-        let Some(text) = self.chat.queue.pop_front() else {
+        let Some(message) = self.chat.queue.pop_front() else {
             return;
         };
         self.finish_writing();
@@ -178,14 +241,8 @@ impl Studio {
         let project = self.history.project().clone();
         let chat = self.chat.chats.now_mut();
         let asked = chat.items.len();
-        let prompt = prompt(
-            &text,
-            &project,
-            self.engine.frame(),
-            &self.timeline.selected,
-            chat.catch_up(agent, asked),
-        );
-        chat.items.push(Item::You(text));
+        let prompt = message.prompt(&project, chat.catch_up(agent, asked));
+        chat.items.push(Item::You(message));
         self.chat.away = false;
         self.save_chats();
         self.work(agent, prompt, asked, project, 0);
@@ -419,20 +476,18 @@ impl Studio {
         if self.chat.queue.is_empty() {
             return;
         }
-        let mut texts: Vec<_> = self.chat.queue.drain(..).collect();
-        let typed = std::mem::take(&mut self.chat.composer.text);
-        texts.extend((!typed.trim().is_empty()).then_some(typed));
-        let mut edit = TextEdit::new(texts.join("\n\n"));
-        (edit.anchor, edit.focus) = (edit.text.len(), edit.text.len());
-        edit.focused = true;
-        self.chat.composer = edit;
+        let queued = self.chat.queue.drain(..).flat_map(|message| message.0);
+        let mut requests: Vec<_> = queued.collect();
+        requests.append(&mut self.chat.chats.waiting);
+        self.chat.chats.waiting = requests;
+        self.save_chats();
     }
 
     /// Ends a turn as the window closes. What the agent changed so far stays.
     pub fn close_chat(&mut self) {
         if let Some(working) = &self.chat.working {
             working.run.finish();
-            self.chat.queue.clear();
+            self.give_back_queue();
             self.poll_chat();
         }
     }

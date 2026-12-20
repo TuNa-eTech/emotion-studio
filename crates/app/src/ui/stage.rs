@@ -6,18 +6,24 @@ use rune::{
     Color, Cursor, Drag, El, Icon, Key, Phase, Shape, SurfaceFit, Tx, col, el, hex, row, text,
     text_input,
 };
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
-use super::icons;
+use super::{icons, picks};
 use crate::canvas::{Fit, Safe};
+use crate::projects::count;
+use crate::request::Kind;
 use crate::studio::Studio;
 use crate::theme::{STAGE, on_stage};
 
 /// How far the pointer goes before a press becomes a drag.
 const CLICK: f32 = 3.0;
 const HANDLE: f32 = 9.0;
+/// The side of a number on an element.
+const NUMBER: f32 = 16.0;
 
 const BAR: f32 = 264.0;
+/// Its width with the field for the agent.
+const ASKING: f32 = 340.0;
 const BAR_ROW: f32 = 36.0;
 /// Space between the bar and the element, or the stage's edge.
 const AWAY: f32 = 10.0;
@@ -52,15 +58,16 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
     let still = !s.engine.is_playing();
     // Nothing can be dragged while an agent changes the project.
     let free = still && !s.chat.is_working();
-    let bar = (free && s.canvas.drag.is_none()).then(|| bar(s, fit, size, k));
+    let bar = (still && s.canvas.drag.is_none()).then(|| bar(s, fit, size, free, k));
     stage
         .role("image")
         .label("Preview frame")
         .on_drag(match s.chat.is_working() {
             true => |s: &mut Studio, drag: &mut Drag, _: &mut Tx| {
-                // A click still stops playback.
-                if drag.phase == Phase::Down && s.engine.is_playing() {
-                    s.pause();
+                // Things can still be pointed at, to say what comes next.
+                if drag.phase == Phase::Down {
+                    let mods = drag.press_mods();
+                    s.pick_canvas(drag.x, drag.y, mods.cmd || mods.shift);
                 }
             },
             false => on_drag,
@@ -78,6 +85,12 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
                 .shape(guides(s, fit, still)),
         )
         .children(free.then(|| handles(s, fit)).into_iter().flatten())
+        .children(
+            still
+                .then(|| numbers(s, fit, size, k))
+                .into_iter()
+                .flatten(),
+        )
         .children(bar.flatten())
 }
 
@@ -149,6 +162,24 @@ fn frame(shape: Shape, [x, y, width, height]: [f32; 4], line: f32, color: Color)
         )
 }
 
+/// What a message can call the elements, once there are several. The chat has the same numbers.
+fn numbers(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
+    let selected = &s.timeline.selected;
+    if selected.len() < 2 {
+        return Vec::new();
+    }
+    let number = |(clip, found): (&str, [f32; 4])| {
+        let [x, y, ..] = fit.rect(found);
+        // Half over the corner, and never outside the stage.
+        let x = (x - NUMBER / 2.0).clamp(2.0, (stage[0] - NUMBER - 2.0).max(2.0));
+        let y = (y - NUMBER / 2.0).clamp(2.0, (stage[1] - NUMBER - 2.0).max(2.0));
+        let index = selected.get_index_of(clip)?;
+        let number = picks::number(index + 1, k);
+        Some(number.key(format!("number-{clip}")).absolute(x, y))
+    };
+    s.canvas.outlines(selected).filter_map(number).collect()
+}
+
 /// The corners of the only selected element.
 fn handles(s: &Studio, fit: Fit) -> Vec<El> {
     let project = s.history.project();
@@ -209,28 +240,28 @@ fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
 
 // The bar
 
-fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
-    // Pictures and videos have nothing to change here.
-    let (clip, content) = s.selected_content().filter(|(_, c)| c.color().is_some())?;
-    let rect = fit.rect(s.canvas.find(clip)?);
-    let writing = s.canvas.writing.as_ref().filter(|w| w.0 == clip);
-    let rows = 1 + usize::from(writing.is_some()) + usize::from(s.canvas.palette);
+/// What can be done with the selected elements. `free` is false while an agent works: then it can
+/// only be asked for more.
+fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El> {
+    let rect = fit.rect(s.canvas.around(&s.timeline.selected)?);
+    let one = s.selected_content().filter(|_| free);
+    let content = one.map(|(_, content)| content);
+    let writing = s.canvas.writing.as_ref();
+    let writing = writing.filter(|w| one.is_some_and(|(clip, _)| w.0 == clip));
+    let palette_of = content.filter(|_| s.canvas.palette);
+    let asking = s.canvas.asking.as_ref();
+    let rows = 1 + [writing.is_some(), palette_of.is_some(), asking.is_some()]
+        .into_iter()
+        .filter(|open| *open)
+        .count();
     let height = rows as f32 * BAR_ROW;
-    let width = BAR.min(stage[0] - 2.0 * AWAY);
-
-    let left = rect[0] + (rect[2] - width) / 2.0;
-    let left = left.clamp(AWAY, (stage[0] - width - AWAY).max(AWAY));
-    let (above, below) = (rect[1] - height - AWAY, rect[1] + rect[3] + AWAY);
-    let last = stage[1] - height - AWAY;
-    let top = match () {
-        () if below <= last => below,
-        () if above >= AWAY => above,
-        () => last.max(AWAY),
-    };
+    let width = if asking.is_some() { ASKING } else { BAR };
+    let width = width.min(stage[0] - 2.0 * AWAY);
+    let [left, top] = beside(rect, [width, height], stage);
     let bar = col()
         .key("element-bar")
         .role("toolbar")
-        .label("Selected element")
+        .label("Selected elements")
         .absolute(left, top)
         .size(width, height)
         .radius(10.0)
@@ -239,9 +270,10 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
         .border(1.0, k.c.border_base)
         // Presses beside the buttons are not meant for the picture below.
         .on_background_press(|_: &mut Studio| {})
-        .child(main_row(content, k));
+        .child(main_row(s, content, k))
+        .children(asking.map(|edit| ask_row(edit, k)));
     let bar = bar.children(writing.map(|(_, edit, _)| {
-        line().child(
+        line().key("words-row").child(
             text_input(edit, k.ty.ui)
                 .single_line()
                 .key("words")
@@ -270,21 +302,82 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
                 }),
         )
     }));
-    Some(bar.children(s.canvas.palette.then(|| palette(s, content, width, k))))
+    Some(bar.children(palette_of.map(|content| palette(s, content, width, k))))
+}
+
+/// Where something goes that belongs to a part of the picture: below it, else above, else at the
+/// bottom of the stage.
+fn beside(rect: [f32; 4], [width, height]: [f32; 2], stage: [f32; 2]) -> [f32; 2] {
+    let left = rect[0] + (rect[2] - width) / 2.0;
+    let left = left.clamp(AWAY, (stage[0] - width - AWAY).max(AWAY));
+    let (above, below) = (rect[1] - height - AWAY, rect[1] + rect[3] + AWAY);
+    let last = stage[1] - height - AWAY;
+    let top = match () {
+        () if below <= last => below,
+        () if above >= AWAY => above,
+        () => last.max(AWAY),
+    };
+    [left, top]
+}
+
+/// The field for what the agent should do with the elements.
+fn ask_row(edit: &rune::TextEdit, k: &Kit) -> El {
+    let input = text_input(edit, k.ty.ui)
+        .single_line()
+        .key("ask-words")
+        .label("What to change")
+        .placeholder("What should change?", k.c.text_muted)
+        .grow(1.0)
+        .min_w(0.0)
+        .py(4.0)
+        .radius(6.0)
+        .border(1.0, k.c.border_strong)
+        .px(8.0)
+        .color(k.c.text_base)
+        .caret(k.c.text_base, k.selection())
+        .on_edit_opt(|s: &mut Studio| s.canvas.asking.as_mut())
+        .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_asking(true))
+        .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+            match event.key {
+                Key::Enter if event.mods.cmd => s.finish_asking(false),
+                Key::Escape => s.canvas.asking = None,
+                _ => return false,
+            }
+            true
+        });
+    line()
+        .key("ask-row")
+        .child(input)
+        .child(button(
+            "ask-later",
+            &icons::RULES,
+            "Add to a list to send together (⌘⏎)",
+            k,
+            |s, _| s.finish_asking(false),
+        ))
+        .child(button("ask-now", &icons::SEND, "Send (⏎)", k, |s, _| {
+            s.finish_asking(true);
+        }))
 }
 
 fn line() -> El {
     row().w_full().h(BAR_ROW).px(8.0).gap(4.0).center_y()
 }
 
-fn main_row(content: &Content, k: &Kit) -> El {
-    let size = content.font_size().map(|size| {
+fn main_row(s: &Studio, content: Option<&Content>, k: &Kit) -> El {
+    let size = content.and_then(Content::font_size).map(|size| {
         row()
             .key("font-size")
             .center_y()
-            .child(button("smaller", &icons::MINUS, "Smaller text", k, |s| {
-                s.grow_font(-4.0);
-            }))
+            .child(button(
+                "smaller",
+                &icons::MINUS,
+                "Smaller text",
+                k,
+                |s, _| {
+                    s.grow_font(-4.0);
+                },
+            ))
             .child(
                 text(format!("{size:.0}"))
                     .key("font-size-value")
@@ -294,27 +387,30 @@ fn main_row(content: &Content, k: &Kit) -> El {
                     .font(k.ty.small)
                     .color(k.c.text_base),
             )
-            .child(button("larger", &icons::PLUS, "Larger text", k, |s| {
+            .child(button("larger", &icons::PLUS, "Larger text", k, |s, _| {
                 s.grow_font(4.0);
             }))
     });
-    let write = content.text().map(|_| {
+    let write = content.and_then(Content::text).map(|_| {
         button(
             "write",
             &icons::EDIT_TEXT,
             "Edit text (double-click)",
             k,
-            Studio::start_writing,
+            |s, _| s.start_writing(),
         )
     });
-    let name = match content {
-        Content::Rect { .. } => "Shape",
-        Content::Glow { .. } => "Glow",
-        Content::Text { .. } => "Text",
-        Content::FrameCounter { .. } => "Counter",
-        Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => "Media",
+    let project = s.history.project();
+    let selected = &s.timeline.selected;
+    let first = selected.first().and_then(|id| project.clip(id));
+    let name = match selected.len() {
+        1 => first
+            .map_or("", |clip| Kind::of(&clip.content).name())
+            .into(),
+        several => count(several as u64, "element"),
     };
     line()
+        .key("element-row")
         .child(
             text(name)
                 .pl(4.0)
@@ -326,12 +422,21 @@ fn main_row(content: &Content, k: &Kit) -> El {
         )
         .children(size)
         .children(write)
-        .children(content.color().map(|color| {
+        .children(content.and_then(Content::color).map(|color| {
             swatch(color, 20.0, k)
                 .key("color")
                 .help("Color")
                 .label("Color")
                 .on_press(|s: &mut Studio| s.toggle_palette())
+        }))
+        .children(s.canvas.asking.is_none().then(|| {
+            Button::new("Ask")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .help("Ask the agent about this (A)")
+                .on_press(|s: &mut Studio, tx: &mut Tx| s.ask(tx))
+                .build(k)
+                .key("ask")
         }))
 }
 
@@ -368,7 +473,7 @@ fn palette(s: &Studio, content: &Content, width: f32, k: &Kit) -> El {
             .on_edit(|s: &mut Studio| &mut s.canvas.color)
             .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_color())
     });
-    line().children(swatches).children(code)
+    line().key("palette-row").children(swatches).children(code)
 }
 
 fn swatch(color: &str, side: f32, k: &Kit) -> El {
@@ -384,7 +489,7 @@ fn button(
     glyph: &'static Icon,
     help: &'static str,
     k: &Kit,
-    press: fn(&mut Studio),
+    press: fn(&mut Studio, &mut Tx),
 ) -> El {
     IconButton::new(glyph)
         .variant(IconButtonVariant::Ghost)

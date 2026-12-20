@@ -12,6 +12,7 @@ emotion-agent.workspace = true
 emotion-library.workspace = true
 emotion-project.workspace = true
 emotion-render.workspace = true
+indexmap.workspace = true
 rune.workspace = true
 rune-kit.workspace = true
 serde.workspace = true

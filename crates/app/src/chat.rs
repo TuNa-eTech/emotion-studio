@@ -9,6 +9,7 @@ use emotion_project::Project;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 
+use crate::request::{Mention, Message, Request, mentions, typed_mention};
 use crate::watch::Watcher;
 
 /// Where to look for agents instead of where the person's terminal does, for tests.
@@ -23,6 +24,9 @@ const OUTPUT: usize = 2_000;
 pub struct Chats {
     all: Vec<Conversation>,
     open: usize,
+    /// What the person gathers to send together.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Request>,
 }
 
 impl Default for Chats {
@@ -30,6 +34,7 @@ impl Default for Chats {
         Self {
             all: vec![Conversation::default()],
             open: 0,
+            waiting: Vec::new(),
         }
     }
 }
@@ -94,7 +99,7 @@ pub struct Conversation {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Item {
-    You(String),
+    You(Message),
     /// Markdown.
     Agent(Agent, String),
     Thought(String),
@@ -140,10 +145,10 @@ impl Conversation {
     /// The first thing that was asked.
     fn title(&self) -> Option<String> {
         let first = self.items.iter().find_map(|item| match item {
-            Item::You(text) => Some(text),
+            Item::You(message) => Some(message.line()),
             _ => None,
         })?;
-        let line = first.lines().next().unwrap_or_default();
+        let line = first.as_str();
         let short: String = line.chars().take(48).collect();
         Some(match short.len() < line.len() {
             true => format!("{}…", short.trim_end()),
@@ -177,7 +182,7 @@ impl Conversation {
         let items = self.items[..until].get(seen..)?.iter();
         let said: Vec<String> = items
             .filter_map(|item| match item {
-                Item::You(text) => Some(format!("Person: {text}")),
+                Item::You(message) => Some(message.told()),
                 Item::Agent(_, text) => Some(format!("Assistant: {text}")),
                 _ => None,
             })
@@ -298,48 +303,6 @@ pub enum Found {
     Missing(Missing),
 }
 
-/// Something in the project that a message can name with `@`.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Mention {
-    pub name: String,
-    /// What it is, for the person.
-    pub kind: &'static str,
-    /// What it is, for the agent.
-    pub means: String,
-}
-
-/// Everything `project` has to mention.
-pub fn mentions(project: &Project) -> Vec<Mention> {
-    let quoted = |text: &str| format!("{text:?}");
-    let assets = project.assets.iter().map(|asset| Mention {
-        name: asset.name.clone(),
-        kind: "Media",
-        means: format!("the asset {}", quoted(&asset.id)),
-    });
-    let clips = project.clips.iter().map(|clip| Mention {
-        name: clip.label.clone(),
-        kind: "Clip",
-        means: format!("the clip {}", quoted(&clip.id)),
-    });
-    let tracks = project.tracks.iter().map(|track| Mention {
-        name: track.name.clone(),
-        kind: "Track",
-        means: format!("the track {}", quoted(&track.id)),
-    });
-    assets.chain(clips).chain(tracks).collect()
-}
-
-/// The word with an `@` that ends at `caret`, without the `@`, and where that is.
-pub fn typed_mention(text: &str, caret: usize) -> Option<(usize, &str)> {
-    let before = text.get(..caret)?;
-    let at = before.rfind('@')?;
-    let starts = before[..at].chars().next_back();
-    let word = &before[at + 1..];
-    // An address is no mention, and names can have spaces but not many.
-    let is_name = !word.contains('\n') && word.split(' ').count() <= 4;
-    (starts.is_none_or(char::is_whitespace) && is_name).then_some((at, word))
-}
-
 /// An agent at work.
 pub struct Working {
     pub agent: Agent,
@@ -372,7 +335,7 @@ pub struct Chat {
     pub chats: Chats,
     pub composer: TextEdit,
     /// Messages that wait for the turn to end.
-    pub queue: VecDeque<String>,
+    pub queue: VecDeque<Message>,
     pub working: Option<Working>,
     pub asking: Option<Asking>,
     pub choice: Choice,
@@ -427,6 +390,11 @@ impl Chat {
 
     pub fn is_working(&self) -> bool {
         self.working.is_some()
+    }
+
+    /// Whether a message can be sent, if only to wait for the turn to end.
+    pub fn takes_messages(&self) -> bool {
+        self.is_working() || self.missing().is_none()
     }
 
     pub fn found(&self, agent: Agent) -> Option<&Found> {
@@ -527,38 +495,6 @@ impl Chat {
     }
 }
 
-/// What an agent gets with the person's words: what they point at, and what it missed.
-pub fn prompt(
-    text: &str,
-    project: &Project,
-    playhead: u32,
-    selected: &BTreeSet<String>,
-    earlier: Option<String>,
-) -> String {
-    let mut context = vec![format!(
-        "The playhead is at frame {playhead} ({:.2} s).",
-        f64::from(playhead) / f64::from(project.fps)
-    )];
-    if !selected.is_empty() {
-        let ids: Vec<_> = selected.iter().map(|id| format!("{id:?}")).collect();
-        context.push(format!("Selected clips: {}.", ids.join(", ")));
-    }
-    for mention in mentions(project) {
-        if text.contains(&format!("@{}", mention.name)) {
-            context.push(format!("@{} is {}.", mention.name, mention.means));
-        }
-    }
-    let mut parts = Vec::new();
-    if let Some(earlier) = earlier {
-        parts.push(format!(
-            "<earlier_conversation>\n{earlier}\n</earlier_conversation>"
-        ));
-    }
-    parts.push(format!("<context>\n{}\n</context>", context.join("\n")));
-    parts.push(text.into());
-    parts.join("\n\n")
-}
-
 #[cfg(test)]
 mod tests {
     use emotion_agent::StepKind;
@@ -629,28 +565,6 @@ mod tests {
         let json = serde_json::to_vec(&chats).unwrap();
         assert_eq!(Chats::read(Some(json)), chats);
         assert_eq!(Chats::read(Some(b"{".into())), Chats::default());
-    }
-
-    #[test]
-    fn a_mention_is_found_as_it_is_typed() {
-        assert_eq!(typed_mention("move @Tit", 9), Some((5, "Tit")));
-        assert_eq!(typed_mention("@", 1), Some((0, "")));
-        assert_eq!(typed_mention("me@home", 7), None);
-        assert_eq!(typed_mention("@a b c d e f", 12), None);
-        assert_eq!(typed_mention("no", 2), None);
-    }
-
-    #[test]
-    fn a_prompt_says_what_is_meant() {
-        let project = Project::demo();
-        let label = project.clip("title").unwrap().label.clone();
-        let text = format!("Move @{label}");
-        let prompt = prompt(&text, &project, 60, &["glow".into()].into(), None);
-        assert!(prompt.contains("frame 60 (2.00 s)"), "{prompt}");
-        assert!(prompt.contains("Selected clips: \"glow\"."), "{prompt}");
-        let mention = format!("@{label} is the clip \"title\".");
-        assert!(prompt.contains(&mention), "{prompt}");
-        assert!(prompt.ends_with(&text), "{prompt}");
     }
 
     /// The rules must not teach an agent a document the app refuses.

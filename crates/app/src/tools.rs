@@ -6,14 +6,16 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use emotion_project::{Files, Project};
+use emotion_project::{Content, Files, Project};
 
 /// The name the program goes by when an agent runs it.
 pub const NAME: &str = "studio";
 
 const HELP: &str = "\
 studio check           checks project.json and lists all that is wrong with it
-studio still FRAME...  draws frames of the video as PNG files and prints their paths";
+studio still FRAME...  draws frames of the video as PNG files and prints their paths
+studio still FRAME... --around CLIP
+                       draws only the part around a clip, in full size";
 
 /// Most frames drawn at once.
 const STILLS: usize = 12;
@@ -66,23 +68,56 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
                 "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s)"
             ))
         }
+        ["still", frames @ .., "--around", clip] if (1..=STILLS).contains(&frames.len()) => {
+            let project = load(folder)?;
+            let found = project
+                .clip(clip)
+                .ok_or(format!("there is no clip {clip:?}"))?;
+            if matches!(found.content, Content::Audio { .. }) {
+                return Err(format!("{clip:?} is a sound: there is nothing to see"));
+            }
+            // The id becomes part of a file's name.
+            if !is_plain(clip) {
+                return Err(format!(
+                    "{clip:?} cannot be drawn alone: draw the whole frame"
+                ));
+            }
+            let frames = numbers(frames, &project)?;
+            let shows = found.start..found.end();
+            if let Some(frame) = frames.iter().find(|frame| !shows.contains(frame)) {
+                return Err(format!(
+                    "{clip:?} does not show in frame {frame}, only from {} to {}",
+                    shows.start,
+                    shows.end - 1
+                ));
+            }
+            stills(&Arc::new(project), &frames, Some(clip), folder)
+        }
         ["still", frames @ ..] if (1..=STILLS).contains(&frames.len()) => {
             let project = load(folder)?;
-            let frames: Vec<u32> = frames
-                .iter()
-                .map(|f| match f.parse() {
-                    Ok(frame) if frame < project.duration => Ok(frame),
-                    _ => Err(format!(
-                        "{f:?} is not a frame: they go from 0 to {}",
-                        project.duration - 1
-                    )),
-                })
-                .collect::<Result<_, _>>()?;
-            stills(&Arc::new(project), &frames, folder)
+            let frames = numbers(frames, &project)?;
+            stills(&Arc::new(project), &frames, None, folder)
         }
         ["still", ..] => Err(format!("give 1 to {STILLS} frames\n\n{HELP}")),
         _ => Err(HELP.into()),
     }
+}
+
+fn numbers(frames: &[&str], project: &Project) -> Result<Vec<u32>, String> {
+    let number = |f: &&str| match f.parse() {
+        Ok(frame) if frame < project.duration => Ok(frame),
+        _ => Err(format!(
+            "{f:?} is not a frame: they go from 0 to {}",
+            project.duration - 1
+        )),
+    };
+    frames.iter().map(number).collect()
+}
+
+/// Whether a clip's id can be in the name of a file.
+fn is_plain(id: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    (1..=80).contains(&id.len()) && id.chars().all(plain)
 }
 
 fn load(folder: &Path) -> Result<Project, String> {
@@ -103,7 +138,49 @@ pub fn list(problems: &[emotion_library::Problem]) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-fn stills(project: &Arc<Project>, frames: &[u32], folder: &Path) -> Result<String, String> {
+/// The name of a still without its ending, which [`parse_name`] reads.
+fn name(frame: u32, around: Option<&str>) -> String {
+    match around {
+        Some(clip) => format!("still-{frame}-{clip}"),
+        None => format!("still-{frame}"),
+    }
+}
+
+/// The frame of a still, and the clip it is drawn around.
+pub fn parse_name(name: &str) -> Option<(u32, Option<&str>)> {
+    let name = name.strip_prefix("still-")?;
+    let (frame, clip) = match name.split_once('-') {
+        Some((frame, clip)) => (frame, Some(clip)),
+        None => (name, None),
+    };
+    let frame = frame.parse().ok()?;
+    clip.is_none_or(is_plain).then_some((frame, clip))
+}
+
+fn draw(
+    project: &Arc<Project>,
+    files: &Arc<Files>,
+    frame: u32,
+    around: Option<&str>,
+    path: &Path,
+) -> Result<(), String> {
+    let drawn = match around {
+        Some(clip) => emotion_render::close_up(project, files, frame, clip, path),
+        None => emotion_render::still(project.clone(), files, frame, SCALE, path).map(|()| true),
+    };
+    match drawn {
+        Ok(true) => Ok(()),
+        Ok(false) => Err("the clip is outside the picture or hidden".into()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn stills(
+    project: &Arc<Project>,
+    frames: &[u32],
+    around: Option<&str>,
+    folder: &Path,
+) -> Result<String, String> {
     let folder = folder.canonicalize().map_err(|e| e.to_string())?;
     let files = Arc::new(Files {
         assets: folder.join("assets"),
@@ -111,8 +188,8 @@ fn stills(project: &Arc<Project>, frames: &[u32], folder: &Path) -> Result<Strin
     });
     let mut drawn = Vec::new();
     for frame in frames {
-        let path = files.cache.join(format!("still-{frame}.png"));
-        emotion_render::still(project.clone(), &files, *frame, SCALE, &path)
+        let path = files.cache.join(format!("{}.png", name(*frame, around)));
+        draw(project, &files, *frame, around, &path)
             .or_else(|error| match ask_app(&path) {
                 true => Ok(()),
                 false => Err(error),
@@ -147,17 +224,15 @@ pub fn draw_wanted(folder: &Path) {
     };
     let files = cache.flatten().map(|entry| entry.path());
     for wanted in files.filter(|f| f.extension().is_some_and(|e| e == "want")) {
-        let frame = wanted.file_stem().and_then(|name| {
-            let frame = name.to_str()?.strip_prefix("still-")?;
-            frame.parse::<u32>().ok()
-        });
-        if let (Some(frame), Ok(project)) = (frame, load(folder)) {
+        let asked = wanted.file_stem().and_then(|name| name.to_str());
+        let asked = asked.and_then(parse_name);
+        if let (Some((frame, around)), Ok(project)) = (asked, load(folder)) {
             let files = Arc::new(Files {
                 assets: folder.join("assets"),
                 cache: folder.join(".cache"),
             });
             let path = wanted.with_extension("png");
-            let drawn = emotion_render::still(Arc::new(project), &files, frame, SCALE, &path);
+            let drawn = draw(&Arc::new(project), &files, frame, around, &path);
             if let Err(error) = drawn {
                 tracing::warn!(%error, frame, "no still for the agent");
             }
@@ -188,15 +263,34 @@ mod tests {
         let outside = command(&["still", "99999"], &folder).unwrap_err();
         assert!(outside.contains("is not a frame"), "{outside}");
 
+        // Around a clip it is as large as in the video, and shows only that part.
+        let close = command(&["still", "75", "--around", "title"], &folder).unwrap();
+        assert!(close.ends_with("still-75-title.png"), "{close}");
+        let png = std::fs::read(&close).unwrap();
+        let side = |at: usize| u32::from_be_bytes(png[at..at + 4].try_into().unwrap());
+        assert!((600..1920).contains(&side(16)) && (180..540).contains(&side(20)));
+        for (clip, frame, why) in [
+            ("nobody", "75", "there is no clip"),
+            ("title", "299", "does not show in frame 299"),
+            ("title", "x", "is not a frame"),
+        ] {
+            let refused = command(&["still", frame, "--around", clip], &folder).unwrap_err();
+            assert!(refused.contains(why), "{refused}");
+        }
+        assert_eq!(parse_name("still-75-clip-3"), Some((75, Some("clip-3"))));
+        assert_eq!(parse_name("still-75-../../x"), None);
+
         // In a sandbox without a GPU the app draws.
-        let png = folder.join(".cache/still-30.png");
-        std::thread::scope(|scope| {
-            let asked = scope.spawn(|| ask_app(&png));
-            while !asked.is_finished() {
-                draw_wanted(&folder);
-            }
-            assert!(asked.join().unwrap());
-        });
+        for name in ["still-30", "still-30-title"] {
+            let png = folder.join(format!(".cache/{name}.png"));
+            std::thread::scope(|scope| {
+                let asked = scope.spawn(|| ask_app(&png));
+                while !asked.is_finished() {
+                    draw_wanted(&folder);
+                }
+                assert!(asked.join().unwrap());
+            });
+        }
 
         std::fs::write(folder.join("project.json"), "{").unwrap();
         for args in [&["check"][..], &["still", "0"]] {

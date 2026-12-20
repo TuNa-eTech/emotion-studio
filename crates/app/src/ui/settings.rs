@@ -11,7 +11,7 @@ use crate::pages::Page;
 use crate::studio::Studio;
 use crate::theme::Theme;
 
-const KEYS: [(&str, &str); 22] = [
+const KEYS: [(&str, &str); 23] = [
     ("Find a project or run a command", "⌘K"),
     ("New project", "⌘N"),
     ("Import projects from a folder", "⌘O"),
@@ -33,6 +33,7 @@ const KEYS: [(&str, &str); 22] = [
     ("Delete", "⌫"),
     ("Drag without snapping", "Hold ⌥"),
     ("Keep a shape's proportions", "Hold ⇧"),
+    ("Ask the agent about the selection", "A"),
     ("Mention a clip in the chat", "@"),
 ];
 

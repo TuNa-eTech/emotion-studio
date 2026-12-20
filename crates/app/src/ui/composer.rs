@@ -2,15 +2,18 @@
 //! the choice of agent.
 
 use emotion_agent::{About, Agent, Question};
-use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, Tx, col, icon, row, text, text_input};
+use rune::{
+    El, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text, text_input,
+};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
 
 use super::chat::{mono, says};
-use super::icons;
+use super::{icons, picks};
 use crate::chat::{Asking, Found};
 use crate::importer::Then;
+use crate::projects::count;
 use crate::studio::Studio;
 
 const FIELD: &str = "composer";
@@ -18,6 +21,10 @@ const FIELD: &str = "composer";
 const NARROW: f32 = 340.0;
 /// The field grows with what is typed up to here, then it scrolls.
 const TALLEST: f32 = 160.0;
+/// And the list of what is not sent yet up to here.
+const UNSENT: f32 = 180.0;
+/// The field without the elements over it.
+const FIELD_HEIGHT: f32 = 90.0;
 
 pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     let project = s.history.project();
@@ -60,46 +67,120 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             .py(4.0)
             .children(rows)
     });
-    let queue = s.chat.queue.iter().enumerate().map(|(index, words)| {
-        row()
+    let queue = s.chat.queue.iter().enumerate().map(|(index, message)| {
+        let about = message.0.iter().find_map(picks::names);
+        held(about, &message.line(), k)
             .key(format!("queued-{index}"))
-            .w_full()
-            .h(28.0)
-            .pl(12.0)
-            .pr(2.0)
-            .gap(6.0)
-            .radius(10.0)
-            .fill(k.c.pressed)
-            .center_y()
-            .child(small("Up next:", k))
             .child(
-                text(words.lines().next().unwrap_or_default())
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .truncate()
-                    .font(k.ty.small)
-                    .color(k.c.text_base),
-            )
-            .child(
-                IconButton::new(&icons::CLOSE)
-                    .variant(IconButtonVariant::Ghost)
-                    .side(24.0)
-                    .help("Remove this message")
+                remove()
                     .on_press(move |s: &mut Studio| s.unqueue(index))
                     .build(k)
                     .key(format!("unqueue-{index}")),
             )
     });
+    let queued = (!s.chat.queue.is_empty()).then(|| small("Up next", k).px(4.0));
+    let waiting = waiting(s, k);
+    // In a low window these scroll, because the question and the field have to stay in view.
+    let unsent = (queued.is_some() || waiting.is_some()).then(|| {
+        col()
+            .key("unsent")
+            .w_full()
+            .min_h(0.0)
+            .max_h(UNSENT)
+            .shrink_by(20.0)
+            .gap(6.0)
+            .scroll(ScrollSpec::default())
+            .children(queued)
+            .children(queue)
+            .children(waiting)
+    });
     col()
         .key("compose")
         .w_full()
+        .min_h(0.0)
+        .shrink()
         .px(12.0)
         .pb(12.0)
         .gap(8.0)
         .children(asking)
-        .children(queue)
+        .children(unsent)
         .children(suggestions)
-        .child(field(s, width < NARROW, k))
+        .child(field(s, width, k))
+}
+
+/// The requests that are gathered to go together.
+fn waiting(s: &Studio, k: &Kit) -> Option<El> {
+    let requests = &s.chat.chats.waiting;
+    if requests.is_empty() {
+        return None;
+    }
+    let rows = requests.iter().enumerate().map(|(index, request)| {
+        let words = request.words.lines().next().unwrap_or_default();
+        held(picks::names(request), words, k)
+            .key(format!("waiting-{index}"))
+            .child(
+                remove()
+                    .on_press(move |s: &mut Studio| s.remove_waiting(index))
+                    .build(k)
+                    .key(format!("remove-{index}")),
+            )
+    });
+    let send = Button::new(format!("Send {}", count(requests.len() as u64, "request")))
+        .variant(ButtonVariant::Contrast)
+        .control_size(ControlSize::Small)
+        .disabled(!s.chat.takes_messages())
+        .on_press(|s: &mut Studio, tx: &mut Tx| {
+            s.send_waiting();
+            tx.scroll_to_bottom("messages");
+        })
+        .build(k)
+        .key("send-waiting");
+    let head = row()
+        .w_full()
+        .pl(4.0)
+        .center_y()
+        .child(small("To send together", k).grow(1.0))
+        .child(send);
+    Some(
+        col()
+            .key("waiting")
+            .role("group")
+            .label("To send together")
+            .w_full()
+            .gap(6.0)
+            .child(head)
+            .children(rows),
+    )
+}
+
+/// A message that is not sent yet, on one line.
+fn held(about: Option<String>, words: &str, k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(28.0)
+        .min_h(28.0)
+        .pl(12.0)
+        .pr(2.0)
+        .gap(6.0)
+        .radius(10.0)
+        .fill(k.c.pressed)
+        .center_y()
+        .children(about.map(|about| small(about, k).max_w(96.0).truncate()))
+        .child(
+            text(words)
+                .grow(1.0)
+                .min_w(0.0)
+                .truncate()
+                .font(k.ty.small)
+                .color(k.c.text_base),
+        )
+}
+
+fn remove() -> IconButton {
+    IconButton::new(&icons::CLOSE)
+        .variant(IconButtonVariant::Ghost)
+        .side(24.0)
+        .help("Remove this request")
 }
 
 fn boxed(k: &Kit) -> El {
@@ -116,7 +197,8 @@ fn small(words: impl Into<String>, k: &Kit) -> El {
 
 // The field
 
-fn field(s: &Studio, narrow: bool, k: &Kit) -> El {
+fn field(s: &Studio, width: f32, k: &Kit) -> El {
+    let narrow = width < NARROW;
     let chat = &s.chat;
     let answers = s.questions_left();
     let placeholder = match (answers, chat.is_working()) {
@@ -150,8 +232,18 @@ fn field(s: &Studio, narrow: bool, k: &Kit) -> El {
         .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Mention, tx))
         .build(k)
         .key("attach");
-    boxed(k).key("field").radius(16.0).child(input).child(
+    // An answer is about the question, not about what is selected.
+    let about = (!answers).then(|| picks::selected(s, width - 44.0, k));
+    let about = about.flatten().map(|picks| {
+        let space = col().key("about").w_full().min_h(0.0).shrink();
+        let space = space.px(10.0).pt(10.0).scroll(ScrollSpec::default());
+        space.child(picks)
+    });
+    let field = boxed(k).key("field").radius(16.0).children(about);
+    let field = field.min_h(FIELD_HEIGHT).shrink();
+    field.child(input).child(
         row()
+            .key("under-field")
             .w_full()
             .h(40.0)
             .px(6.0)
@@ -226,10 +318,12 @@ fn send(s: &Studio, k: &Kit) -> El {
             .key("stop")
             .radius(14.0);
     }
-    let missing = s.chat.missing().is_some() && !s.chat.is_working();
+    let missing = !s.chat.takes_messages();
+    let waiting = !s.chat.chats.waiting.is_empty() && !s.questions_left();
     let help = match (missing, empty) {
         (true, _) => "This agent isn't ready yet",
         (false, true) => "Type a message first",
+        (false, false) if waiting => "Send all requests (⏎)",
         (false, false) => "Send (⏎)",
     };
     button(&icons::SEND, help)

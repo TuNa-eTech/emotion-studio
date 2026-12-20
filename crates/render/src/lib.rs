@@ -20,7 +20,7 @@ pub use composition::Composition;
 pub use export::{Export, Progress, Quality, export};
 pub use light::make_light;
 pub use pictures::{Picture, clip_pictures, look};
-pub use poster::{poster, still};
+pub use poster::{close_up, poster, still};
 pub use preview::{ClipBox, FrameRender, Frames, PreviewEngine, PreviewFrame, PreviewStats, Shown};
 pub use probe::{Probe, is_picture, probe};
 

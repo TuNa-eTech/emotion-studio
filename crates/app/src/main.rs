@@ -17,6 +17,7 @@ mod page_actions;
 mod pages;
 mod pictures;
 mod projects;
+mod request;
 mod saver;
 mod shelf;
 mod speaker;
