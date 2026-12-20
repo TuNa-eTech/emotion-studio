@@ -11,7 +11,10 @@ pub fn from_project(project: &Project) -> TimelineState {
     for track in project.tracks.iter().rev() {
         // A project may stack clips on one track; the widget refuses that by default.
         timeline.add_track(
-            TimelineTrack::new(track.id.as_str(), track.name.as_str()).allow_overlap(true),
+            TimelineTrack::new(track.id.as_str(), track.name.as_str())
+                .allow_overlap(true)
+                .locked(track.locked)
+                .muted(track.muted),
         );
     }
     for clip in &project.clips {
@@ -31,6 +34,20 @@ pub fn from_project(project: &Project) -> TimelineState {
             .label(clip.label.as_str())
             .tone(tone),
         );
+    }
+    timeline
+}
+
+/// A new mirror of `project` that keeps what the user sees: zoom, scroll, playhead, selection.
+pub fn refresh(old: &TimelineState, project: &Project) -> TimelineState {
+    let mut timeline = from_project(project);
+    timeline.set_viewport_size(old.viewport().viewport_size);
+    timeline.set_px_per_frame(old.px_per_frame());
+    timeline.set_scroll_frame(old.scroll_frame());
+    timeline.set_scroll_y(old.scroll_y());
+    timeline.set_playhead(old.playhead());
+    for clip in old.selected_clips() {
+        timeline.select_clip(clip, true);
     }
     timeline
 }

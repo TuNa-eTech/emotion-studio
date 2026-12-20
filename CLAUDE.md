@@ -39,7 +39,7 @@ cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 
 `.github/workflows/ci.yml` runs on every push:
 
-- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project` and `xtask`.
+- `quick` (Linux): `cargo fmt --check`, `rune pins check`, `cargo deny check`, clippy and tests for `project`, `library` and `xtask`.
 - `macos-check`: clippy and tests for the workspace, plus a UI snapshot artifact.
 - `macos-bundle`: `dist` build, packaged by `rune bundle` (ad-hoc signed unless the `APPLE_SIGN_IDENTITY` secret is set) and uploaded as an artifact for 14 days. Nothing is published: distribution is not decided.
 
@@ -48,16 +48,20 @@ cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
 crates/app      Rune window: header, sidebar, chat, preview, media, timeline
 crates/render   Project -> fframes: PreviewEngine (live) and export (file)
-crates/project  the document: plain serde data, no UI or fframes dependency
+crates/library  projects on disk: a folder each, with project.json, assets/ and .cache/
+crates/project  the document: plain serde data, edits and undo; no UI or fframes dependency
 xtask           `cargo xtask` development tasks; never depends on the crates above
 ```
 
-- `Project` is the source of truth. Rune's `TimelineState` is a mirror built from it. A finished clip drag arrives as `TimelineDragTransaction::Commit`, changes a copy of the project, and the new `Arc<Project>` goes to the preview.
+- `Project` is the source of truth, and every change to it is an `Edit` applied through `History`, which makes it undoable (`Studio::edit`). Rune's `TimelineState` is a mirror built from the project. A finished clip drag arrives as `TimelineDragTransaction::Commit`, becomes an `Edit::Place`, and the new `Arc<Project>` goes to the preview.
+- Documents from disk go through `Library::load`, which checks the version and `Project::check`. Raise `VERSION` in `project` when older code would misread a file.
+- `saver.rs` writes projects and thumbnails on its own thread, half a second after the last edit and when the window closes. Call `Saver::flush` before anything else reads or moves a project's folder.
+- Projects live in `~/Movies/Emotion Studio`; headless runs use a temporary folder. `EMOTION_STUDIO_LIBRARY` and `RUNE_PREFS_DIR` move both, so use them when testing in a real window (`--inspect-socket` with `rune inspect` drives one).
 - fframes videos are compiled Rust types, so `Composition` is one generic `Video` that interprets a `Project` at runtime. Preview and export both use it with the Skia Metal backend, so they show the same picture. New clip content is added to `Content` in `project` and drawn in `composition.rs`.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
 - In `crates/app`, `layout.rs` is a pure function from window size and `Panels` (what the user folded or resized, saved with `rune::prefs`) to zone sizes; folding rules and their tests go there. `theme.rs` has the light and dark colours. `ui/mod.rs` places the zones, one file each in `ui/`; add new files to `patch` in `rune.toml`.
 - UI text is Vietnamese. `docs/ui-plan.md` has the plan for the five zones, phase by phase, and what is done.
-- Keep Rune out of `project` and `render`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
+- Keep Rune out of `project`, `library` and `render`. Rune is young, and this boundary is what makes replacing it (GPUI is the fallback) affordable.
 
 ## Rune
 
@@ -88,7 +92,7 @@ Ask the owner before building on one of these:
 - An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: audio playback, undo, saving projects, importing media, and exporting from the app. The sidebar lists only the open project; the chat and media panels are empty states.
+Not built yet: audio playback, importing media, and exporting from the app. The chat and media panels are empty states. `Split`, `Add`, `Remove`, `SetContent` and `SetTrack` edits exist without UI, and `Project::size` is saved but the preview and export are always 16:9.
 
 ## UI reference: HyperFrames Studio
 

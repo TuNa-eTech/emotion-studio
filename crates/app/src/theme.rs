@@ -1,12 +1,52 @@
 //! Colours and shapes: light paper with white cards, or the same roles in the dark.
 
-use rune::Color;
+use rune::{Color, ColorScheme};
 use rune_kit::{Kit, PaletteFocus, PaletteSeed};
+use serde::{Deserialize, Serialize};
 
 /// Corner radius of a panel.
 pub const CARD_RADIUS: f32 = 20.0;
 /// Behind the picture, in both themes, so nothing competes with the frame.
 pub const STAGE: Color = Color::BLACK;
+
+/// The user's choice in the settings menu.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn is_dark(self, system_dark: bool) -> bool {
+        match self {
+            Self::System => system_dark,
+            Self::Light => false,
+            Self::Dark => true,
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::System => "Giao diện theo hệ thống",
+            Self::Light => "Giao diện sáng",
+            Self::Dark => "Giao diện tối",
+        }
+    }
+}
+
+impl From<Theme> for ColorScheme {
+    fn from(theme: Theme) -> Self {
+        match theme {
+            Theme::System => Self::System,
+            Theme::Light => Self::Light,
+            Theme::Dark => Self::Dark,
+        }
+    }
+}
 
 /// `c.bg_base` is a card, `c.page` the paper around the cards.
 pub fn kit(dark: bool) -> Kit {

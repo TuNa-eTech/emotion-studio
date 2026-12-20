@@ -1,6 +1,8 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
 mod layout;
+mod projects;
+mod saver;
 mod studio;
 mod theme;
 mod timeline;
@@ -28,5 +30,6 @@ fn main() {
         ..AppSpec::new("Emotion Studio", layout::WINDOW, Studio::new, ui::view)
     })
     .titlebar(Titlebar::new(layout::HEADER))
+    .on_close(Studio::close)
     .run();
 }

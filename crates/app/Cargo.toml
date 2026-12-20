@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+emotion-library.workspace = true
 emotion-project.workspace = true
 emotion-render.workspace = true
 rune.workspace = true

@@ -2,13 +2,25 @@
 //!
 //! Times are whole frames at [`Project::fps`]. Positions and sizes are in composition pixels.
 
+use std::collections::HashSet;
+
 use serde::{Deserialize, Serialize};
 
 mod demo;
+mod edit;
+mod history;
+
+pub use edit::{Edit, EditError, Placement};
+pub use history::{Author, History};
+
+/// The document version this code writes. Raise it when older code would misread the file.
+pub const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
+    pub version: u32,
     pub title: String,
+    pub size: Size,
     pub fps: u32,
     pub duration: u32,
     pub background: String,
@@ -17,10 +29,33 @@ pub struct Project {
     pub clips: Vec<Clip>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// The frame's aspect ratio. A closed list, because fframes needs each size at compile time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Size {
+    #[default]
+    #[serde(rename = "16:9")]
+    Landscape,
+    #[serde(rename = "9:16")]
+    Portrait,
+    #[serde(rename = "1:1")]
+    Square,
+    #[serde(rename = "4:5")]
+    Feed,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Track {
     pub id: String,
     pub name: String,
+    /// Its clips are not drawn.
+    #[serde(default)]
+    pub hidden: bool,
+    /// Its clips make no sound.
+    #[serde(default)]
+    pub muted: bool,
+    /// Its clips cannot be edited.
+    #[serde(default)]
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,8 +68,8 @@ pub struct Clip {
     pub content: Content,
     /// Offset at the start and at the end of the clip, interpolated linearly.
     pub motion: [[f32; 2]; 2],
-    /// Frames spent fading in and out.
-    pub fade: u32,
+    /// Frames spent fading in and fading out.
+    pub fade: [u32; 2],
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -69,34 +104,77 @@ pub enum Content {
     },
 }
 
-/// Where a clip moves or is trimmed to.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Placement {
-    pub track: String,
-    pub start: u32,
-    pub duration: u32,
+/// Why a document cannot be used.
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum DocumentError {
+    #[error("version {0} is newer than this app, which reads up to {VERSION}")]
+    Newer(u32),
+    #[error("fps and duration must be at least 1")]
+    Empty,
+    #[error("two tracks or two clips share the id {0:?}")]
+    DuplicateId(String),
+    #[error("clip {clip:?} is on the missing track {track:?}")]
+    MissingTrack { clip: String, track: String },
+    #[error("clip {0:?} has no duration or ends too late")]
+    ClipTimes(String),
 }
 
 impl Project {
-    /// Moves or trims a clip. Returns whether the project changed.
-    pub fn place_clip(&mut self, id: &str, to: Placement) -> bool {
-        if to.duration == 0 || !self.tracks.iter().any(|t| t.id == to.track) {
-            return false;
+    /// An empty ten second project with one track.
+    pub fn new(title: impl Into<String>) -> Self {
+        Self {
+            version: VERSION,
+            title: title.into(),
+            size: Size::default(),
+            fps: 30,
+            duration: 300,
+            background: "#000000".into(),
+            tracks: vec![Track {
+                id: "track-1".into(),
+                name: "Track 1".into(),
+                ..Track::default()
+            }],
+            clips: Vec::new(),
         }
-        let Some(clip) = self.clips.iter_mut().find(|c| c.id == id) else {
-            return false;
-        };
-        if (&clip.track, clip.start, clip.duration) == (&to.track, to.start, to.duration) {
-            return false;
+    }
+
+    /// Checks what the rest of the code relies on. Call it on every document from outside.
+    pub fn check(&self) -> Result<(), DocumentError> {
+        if self.version > VERSION {
+            return Err(DocumentError::Newer(self.version));
         }
-        (clip.track, clip.start, clip.duration) = (to.track, to.start, to.duration);
-        true
+        if self.fps == 0 || self.duration == 0 {
+            return Err(DocumentError::Empty);
+        }
+        let mut tracks = HashSet::new();
+        for track in &self.tracks {
+            if !tracks.insert(track.id.as_str()) {
+                return Err(DocumentError::DuplicateId(track.id.clone()));
+            }
+        }
+        let mut clips = HashSet::new();
+        for clip in &self.clips {
+            if !clips.insert(clip.id.as_str()) {
+                return Err(DocumentError::DuplicateId(clip.id.clone()));
+            }
+            if !tracks.contains(clip.track.as_str()) {
+                return Err(DocumentError::MissingTrack {
+                    clip: clip.id.clone(),
+                    track: clip.track.clone(),
+                });
+            }
+            if clip.duration == 0 || clip.start.checked_add(clip.duration).is_none() {
+                return Err(DocumentError::ClipTimes(clip.id.clone()));
+            }
+        }
+        Ok(())
     }
 
     /// Clips on screen at `frame`, in drawing order.
     pub fn visible_at(&self, frame: u32) -> impl Iterator<Item = &Clip> {
         self.tracks
             .iter()
+            .filter(|track| !track.hidden)
             .flat_map(|track| self.clips.iter().filter(|clip| clip.track == track.id))
             .filter(move |clip| clip.contains(frame))
     }
@@ -120,12 +198,14 @@ impl Clip {
 
     /// Opacity of the clip at `frame`, from its fades.
     pub fn opacity_at(&self, frame: u32) -> f32 {
-        if self.fade == 0 {
-            return 1.0;
-        }
         let local = frame.saturating_sub(self.start);
         let left = self.duration.saturating_sub(local);
-        ((local + 1).min(left) as f32 / self.fade as f32).min(1.0)
+        let ramp = |frames: u32, over: u32| match over {
+            0 => 1.0,
+            _ => (frames as f32 / over as f32).min(1.0),
+        };
+        let [fade_in, fade_out] = self.fade;
+        ramp(local + 1, fade_in).min(ramp(left, fade_out))
     }
 }
 
@@ -144,39 +224,41 @@ mod tests {
     }
 
     #[test]
-    fn placing_a_clip_changes_what_is_visible() {
+    fn a_hidden_track_is_not_drawn() {
         let mut project = Project::demo();
-        let clip = project
-            .clips
-            .iter()
-            .find(|c| c.id == "title")
-            .unwrap()
-            .clone();
-        let to = Placement {
-            track: clip.track.clone(),
-            start: clip.start + 30,
-            duration: 40,
-        };
-        assert!(project.place_clip("title", to.clone()));
-        assert!(!project.visible_at(clip.start).any(|c| c.id == "title"));
-        assert!(project.visible_at(clip.start + 30).any(|c| c.id == "title"));
-        assert!(
-            !project.place_clip("title", to),
-            "the same placement is not a change"
-        );
+        assert!(project.visible_at(75).any(|c| c.track == "titles"));
+        let titles = project.tracks.iter_mut().find(|t| t.id == "titles");
+        titles.unwrap().hidden = true;
+        assert!(!project.visible_at(75).any(|c| c.track == "titles"));
     }
 
     #[test]
-    fn a_placement_on_an_unknown_track_is_refused() {
-        let mut project = Project::demo();
-        let before = project.clone();
-        let to = Placement {
-            track: "nope".into(),
-            start: 0,
-            duration: 10,
+    fn check_accepts_good_documents_and_names_what_is_wrong() {
+        assert_eq!(Project::demo().check(), Ok(()));
+        assert_eq!(Project::new("x").check(), Ok(()));
+
+        let broken = |change: fn(&mut Project)| {
+            let mut project = Project::demo();
+            change(&mut project);
+            project.check().unwrap_err()
         };
-        assert!(!project.place_clip("title", to));
-        assert_eq!(project, before);
+        assert_eq!(
+            broken(|p| p.version = VERSION + 1),
+            DocumentError::Newer(VERSION + 1)
+        );
+        assert_eq!(broken(|p| p.fps = 0), DocumentError::Empty);
+        assert_eq!(
+            broken(|p| p.clips[1].id = "glow".into()),
+            DocumentError::DuplicateId("glow".into())
+        );
+        assert!(matches!(
+            broken(|p| p.clips[0].track = "nope".into()),
+            DocumentError::MissingTrack { .. }
+        ));
+        assert_eq!(
+            broken(|p| p.clips[0].start = u32::MAX),
+            DocumentError::ClipTimes("glow".into())
+        );
     }
 
     #[test]

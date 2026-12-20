@@ -38,8 +38,8 @@ jobs:
       - run: rune pins check
       - name: Licences (no GPL encoders), advisories, sources
         uses: EmbarkStudios/cargo-deny-action@v2
-      - run: cargo clippy -p emotion-project -p xtask --all-targets -- -D warnings
-      - run: cargo test -p emotion-project -p xtask
+      - run: cargo clippy -p emotion-project -p emotion-library -p xtask --all-targets -- -D warnings
+      - run: cargo test -p emotion-project -p emotion-library -p xtask
 
   # The app only builds on macOS so far (Metal backend).
   macos-check:

@@ -525,6 +525,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4c91ae510829160d5cfb19eb4ae7b6e01d44b767ca8f727c6cee936e53cc9ae5"
 
 [[package]]
+name = "emotion-library"
+version = "0.1.0"
+dependencies = [
+ "emotion-project",
+ "objc2-foundation",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "emotion-project"
 version = "0.1.0"
 dependencies = [
@@ -532,6 +544,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
+ "thiserror",
 ]
 
 [[package]]
@@ -547,6 +560,7 @@ dependencies = [
 name = "emotion-studio"
 version = "0.1.0"
 dependencies = [
+ "emotion-library",
  "emotion-project",
  "emotion-render",
  "rune",

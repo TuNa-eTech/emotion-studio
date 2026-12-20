@@ -1,4 +1,4 @@
-use crate::{Clip, Content, Project, Track};
+use crate::{Clip, Content, Project, Size, Track, VERSION};
 
 impl Project {
     /// A ten second composition used by the prototype: gradients, text and 40 moving shapes.
@@ -6,6 +6,7 @@ impl Project {
         let track = |id: &str, name: &str| Track {
             id: id.into(),
             name: name.into(),
+            ..Track::default()
         };
         let clip = |id: &str, track: &str, start: u32, duration: u32, content: Content| Clip {
             id: id.into(),
@@ -15,13 +16,13 @@ impl Project {
             duration,
             content,
             motion: [[0.0; 2]; 2],
-            fade: 12,
+            fade: [12, 12],
         };
 
         let mut clips = vec![
             Clip {
                 motion: [[0.0, 0.0], [700.0, 260.0]],
-                fade: 0,
+                fade: [0, 0],
                 ..clip(
                     "glow",
                     "background",
@@ -83,7 +84,7 @@ impl Project {
                 )
             },
             Clip {
-                fade: 0,
+                fade: [0, 0],
                 ..clip(
                     "counter",
                     "overlay",
@@ -121,7 +122,9 @@ impl Project {
         }));
 
         Project {
+            version: VERSION,
             title: "Demo".into(),
+            size: Size::Landscape,
             fps: 30,
             duration: 300,
             background: "#0b1020".into(),

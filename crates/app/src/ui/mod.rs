@@ -16,7 +16,7 @@ use crate::studio::Studio;
 use crate::theme::{self, CARD_RADIUS};
 
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
-    let k = theme::kit(cx.system_dark());
+    let k = theme::kit(s.theme.is_dark(cx.system_dark()));
     let l = layout(cx.window_size(), &s.panels);
 
     let top = row()

@@ -3,26 +3,40 @@ source: crates/project/tests/document.rs
 expression: "Project::demo()"
 ---
 {
+  "version": 1,
   "title": "Demo",
+  "size": "16:9",
   "fps": 30,
   "duration": 300,
   "background": "#0b1020",
   "tracks": [
     {
       "id": "background",
-      "name": "Background"
+      "name": "Background",
+      "hidden": false,
+      "muted": false,
+      "locked": false
     },
     {
       "id": "shapes",
-      "name": "Shapes"
+      "name": "Shapes",
+      "hidden": false,
+      "muted": false,
+      "locked": false
     },
     {
       "id": "titles",
-      "name": "Titles"
+      "name": "Titles",
+      "hidden": false,
+      "muted": false,
+      "locked": false
     },
     {
       "id": "overlay",
-      "name": "Overlay"
+      "name": "Overlay",
+      "hidden": false,
+      "muted": false,
+      "locked": false
     }
   ],
   "clips": [
@@ -50,7 +64,10 @@ expression: "Project::demo()"
           260.0
         ]
       ],
-      "fade": 0
+      "fade": [
+        0,
+        0
+      ]
     },
     {
       "id": "glow 2",
@@ -76,7 +93,10 @@ expression: "Project::demo()"
           -200.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "title",
@@ -103,7 +123,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "subtitle",
@@ -130,7 +153,10 @@ expression: "Project::demo()"
           -40.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "counter",
@@ -156,7 +182,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 0
+      "fade": [
+        0,
+        0
+      ]
     },
     {
       "id": "tile-0",
@@ -184,7 +213,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-1",
@@ -212,7 +244,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-2",
@@ -240,7 +275,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-3",
@@ -268,7 +306,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-4",
@@ -296,7 +337,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-5",
@@ -324,7 +368,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-6",
@@ -352,7 +399,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-7",
@@ -380,7 +430,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-8",
@@ -408,7 +461,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-9",
@@ -436,7 +492,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-10",
@@ -464,7 +523,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-11",
@@ -492,7 +554,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-12",
@@ -520,7 +585,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-13",
@@ -548,7 +616,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-14",
@@ -576,7 +647,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-15",
@@ -604,7 +678,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-16",
@@ -632,7 +709,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-17",
@@ -660,7 +740,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-18",
@@ -688,7 +771,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-19",
@@ -716,7 +802,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-20",
@@ -744,7 +833,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-21",
@@ -772,7 +864,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-22",
@@ -800,7 +895,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-23",
@@ -828,7 +926,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-24",
@@ -856,7 +957,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-25",
@@ -884,7 +988,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-26",
@@ -912,7 +1019,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-27",
@@ -940,7 +1050,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-28",
@@ -968,7 +1081,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-29",
@@ -996,7 +1112,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-30",
@@ -1024,7 +1143,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-31",
@@ -1052,7 +1174,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-32",
@@ -1080,7 +1205,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-33",
@@ -1108,7 +1236,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-34",
@@ -1136,7 +1267,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-35",
@@ -1164,7 +1298,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-36",
@@ -1192,7 +1329,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-37",
@@ -1220,7 +1360,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-38",
@@ -1248,7 +1391,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     },
     {
       "id": "tile-39",
@@ -1276,7 +1422,10 @@ expression: "Project::demo()"
           0.0
         ]
       ],
-      "fade": 12
+      "fade": [
+        12,
+        12
+      ]
     }
   ]
 }

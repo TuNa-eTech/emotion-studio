@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/project", "crates/render", "crates/app", "xtask"]
+members = ["crates/project", "crates/library", "crates/render", "crates/app", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 emotion-project = { path = "crates/project" }
+emotion-library = { path = "crates/library" }
 emotion-render = { path = "crates/render" }
 
 fframes = { version = "=1.5.0", features = ["compile-time-svgtree"] }
@@ -45,9 +46,13 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
 
+# Moves projects to the Trash. Rune already builds it.
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
 # Tests: snapshots of documents and UI trees, and generated inputs for edit invariants.
 insta = { version = "1", features = ["json"] }
 proptest = "1"
+tempfile = "3"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

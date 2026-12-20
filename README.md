@@ -10,9 +10,13 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Kéo trên thước thời gian để tua.
 - Kéo hoặc cắt clip trên timeline, hình xem trước cập nhật theo.
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
-- Giao diện sáng hoặc tối theo hệ thống.
+- Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
+- Hoàn tác và làm lại từng bước.
+- Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có: âm thanh, hoàn tác, lưu và mở dự án, nhập media, nút xuất video trong app. App luôn mở một dự án mẫu dài 10 giây; panel Chat và Media mới chỉ có khung trống.
+Chưa có: âm thanh, nhập media, nút xuất video trong app. Panel Chat và Media mới chỉ có khung trống, và dự án mới tạo chưa có cách thêm clip.
+
+Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
 ## Cài đặt
 
@@ -40,6 +44,7 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 | --- | --- |
 | `Space` | Phát hoặc dừng |
 | `,` và `.` | Lùi hoặc tiến một khung hình |
+| `⌘Z` và `⇧⌘Z` | Hoàn tác và làm lại |
 
 ## Bản build từ CI
 

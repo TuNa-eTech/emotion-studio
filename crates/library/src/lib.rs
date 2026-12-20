@@ -1,0 +1,309 @@
+//! Projects on disk. Each is a folder:
+//!
+//! ```text
+//! project-1766195000000/
+//!   project.json   the document
+//!   assets/        media the project uses
+//!   .cache/        anything that can be made again, such as the thumbnail
+//! ```
+//!
+//! The folder's name is the project's id and never changes; the title is in the document.
+
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use emotion_project::{DocumentError, Project, VERSION};
+use serde::Deserialize;
+
+const DOCUMENT: &str = "project.json";
+const ASSETS: &str = "assets";
+const CACHE: &str = ".cache";
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("{source} ({path})")]
+    Io { path: PathBuf, source: io::Error },
+    #[error("project.json is broken, {source} ({path})")]
+    Json {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+    #[error(transparent)]
+    Document(#[from] DocumentError),
+    #[error("there is no Trash on this system")]
+    NoTrash,
+}
+
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A project in a list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    pub id: String,
+    /// `None` when the document cannot be read.
+    pub title: Option<String>,
+    pub modified: SystemTime,
+}
+
+/// The part of a document every version has.
+#[derive(Deserialize)]
+struct Head {
+    version: u32,
+    title: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Library {
+    root: PathBuf,
+}
+
+impl Library {
+    /// Opens the library in `root`, creating the folder if needed.
+    pub fn open(root: impl Into<PathBuf>) -> Result<Self> {
+        let root = root.into();
+        fs::create_dir_all(&root).map_err(at(&root))?;
+        Ok(Self { root })
+    }
+
+    pub fn folder(&self, id: &str) -> PathBuf {
+        self.root.join(id)
+    }
+
+    pub fn thumbnail(&self, id: &str) -> PathBuf {
+        self.folder(id).join(CACHE).join("thumbnail.png")
+    }
+
+    /// Every project, the last changed first. Folders without a document are left out.
+    pub fn list(&self) -> Result<Vec<Entry>> {
+        let mut entries = Vec::new();
+        for folder in fs::read_dir(&self.root).map_err(at(&self.root))? {
+            let folder = folder.map_err(at(&self.root))?;
+            let Ok(id) = folder.file_name().into_string() else {
+                continue;
+            };
+            let document = folder.path().join(DOCUMENT);
+            let Ok(modified) = fs::metadata(&document).and_then(|m| m.modified()) else {
+                continue;
+            };
+            let head = fs::read(&document)
+                .ok()
+                .and_then(|json| serde_json::from_slice::<Head>(&json).ok());
+            entries.push(Entry {
+                id,
+                title: head.map(|h| h.title),
+                modified,
+            });
+        }
+        entries.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.id.cmp(&b.id)));
+        Ok(entries)
+    }
+
+    /// Saves `project` as a new one and returns its id.
+    pub fn create(&self, project: &Project) -> Result<String> {
+        let mut number = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let id = loop {
+            let id = format!("project-{number}");
+            match fs::create_dir(self.folder(&id)) {
+                Ok(()) => break id,
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => number += 1,
+                Err(e) => return Err(at(&self.folder(&id))(e)),
+            }
+        };
+        for part in [ASSETS, CACHE] {
+            let path = self.folder(&id).join(part);
+            fs::create_dir_all(&path).map_err(at(&path))?;
+        }
+        self.save(&id, project)?;
+        Ok(id)
+    }
+
+    pub fn load(&self, id: &str) -> Result<Project> {
+        let path = self.folder(id).join(DOCUMENT);
+        let json = fs::read(&path).map_err(at(&path))?;
+        let parse = |source| Error::Json {
+            path: path.clone(),
+            source,
+        };
+        // First, because the rest of a newer document may not parse.
+        let head: Head = serde_json::from_slice(&json).map_err(parse)?;
+        if head.version > VERSION {
+            return Err(DocumentError::Newer(head.version).into());
+        }
+        let project: Project = serde_json::from_slice(&json).map_err(parse)?;
+        project.check()?;
+        Ok(project)
+    }
+
+    /// Replaces the document. A crash leaves the old one or the new one, never half of it.
+    pub fn save(&self, id: &str, project: &Project) -> Result<()> {
+        let path = self.folder(id).join(DOCUMENT);
+        let json = serde_json::to_vec_pretty(project).map_err(|source| Error::Json {
+            path: path.clone(),
+            source,
+        })?;
+        let new = path.with_extension("json.new");
+        let write = || {
+            let mut file = File::create(&new)?;
+            file.write_all(&json)?;
+            file.sync_all()?;
+            fs::rename(&new, &path)
+        };
+        write().map_err(at(&path))
+    }
+
+    /// Copies a project with its media and returns the copy's id.
+    pub fn duplicate(&self, id: &str, title: impl Into<String>) -> Result<String> {
+        let mut project = self.load(id)?;
+        project.title = title.into();
+        let copy = self.create(&project)?;
+        for part in [ASSETS, CACHE] {
+            let from = self.folder(id).join(part);
+            copy_folder(&from, &self.folder(&copy).join(part)).map_err(at(&from))?;
+        }
+        Ok(copy)
+    }
+
+    /// Moves a project to the system's Trash, where the user can get it back.
+    #[cfg(target_os = "macos")]
+    pub fn trash(&self, id: &str) -> Result<()> {
+        use objc2_foundation::{NSFileManager, NSURL};
+
+        let path = self.folder(id);
+        let no_path = || at(&path)(io::ErrorKind::InvalidFilename.into());
+        let url = NSURL::from_directory_path(&path).ok_or_else(no_path)?;
+        NSFileManager::defaultManager()
+            .trashItemAtURL_resultingItemURL_error(&url, None)
+            .map_err(|e| at(&path)(io::Error::other(e.localizedDescription().to_string())))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn trash(&self, _: &str) -> Result<()> {
+        Err(Error::NoTrash)
+    }
+}
+
+fn at(path: &Path) -> impl Fn(io::Error) -> Error {
+    move |source| Error::Io {
+        path: path.to_owned(),
+        source,
+    }
+}
+
+/// Copies files and folders. A missing `from` is an empty one.
+fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+    fs::create_dir_all(to)?;
+    let items = match fs::read_dir(from) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        items => items?,
+    };
+    for item in items {
+        let item = item?;
+        let (from, to) = (item.path(), to.join(item.file_name()));
+        if item.file_type()?.is_dir() {
+            copy_folder(&from, &to)?;
+        } else {
+            fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn library() -> (tempfile::TempDir, Library) {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path().join("projects")).unwrap();
+        (dir, library)
+    }
+
+    #[test]
+    fn a_project_comes_back_as_it_was_saved() {
+        let (_dir, library) = library();
+        let mut project = Project::demo();
+        let id = library.create(&project).unwrap();
+        assert_eq!(library.load(&id).unwrap(), project);
+
+        project.title = "Đổi tên".into();
+        library.save(&id, &project).unwrap();
+        assert_eq!(library.load(&id).unwrap(), project);
+        let mut files: Vec<_> = fs::read_dir(library.folder(&id))
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .collect();
+        files.sort();
+        assert_eq!(files, [".cache", "assets", "project.json"]);
+    }
+
+    #[test]
+    fn projects_made_at_once_get_their_own_folders() {
+        let (_dir, library) = library();
+        let ids: std::collections::HashSet<_> = (0..20)
+            .map(|_| library.create(&Project::new("x")).unwrap())
+            .collect();
+        assert_eq!(ids.len(), 20);
+    }
+
+    #[test]
+    fn the_list_is_newest_first_and_keeps_broken_projects() {
+        let (_dir, library) = library();
+        let ids =
+            ["old", "new", "broken"].map(|title| library.create(&Project::new(title)).unwrap());
+        fs::write(library.folder(&ids[2]).join(DOCUMENT), "{ half").unwrap();
+        for (id, age) in ids.iter().zip([30, 20, 10]) {
+            let file = File::options()
+                .write(true)
+                .open(library.folder(id).join(DOCUMENT))
+                .unwrap();
+            let time = SystemTime::now() - std::time::Duration::from_secs(age);
+            file.set_modified(time).unwrap();
+        }
+        fs::create_dir(library.folder("not a project")).unwrap();
+
+        let list = library.list().unwrap();
+        let titles: Vec<_> = list.iter().map(|e| e.title.as_deref()).collect();
+        assert_eq!(titles, [None, Some("new"), Some("old")]);
+        assert!(matches!(library.load(&ids[2]), Err(Error::Json { .. })));
+    }
+
+    #[test]
+    fn a_document_from_a_newer_app_is_refused_as_such() {
+        let (_dir, library) = library();
+        let id = library.create(&Project::new("x")).unwrap();
+        let json = r#"{"version": 99, "title": "later", "scenes": []}"#;
+        fs::write(library.folder(&id).join(DOCUMENT), json).unwrap();
+        assert!(matches!(
+            library.load(&id),
+            Err(Error::Document(DocumentError::Newer(99)))
+        ));
+    }
+
+    #[test]
+    fn an_invalid_document_is_refused() {
+        let (_dir, library) = library();
+        let mut project = Project::demo();
+        project.clips[0].track = "nope".into();
+        let id = library.create(&project).unwrap();
+        assert!(matches!(library.load(&id), Err(Error::Document(_))));
+    }
+
+    #[test]
+    fn a_copy_has_the_media_and_its_own_title() {
+        let (_dir, library) = library();
+        let id = library.create(&Project::demo()).unwrap();
+        let nested = library.folder(&id).join("assets/b-roll");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("clip.mp4"), "video").unwrap();
+
+        let copy = library.duplicate(&id, "Demo 2").unwrap();
+        let media = library.folder(&copy).join("assets/b-roll/clip.mp4");
+        assert_eq!(fs::read_to_string(media).unwrap(), "video");
+        assert_eq!(library.load(&copy).unwrap().title, "Demo 2");
+        assert_eq!(library.load(&id).unwrap().title, "Demo");
+    }
+}

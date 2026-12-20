@@ -1,6 +1,8 @@
 //! Checks on the saved form of a project and on clip edits, over generated inputs.
 
-use emotion_project::{Placement, Project};
+use std::sync::Arc;
+
+use emotion_project::{Author, Clip, Content, Edit, EditError, History, Placement, Project, Track};
 use proptest::prelude::*;
 
 /// The JSON form is what saved projects will contain. A change to this snapshot breaks old files:
@@ -10,7 +12,158 @@ fn the_demo_project_saves_as_this_json() {
     insta::assert_json_snapshot!(Project::demo());
 }
 
+#[test]
+fn a_locked_track_refuses_edits_to_its_clips() {
+    let mut project = Project::demo();
+    let mut titles = project
+        .tracks
+        .iter()
+        .find(|t| t.id == "titles")
+        .unwrap()
+        .clone();
+    titles.locked = true;
+    project.apply(Edit::SetTrack { track: titles }).unwrap();
+    let before = project.clone();
+    let locked = Err(EditError::Locked("titles".into()));
+    let to = |track: &str| Placement {
+        track: track.into(),
+        start: 0,
+        duration: 10,
+    };
+
+    assert_eq!(
+        project.apply(Edit::Remove {
+            clip: "title".into()
+        }),
+        locked
+    );
+    let out = Edit::Place {
+        clip: "title".into(),
+        to: to("shapes"),
+    };
+    assert_eq!(project.apply(out), locked);
+    let into = Edit::Place {
+        clip: "counter".into(),
+        to: to("titles"),
+    };
+    assert_eq!(project.apply(into), locked);
+    assert_eq!(project, before);
+}
+
+#[test]
+fn a_step_with_a_refused_edit_changes_nothing() {
+    let mut history = History::new(Arc::new(Project::demo()));
+    let edits = [
+        Edit::Remove {
+            clip: "title".into(),
+        },
+        Edit::Remove {
+            clip: "nope".into(),
+        },
+    ];
+    let result = history.edit("remove", Author::You, edits);
+    assert_eq!(result, Err(EditError::NoClip("nope".into())));
+    assert_eq!(**history.project(), Project::demo());
+    assert_eq!(history.next_undo(), None);
+}
+
+/// Any edit, often refused: ids come from a small set that edits add to and remove from.
+fn any_edit() -> impl Strategy<Value = Edit> {
+    let clip = || {
+        prop::sample::select(vec!["title", "counter", "glow", "tile-3", "new-1", "new-2"])
+            .prop_map(String::from)
+    };
+    let track =
+        || prop::sample::select(vec!["titles", "shapes", "overlay", "nope"]).prop_map(String::from);
+    let text = |text: String| Content::Text {
+        x: 0.0,
+        y: 0.0,
+        size: 10.0,
+        fill: "#fff".into(),
+        text,
+    };
+    prop_oneof![
+        "[a-z]{1,6}".prop_map(|title| Edit::Rename { title }),
+        (clip(), track(), 0u32..400, 0u32..200).prop_map(|(clip, track, start, duration)| {
+            Edit::Place {
+                clip,
+                to: Placement {
+                    track,
+                    start,
+                    duration,
+                },
+            }
+        }),
+        (clip(), 0u32..400, clip()).prop_map(|(clip, at, second)| Edit::Split { clip, at, second }),
+        clip().prop_map(|clip| Edit::Remove { clip }),
+        (clip(), track(), 0u32..400, 0u32..200).prop_map(move |(id, track, start, duration)| {
+            Edit::Add {
+                clip: Clip {
+                    id,
+                    track,
+                    start,
+                    duration,
+                    label: "new".into(),
+                    content: text("new".into()),
+                    motion: [[0.0; 2]; 2],
+                    fade: [0, 0],
+                },
+            }
+        }),
+        (clip(), "[a-z]{1,6}").prop_map(move |(clip, t)| Edit::SetContent {
+            clip,
+            content: text(t)
+        }),
+        (track(), any::<[bool; 3]>()).prop_map(|(id, [hidden, muted, locked])| Edit::SetTrack {
+            track: Track {
+                name: id.clone(),
+                id,
+                hidden,
+                muted,
+                locked
+            },
+        }),
+    ]
+}
+
 proptest! {
+    #[test]
+    fn undoing_everything_gives_back_the_first_document(
+        steps in prop::collection::vec(prop::collection::vec(any_edit(), 1..4), 1..30),
+    ) {
+        let first = Arc::new(Project::demo());
+        let mut history = History::new(first.clone());
+        for step in steps {
+            let _ = history.edit("step", Author::You, step);
+            prop_assert_eq!(history.project().check(), Ok(()));
+        }
+        let last = history.project().clone();
+        while history.undo() {}
+        prop_assert_eq!(history.project(), &first);
+        while history.redo() {}
+        prop_assert_eq!(history.project(), &last);
+    }
+
+    #[test]
+    fn a_cut_outside_the_fades_does_not_change_the_picture(at in 27u32..133) {
+        let mut project = Project::demo();
+        let whole = project.clips.iter().find(|c| c.id == "title").unwrap().clone();
+        let cut = Edit::Split { clip: "title".into(), at, second: "title 2".into() };
+        project.apply(cut).unwrap();
+        for frame in whole.start..whole.start + whole.duration {
+            let half = if frame < at { "title" } else { "title 2" };
+            let shown: Vec<_> = project
+                .visible_at(frame)
+                .filter(|c| c.id.starts_with("title"))
+                .collect();
+            prop_assert_eq!(shown.len(), 1);
+            prop_assert_eq!(&shown[0].id, half);
+            prop_assert_eq!(shown[0].opacity_at(frame), whole.opacity_at(frame));
+            let ([x, y], [wx, wy]) = (shown[0].offset_at(frame), whole.offset_at(frame));
+            prop_assert!((x - wx).abs() < 0.01 && (y - wy).abs() < 0.01);
+        }
+    }
+
     #[test]
     fn a_placed_clip_shows_exactly_where_it_was_placed(
         clip in 0..Project::demo().clips.len(),
@@ -21,7 +174,8 @@ proptest! {
         let mut project = Project::demo();
         let id = project.clips[clip].id.clone();
         let track = project.tracks[track].id.clone();
-        project.place_clip(&id, Placement { track: track.clone(), start, duration });
+        let to = Placement { track: track.clone(), start, duration };
+        project.apply(Edit::Place { clip: id.clone(), to }).unwrap();
 
         let placed = project.clips.iter().find(|c| c.id == id).unwrap();
         prop_assert_eq!((&placed.track, placed.start, placed.duration), (&track, start, duration));

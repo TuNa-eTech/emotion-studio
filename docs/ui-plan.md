@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát, timeline cơ bản. Chưa có: nội dung cho sidebar, chat và media, lưu file, undo, âm thanh.
+Hiện có: khung 5 vùng, header, theme sáng và tối, preview 16:9, hàng nút phát, timeline cơ bản. Sidebar, lưu file và undo đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
 
 ## Ý tưởng đáng học
 
@@ -103,17 +103,19 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 
 **Kết quả:** phát 8 giây trong cửa sổ thật, 4 trên 5 lần không rớt khung hình nào; lần đầu rớt 2 trên khoảng 240.
 
-## Giai đoạn 2: dự án, undo và Sidebar (phần 1)
+## Giai đoạn 2: dự án, undo và Sidebar (phần 1) (đã xong)
 
 Đứng trước các phần khác vì timeline, media và chat đều cần dự án lưu được và hoàn tác được.
 
 **Tài liệu (`crates/project`)**
-- Thêm `version`, `size`, `assets`; track thêm `hidden`, `muted`, `locked`.
+- Thêm `version`, `size`; track thêm `hidden`, `muted`, `locked`. `assets` để sang giai đoạn 5, vì chưa có gì dùng nó để biết cần lưu những gì.
+- `fade` tách thành `[vào, ra]`, nếu không thì cắt đôi clip sẽ làm hình mờ đi ở chỗ cắt.
 - Enum `Edit` (đặt, cắt đôi, xóa, thêm clip, đổi track, sửa nội dung…) với một hàm `apply`. Mọi thay đổi đi qua đây, thay cho việc UI gọi thẳng `place_clip`.
 - `History`: undo, redo, nhãn, người sửa (`You` hoặc `Agent`).
 - `proptest`: chuỗi `Edit` bất kỳ rồi undo hết phải về đúng bản đầu.
 
 **Lưu trữ (`crates/library`)**
+- Nằm trong `~/Movies/Emotion Studio`. Tên thư mục không đổi khi đổi tên dự án.
 - Mỗi dự án là một thư mục: `project.json`, `assets/`, `.cache/`. Tự lưu sau khi ngừng sửa, ghi file tạm rồi đổi tên.
 
 **Sidebar**
@@ -121,6 +123,8 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Dùng `Sidebar`, `SidebarRow`, `Menu` có sẵn trong `rune-kit`.
 
 **Xong khi:** tạo, sửa, thoát và mở lại vẫn còn nguyên; ⌘Z và ⇧⌘Z chạy với mọi thao tác kéo.
+
+**Kết quả:** thử trong cửa sổ thật, sửa rồi thoát ngay vẫn lưu kịp. Phát 8 giây ba lần không rớt khung hình nào.
 
 ## Giai đoạn 3: Timeline (phần 5)
 
@@ -165,7 +169,7 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Kéo vào timeline hoặc bấm đúp để thêm tại playhead. File bị mất hiện "Không tìm thấy" kèm nút tìm lại.
 
 **Phần dưới**
-- `Content` thêm `Image`, `Video`, `Audio` với điểm bắt đầu trong file gốc và âm lượng. `library` chép file vào `assets/`, tránh trùng bằng mã băm.
+- `Project` thêm `assets`. `Content` thêm `Image`, `Video`, `Audio` với điểm bắt đầu trong file gốc và âm lượng. `library` chép file vào `assets/`, tránh trùng bằng mã băm.
 - Khi có âm thanh, `PreviewEngine` lấy đồng hồ từ `AudioOutput` thay cho `Instant`, để hình theo tiếng.
 - Tắt tiếng, âm lượng, fade; sóng âm bằng `WaveformBuilder`.
 - Tạo bản nhẹ 540p ở nền khi nhập video, lưu trong `.cache/`, khoảng 90 MB mỗi phút video. Trong lúc chờ, preview dùng file gốc và ô media hiện tiến độ. Việc đầu tiên của giai đoạn là thử tạo bản này bằng chính fframes (`EncoderOptions::gop_size`) để không cần lệnh `ffmpeg`.
