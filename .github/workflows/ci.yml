@@ -28,7 +28,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: quick
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/rune
           key: rune-cli-${{ runner.os }}-${{ hashFiles('.rune-pin.json') }}
@@ -76,7 +76,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: dist
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/rune
           key: rune-cli-${{ runner.os }}-${{ hashFiles('.rune-pin.json') }}
