@@ -1,14 +1,12 @@
 use std::sync::Arc;
 
-use emotion_project::{Clip, Project, Size, Track};
+use emotion_project::{Asset, Clip, Files, Project, Size, Track};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
 
 use crate::composition::with_composition;
-use crate::{Error, gpu, media};
-
-/// Height of a picture in pixels. Its width follows the aspect ratio.
-const HEIGHT: f64 = 72.0;
+use crate::sources::Sources;
+use crate::{Error, gpu};
 
 /// A small picture, as packed RGBA in sRGB.
 pub struct Picture {
@@ -20,11 +18,24 @@ pub struct Picture {
 /// What [`clip_pictures`] draws of a clip: two clips with equal looks get equal pictures.
 pub fn look(clip: &Clip, size: Size, background: &str) -> String {
     let middle = clip.offset_at(clip.start + clip.duration / 2);
-    format!("{size:?} {background} {middle:?} {:?}", clip.content)
+    let mut content = clip.content.clone();
+    content.set_volume(1.0);
+    if clip.content.volume().is_some() {
+        content.set_from(clip.content.from() + clip.duration / 2);
+    }
+    format!("{size:?} {background} {middle:?} {content:?}")
 }
 
-/// Draws each clip alone on `background`, as it is in its middle and without its fades.
-pub fn clip_pictures(size: Size, background: &str, clips: &[Clip]) -> Result<Vec<Picture>, Error> {
+/// Draws each clip alone on `background`, as it is in its middle and without its fades. `height`
+/// is in pixels, and the width follows the aspect ratio.
+pub fn clip_pictures(
+    size: Size,
+    background: &str,
+    height: u32,
+    clips: &[Clip],
+    assets: &[Asset],
+    files: &Arc<Files>,
+) -> Result<Vec<Picture>, Error> {
     if clips.is_empty() {
         return Ok(Vec::new());
     }
@@ -33,14 +44,19 @@ pub fn clip_pictures(size: Size, background: &str, clips: &[Clip]) -> Result<Vec
         id: "all".into(),
         ..Track::default()
     };
-    let shown = clips.iter().zip(0..).map(|(clip, frame)| Clip {
-        id: format!("clip-{frame}"),
-        track: track.id.clone(),
-        start: frame,
-        duration: 1,
-        motion: [clip.offset_at(clip.start + clip.duration / 2); 2],
-        fade: [0, 0],
-        ..clip.clone()
+    let shown = clips.iter().zip(0..).map(|(clip, frame)| {
+        let middle = clip.duration / 2;
+        let mut shown = Clip {
+            id: format!("clip-{frame}"),
+            track: track.id.clone(),
+            start: frame,
+            duration: 1,
+            motion: [clip.offset_at(clip.start + middle); 2],
+            fade: [0, 0],
+            ..clip.clone()
+        };
+        shown.content.set_from(clip.content.from() + middle);
+        shown
     });
     let project = Arc::new(Project {
         size,
@@ -48,19 +64,22 @@ pub fn clip_pictures(size: Size, background: &str, clips: &[Clip]) -> Result<Vec
         duration: clips.len() as u32,
         clips: shown.collect(),
         tracks: vec![track.clone()],
+        assets: assets.to_vec(),
         ..Project::new("pictures")
     });
 
-    let media = media();
+    let scale = f64::from(height) / f64::from(size.pixels()[1]);
+    let mut sources = Sources::new(files);
+    let media = sources.load_pictures(&project).provider(&project);
     let options = RenderOptions {
         media: Some(&media),
         override_fps: Some(project.fps as usize),
-        scale_resolution: HEIGHT / f64::from(size.pixels()[1]),
+        scale_resolution: scale,
         ..Default::default()
     };
     let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
-    with_composition!(project.clone(), video => {
+    with_composition!(project.clone(), &media, scale, video => {
         let mut previewer = Previewer::new(&video, &options)?;
         (0..clips.len())
             .map(|frame| {
@@ -88,7 +107,15 @@ mod tests {
             .filter(|c| ["glow", "title", "subtitle"].contains(&c.id.as_str()))
             .cloned()
             .collect();
-        let pictures = clip_pictures(project.size, &project.background, &clips).unwrap();
+        let pictures = clip_pictures(
+            project.size,
+            &project.background,
+            72,
+            &clips,
+            &[],
+            &Arc::default(),
+        )
+        .unwrap();
         assert_eq!(pictures.len(), 3);
         for picture in &pictures {
             assert_eq!((picture.width, picture.height), (128, 72));
@@ -110,7 +137,8 @@ mod tests {
             clip.content.set_font_size(900.0);
             clip
         });
-        let pictures = clip_pictures(Size::Landscape, "#000", &letters).unwrap();
+        let pictures =
+            clip_pictures(Size::Landscape, "#000", 72, &letters, &[], &Arc::default()).unwrap();
         for (i, a) in pictures.iter().enumerate() {
             for b in &pictures[i + 1..] {
                 assert!(a.rgba != b.rgba);

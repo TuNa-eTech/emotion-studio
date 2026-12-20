@@ -5,7 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use emotion_project::Project;
+use emotion_project::{Files, Project};
 use emotion_render::{Error, Export, Progress, Quality};
 use rune::Waker;
 use serde::{Deserialize, Serialize};
@@ -114,7 +114,7 @@ impl Exporter {
     }
 
     /// Starts writing `project` as it is now; later edits do not change the video.
-    pub fn start(&mut self, project: Arc<Project>, file: PathBuf) {
+    pub fn start(&mut self, project: Arc<Project>, files: Arc<Files>, file: PathBuf) {
         if self.job.is_some() {
             return;
         }
@@ -128,7 +128,7 @@ impl Exporter {
                 let (file, progress) = (file.clone(), progress.clone());
                 let (how, waker) = (self.choice.how(), self.waker.clone());
                 move || {
-                    let done = emotion_render::export(&project, how, &file, &progress);
+                    let done = emotion_render::export(&project, &files, how, &file, &progress);
                     let _ = report.send(done);
                     if let Some(waker) = waker {
                         waker();
@@ -195,6 +195,7 @@ impl Exporter {
                 file,
             },
             Err(Error::Aborted) => End::Cancelled,
+            Err(Error::MissingRequiredMedia(name)) => End::Failed(format!("không tìm thấy {name}")),
             Err(error) => {
                 tracing::warn!(%error, "export failed");
                 End::Failed(error.to_string())
@@ -266,7 +267,7 @@ mod tests {
             ..Project::demo()
         };
         let mut exporter = Exporter::new(Choice::default());
-        exporter.start(Arc::new(project), dir.join("a.mp4"));
+        exporter.start(Arc::new(project), Arc::default(), dir.join("a.mp4"));
         while exporter.status().unwrap().done < 5 {
             std::thread::sleep(Duration::from_millis(5));
         }

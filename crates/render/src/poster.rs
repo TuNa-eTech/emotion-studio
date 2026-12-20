@@ -1,20 +1,22 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use emotion_project::Project;
+use emotion_project::{Files, Project};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
 
 use crate::composition::with_composition;
-use crate::{Error, gpu, media};
+use crate::sources::Sources;
+use crate::{Error, gpu};
 
 /// Size of a poster against the composition: 192 x 108 pixels in 16:9.
 const SCALE: f64 = 0.1;
 
 /// Writes a small PNG that stands for the project in lists: the frame a quarter of the way in,
 /// because the first one is often empty.
-pub fn poster(project: Arc<Project>, output: &Path) -> Result<(), Error> {
-    let media = media();
+pub fn poster(project: Arc<Project>, files: &Arc<Files>, output: &Path) -> Result<(), Error> {
+    let mut sources = Sources::new(files);
+    let media = sources.load_pictures(&project).provider(&project);
     let options = RenderOptions {
         media: Some(&media),
         override_fps: Some(project.fps as usize),
@@ -24,7 +26,7 @@ pub fn poster(project: Arc<Project>, output: &Path) -> Result<(), Error> {
     let frame = project.duration as usize / 4;
     let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
-    with_composition!(project.clone(), video => Previewer::new(&video, &options)?
+    with_composition!(project.clone(), &media, SCALE, video => Previewer::new(&video, &options)?
         .render(frame, &mut renderer)?
         .save_png(output))
 }
@@ -41,7 +43,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let size = |project: Project, width: u8, height: u8| {
             let path = dir.join("poster.png");
-            poster(Arc::new(project), &path).unwrap();
+            poster(Arc::new(project), &Arc::default(), &path).unwrap();
             let png = std::fs::read(&path).unwrap();
             assert_eq!(&png[16..24], &[0, 0, 0, width, 0, 0, 0, height]);
             png.len()

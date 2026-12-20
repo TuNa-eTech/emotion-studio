@@ -1,25 +1,34 @@
+use std::collections::HashSet;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use emotion_project::{Clip, Content, Project};
-use fframes::{AudioMap, Duration, FFramesContext, Frame, Svgr, Transform, Video, svgr};
+use emotion_project::{Clip, Content, Media, Project};
+use fframes::media::{FrameConvertOptions, ResizeVideoFrame};
+use fframes::{
+    AudioMap, Duration, DynamicMediaProvider, FFramesContext, FFramesSyncedVideoFrame, Frame,
+    Rotate, Svgr, Transform, Video, svgr,
+};
 
 use crate::FONT;
+use crate::sound::audio_map;
+use crate::sources::light;
 
 /// Before the id of a clip's group in the picture.
 pub(crate) const CLIP_ID: &str = "clip:";
 
-/// Runs an expression with the composition of a project's size. The sizes are spelled out here
+/// Runs an expression with the composition of a project, its media and a scale. The sizes are spelled out here
 /// once, because fframes needs each of them at compile time.
 macro_rules! with_composition {
-    ($project:expr, $video:ident => $body:expr) => {{
+    ($project:expr, $media:expr, $scale:expr, $video:ident => $body:expr) => {{
         use emotion_project::Size;
         const fn side(size: Size, axis: usize) -> usize {
             size.pixels()[axis] as usize
         }
         macro_rules! of {
             ($size:path) => {{
-                let $video =
-                    $crate::Composition::<{ side($size, 0) }, { side($size, 1) }>::new($project);
+                let $video = $crate::Composition::<{ side($size, 0) }, { side($size, 1) }>::new(
+                    $project, $media, $scale,
+                );
                 $body
             }};
         }
@@ -38,11 +47,44 @@ pub(crate) use with_composition;
 #[derive(Debug)]
 pub struct Composition<const W: usize, const H: usize> {
     project: Arc<Project>,
+    /// Names of the files there are. What is missing shows as a grey box.
+    files: HashSet<String>,
+    /// Size of the output against the composition.
+    scale: f64,
+    /// Draws the light copies of videos where there are some.
+    light: AtomicBool,
 }
 
 impl<const W: usize, const H: usize> Composition<W, H> {
-    pub fn new(project: Arc<Project>) -> Self {
-        Self { project }
+    pub(crate) fn new(project: Arc<Project>, media: &DynamicMediaProvider<'_>, scale: f64) -> Self {
+        let names = media.images.keys().chain(media.videos.keys());
+        Self {
+            project,
+            files: names.cloned().collect(),
+            scale,
+            light: AtomicBool::new(false),
+        }
+    }
+}
+
+/// A composition that can be drawn from light copies.
+pub(crate) trait Lightened: Video {
+    fn set_light(&self, light: bool);
+
+    /// Whether a frame looks rougher with light copies.
+    fn has_light(&self, frame: u32) -> bool;
+}
+
+impl<const W: usize, const H: usize> Lightened for Composition<W, H> {
+    fn set_light(&self, light: bool) {
+        self.light.store(light, Ordering::Relaxed);
+    }
+
+    fn has_light(&self, frame: u32) -> bool {
+        self.project.visible_at(frame).any(|clip| {
+            let asset = clip.content.asset();
+            asset.is_some_and(|asset| self.files.contains(&light(asset)))
+        })
     }
 }
 
@@ -57,15 +99,16 @@ impl<const W: usize, const H: usize> Video for Composition<W, H> {
     }
 
     fn audio(&self) -> AudioMap<'_> {
-        AudioMap::none()
+        audio_map(&self.project)
     }
 
-    fn render_frame<'a>(&'a self, frame: Frame, _: &FFramesContext<'a, '_>) -> Svgr<'a> {
+    fn render_frame<'a>(&'a self, frame: Frame, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
         let index = frame.index as u32;
         let clips: Svgr<'a> = self
             .project
             .visible_at(index)
-            .map(|clip| draw_clip(clip, index))
+            .filter(|clip| clip.content.is_drawn())
+            .map(|clip| self.draw_clip(clip, &frame, ctx))
             .collect();
         svgr!(
             <svg xmlns="http://www.w3.org/2000/svg" viewBox={format!("0 0 {W} {H}")} width={W} height={H}>
@@ -76,18 +119,147 @@ impl<const W: usize, const H: usize> Video for Composition<W, H> {
     }
 }
 
-fn draw_clip(clip: &Clip, frame: u32) -> Svgr<'_> {
-    let [dx, dy] = clip.offset_at(frame);
-    let content = draw_content(clip, frame);
+impl<const W: usize, const H: usize> Composition<W, H> {
+    fn draw_clip<'a>(
+        &'a self,
+        clip: &'a Clip,
+        frame: &Frame,
+        ctx: &FFramesContext<'a, '_>,
+    ) -> Svgr<'a> {
+        let index = frame.index as u32;
+        let [dx, dy] = clip.offset_at(index);
+        let content = match &clip.content {
+            Content::Image {
+                asset,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let size = [*x, *y, *width, *height];
+                let picture = self.files.contains(asset).then(|| ctx.get_image(asset));
+                match picture.flatten() {
+                    Some(picture) => placed(picture.href(), size, 0),
+                    None => missing(size),
+                }
+            }
+            Content::Video {
+                asset,
+                x,
+                y,
+                width,
+                height,
+                from,
+                ..
+            } => {
+                let size = [*x, *y, *width, *height];
+                self.draw_video(clip, asset, size, *from, frame, ctx)
+            }
+            _ => draw_shape(clip, index),
+        };
+        svgr!(
+            <g id={format!("{CLIP_ID}{}", clip.id)} transform={Transform::translate(dx, dy)}
+               opacity={clip.opacity_at(index)}>
+                {content}
+            </g>
+        )
+    }
+
+    fn draw_video<'a>(
+        &self,
+        clip: &Clip,
+        asset: &str,
+        size: [f32; 4],
+        from: u32,
+        frame: &Frame,
+        ctx: &FFramesContext<'a, '_>,
+    ) -> Svgr<'a> {
+        let fps = frame.fps as f64;
+        let start = f64::from(from) / fps;
+        let copy = light(asset);
+        let picture = if self.light.load(Ordering::Relaxed) && self.files.contains(&copy) {
+            // All parts share a decoder: in this file jumps cost nothing.
+            let at = start + f64::from(frame.index as u32 - clip.start) / fps;
+            let picture = frame.video_frame_at(ctx, &copy, at, None);
+            picture.map(|p| placed(p.into_image().href(), size, 0))
+        } else if self.files.contains(asset) {
+            let playing =
+                fframes::Clip::new(asset, start..).at((f64::from(clip.start) / fps) as f32);
+            let turn = match self.project.asset(asset).map(|a| a.media) {
+                Some(Media::Video { turn, .. }) => turn,
+                _ => 0,
+            };
+            let picture = playing.frame(frame, ctx);
+            picture.and_then(|p| turned(&*p, size, turn, self.scale))
+        } else {
+            return missing(size);
+        };
+        // Nothing past the end of the file.
+        picture.unwrap_or_else(|| svgr!(<g></g>))
+    }
+}
+
+/// A video frame in a box, turned clockwise, with no more pixels than the output shows.
+pub(crate) fn turned<'a, 'm>(
+    frame: &impl FFramesSyncedVideoFrame<'m>,
+    size: [f32; 4],
+    turn: u32,
+    scale: f64,
+) -> Option<Svgr<'a>> {
+    let [_, _, width, height] = size;
+    let (across, down) = match turn % 180 {
+        0 => (width, height),
+        _ => (height, width),
+    };
+    let pixels = |side: f32, stored: u32| {
+        let shown = (f64::from(side) * scale).ceil() as u32;
+        shown.clamp(2, stored.max(2))
+    };
+    let resize = ResizeVideoFrame {
+        width: pixels(across, frame.width()),
+        height: pixels(down, frame.height()),
+    };
+    let picture = frame.into_resized_image(&FrameConvertOptions { resize })?;
+    Some(placed(picture.href(), size, turn))
+}
+
+/// Pixels stretched over a box, after turning them clockwise.
+fn placed<'a>(
+    pixels: Arc<fframes::usvgr::PreloadedImageData>,
+    [x, y, width, height]: [f32; 4],
+    turn: u32,
+) -> Svgr<'a> {
+    let (across, down) = match turn % 180 {
+        0 => (width, height),
+        _ => (height, width),
+    };
+    let middle = (x + width / 2.0, y + height / 2.0);
+    let about = Transform::rotate(Rotate {
+        angle: f64::from(turn),
+        origin: Some((f64::from(middle.0), f64::from(middle.1))),
+    });
     svgr!(
-        <g id={format!("{CLIP_ID}{}", clip.id)} transform={Transform::translate(dx, dy)}
-           opacity={clip.opacity_at(frame)}>
-            {content}
+        <image href={pixels} x={middle.0 - across / 2.0} y={middle.1 - down / 2.0}
+               width={across} height={down} preserveAspectRatio="none" transform={about} />
+    )
+}
+
+/// Stands for a file that is gone.
+fn missing<'a>([x, y, width, height]: [f32; 4]) -> Svgr<'a> {
+    let side = width.min(height) * 0.16;
+    let (cx, cy) = (x + width / 2.0, y + height / 2.0);
+    svgr!(
+        <g>
+            <rect x={x} y={y} width={width} height={height} fill="#3f3f46" />
+            <text x={cx} y={cy + side / 3.0} font-family={FONT} font-size={side} font-weight="500"
+                  fill="#d4d4d8" text-anchor="middle">
+                {"Thiếu file"}
+            </text>
         </g>
     )
 }
 
-fn draw_content(clip: &Clip, frame: u32) -> Svgr<'_> {
+fn draw_shape(clip: &Clip, frame: u32) -> Svgr<'_> {
     match &clip.content {
         Content::Rect {
             x,
@@ -137,5 +309,8 @@ fn draw_content(clip: &Clip, frame: u32) -> Svgr<'_> {
                 {format!("frame {frame}")}
             </text>
         ),
+        Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => {
+            svgr!(<g></g>)
+        }
     }
 }

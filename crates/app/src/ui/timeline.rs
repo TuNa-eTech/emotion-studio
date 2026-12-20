@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use emotion_project::{Clip, Project, Track};
+use emotion_project::{Clip, Project, Spot, Track};
 use rune::{
     Color, Cursor, Drag, El, GesturePhase, Icon, Key, Phase, PointerEvent, PopupItem, PopupMenu,
     Shape, TextStyle, Tx, col, el, row, text, text_input,
@@ -12,6 +12,7 @@ use rune_kit::{IconButton, IconButtonVariant, Kit, glyphs};
 
 use super::{card, icons, panel_head, toolbar};
 use crate::layout::{PANEL_HEAD, Panel, Zone};
+use crate::media::loudest;
 use crate::studio::Studio;
 use crate::theme::STAGE;
 use crate::timeline::{Camera, NARROWEST, TRACK, Tool, handle, timecode};
@@ -23,15 +24,19 @@ const PAD: f32 = 4.0;
 /// Height of a clip's name band.
 const BAND: f32 = 16.0;
 const CLIP: f32 = TRACK - 2.0 * PAD;
+/// Width of a bar of a waveform with the space after it.
+const WAVE: f32 = 3.0;
 /// How far the pointer goes before a press becomes a drag.
 const CLICK: f32 = 3.0;
 
-pub fn view(s: &Studio, width: f32, zone: Zone, k: &Kit) -> El {
+/// `origin` is the panel's top left corner in the window.
+pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], k: &Kit) -> El {
     let card = card("timeline-panel", k)
         .label("Timeline")
         .w(width)
         .h(zone.size);
     if !zone.open {
+        s.timeline.fold();
         return card.child(panel_head(Panel::Timeline, "Timeline", false, k));
     }
     let project = s.history.project();
@@ -39,7 +44,8 @@ pub fn view(s: &Studio, width: f32, zone: Zone, k: &Kit) -> El {
         (width - HEADER).max(1.0),
         (zone.size - PANEL_HEAD - RULER).max(1.0),
     ];
-    let camera = s.timeline.measure(size, project);
+    let origin = [origin[0] + HEADER, origin[1] + PANEL_HEAD + RULER];
+    let camera = s.timeline.measure(origin, size, project);
     card.child(toolbar::view(s, width, k)).child(
         row()
             .key("timeline")
@@ -322,9 +328,9 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
 
     let draw = |clip: &Clip| {
         let to = placed.and_then(|p| p.get(&clip.id));
-        let (track, start, duration) = match to {
-            Some(to) => (&to.track, to.start, to.duration),
-            None => (&clip.track, clip.start, clip.duration),
+        let (track, start, duration, from) = match to {
+            Some(to) => (&to.track, to.start, to.duration, to.from),
+            None => (&clip.track, clip.start, clip.duration, clip.content.from()),
         };
         let (row, track) = *tracks.get(track.as_str())?;
         let (left, top) = (camera.x(start), camera.y(row) + PAD);
@@ -332,7 +338,7 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
         // A line of background between clips that touch.
         let length = (length - 1.0).max(NARROWEST);
         let seen = left < width && left + length > 0.0 && top < height && top + CLIP > 0.0;
-        seen.then(|| draw_clip(s, clip, track, [left, top, length], width, k))
+        seen.then(|| draw_clip(s, clip, track, [left, top, length], from, camera, k))
     };
     // What is dragged is drawn over everything else.
     let held = |clip: &&Clip| placed.is_some_and(|p| p.contains_key(&clip.id));
@@ -373,6 +379,36 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
         .children(dragged)
         .children(snapped)
         .children(marquee)
+        .children(landing(s, project, camera, k))
+}
+
+/// Where the tile or the files being dragged would go.
+fn landing(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> Option<El> {
+    let landing = s.media.landing.as_ref()?;
+    let x = camera.x(landing.start);
+    let width = (camera.x(landing.start + landing.duration) - x).max(3.0);
+    let rows = project.tracks.len();
+    let (y, height) = match &landing.spot {
+        Spot::On(track) => {
+            let index = project.tracks.iter().position(|t| t.id == *track)?;
+            (camera.y(rows - 1 - index) + PAD, CLIP)
+        }
+        // Between two tracks, where the new one comes.
+        Spot::New(at) => (camera.y(rows - at.min(&rows)) - 3.0, 6.0),
+    };
+    let mut shape = Shape::new();
+    if let Some(frame) = landing.snapped {
+        let at = camera.x(frame) - 1.0;
+        shape = shape.rect([at, 0.0, 2.0, camera.size[1]], k.c.icon_accent);
+    }
+    let body = [x, y, width, height];
+    shape = shape.rounded_rect(body, 6.0_f32.min(height / 2.0), k.c.icon_accent.alpha(0.55));
+    Some(
+        el().key("landing")
+            .absolute(0.0, 0.0)
+            .size(camera.size[0], camera.size[1])
+            .shape(shape),
+    )
 }
 
 fn draw_clip(
@@ -380,10 +416,12 @@ fn draw_clip(
     clip: &Clip,
     track: &Track,
     [left, top, width]: [f32; 3],
-    lane: f32,
+    from: u32,
+    camera: Camera,
     k: &Kit,
 ) -> El {
     let key = clip.id.as_str();
+    let lane = camera.size[0];
     // Below the band, in the shape of the video.
     let [across, down] = s.history.project().size.pixels().map(|side| side as f32);
     let picture_width = (CLIP - BAND) * across / down;
@@ -406,7 +444,8 @@ fn draw_clip(
         .radius(8.0_f32.min(width / 2.0))
         .clip_rounded(8.0_f32.min(width / 2.0))
         .fill(STAGE)
-        .children(strip.into_iter().flatten());
+        .children(strip.into_iter().flatten())
+        .children(sound(s, clip, track, [left, width], from, camera));
     if width > 28.0 {
         // The name stays in view while the clip is scrolled past the left edge. The clip cuts it
         // off: `truncate` would lay the text out again at every zoom step.
@@ -439,6 +478,72 @@ fn draw_clip(
         drawn = drawn.child(edge(0.0)).child(edge(width - grip));
     }
     drawn
+}
+
+/// The waveform of what a clip plays, and its fades. Only what is in view.
+fn sound(
+    s: &Studio,
+    clip: &Clip,
+    track: &Track,
+    [left, width]: [f32; 2],
+    from: u32,
+    camera: Camera,
+) -> Option<El> {
+    // While a slider moves, the clip is as it would become.
+    let clip = s
+        .mixing_draft
+        .as_ref()
+        .filter(|c| c.id == clip.id)
+        .unwrap_or(clip);
+    let (first, last) = ((-left).max(0.0), width.min(camera.size[0] - left));
+    let mut shape = Shape::new();
+    let mut empty = true;
+    let peaks = clip.content.asset().and_then(|a| s.media.peaks(a));
+    if let Some((peaks, volume)) = peaks.zip(clip.content.volume()) {
+        // Under the pictures of a video, the whole height of a sound.
+        let height = match clip.content.is_drawn() {
+            true => 12.0,
+            false => CLIP - BAND - 4.0,
+        };
+        let floor = CLIP - 2.0;
+        if clip.content.is_drawn() {
+            let behind = [first, floor - height - 1.0, last - first, height + 3.0];
+            shape = shape.rect(behind, Color::BLACK.alpha(0.55));
+        }
+        let color = match track.muted || volume == 0.0 {
+            true => Color::WHITE.alpha(0.25),
+            false => icons::wave(),
+        };
+        let fps = f64::from(s.history.project().fps);
+        let second = |x: f32| (f64::from(from) + f64::from(x) / camera.zoom) / fps;
+        // Bars stay on the same part of the file as the clip scrolls.
+        let mut x = (first / WAVE).floor() * WAVE;
+        while x < last {
+            // The root lets quiet parts be seen next to loud ones.
+            let loud = loudest(peaks, second(x), second(x + WAVE)) * volume.max(0.05);
+            let tall = (loud.min(1.0).sqrt() * height).max(1.0);
+            shape = shape.rect([x, floor - tall, WAVE - 1.0, tall], color);
+            x += WAVE;
+        }
+        empty = false;
+    }
+    let [fade_in, fade_out] = clip.fade.map(|f| (f64::from(f) * camera.zoom) as f32);
+    for (edge, inner, fade) in [
+        (0.0, fade_in.min(width), fade_in),
+        (width, (width - fade_out).max(0.0), fade_out),
+    ] {
+        if fade > 0.0 {
+            let corner = [[edge, BAND], [inner, BAND], [edge, CLIP]];
+            shape = shape.fill(corner, Color::BLACK.alpha(0.5));
+            empty = false;
+        }
+    }
+    let drawn = el()
+        .key(format!("{}-sound", clip.id))
+        .absolute(0.0, 0.0)
+        .size(width, CLIP)
+        .shape(shape);
+    (!empty).then_some(drawn)
 }
 
 fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {

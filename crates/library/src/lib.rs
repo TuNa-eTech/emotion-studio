@@ -10,12 +10,13 @@
 //! The folder's name is the project's id and never changes; the title is in the document.
 
 use std::fs::{self, File};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use emotion_project::{DocumentError, Project, VERSION};
+use emotion_project::{DocumentError, Files, Project, VERSION};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 
 const DOCUMENT: &str = "project.json";
 const ASSETS: &str = "assets";
@@ -54,6 +55,13 @@ struct Head {
     title: String,
 }
 
+/// A file in a project's assets folder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Imported {
+    pub id: String,
+    pub file: String,
+}
+
 #[derive(Clone, Debug)]
 pub struct Library {
     root: PathBuf,
@@ -69,6 +77,13 @@ impl Library {
 
     pub fn folder(&self, id: &str) -> PathBuf {
         self.root.join(id)
+    }
+
+    pub fn files(&self, id: &str) -> Files {
+        Files {
+            assets: self.folder(id).join(ASSETS),
+            cache: self.folder(id).join(CACHE),
+        }
     }
 
     pub fn thumbnail(&self, id: &str) -> PathBuf {
@@ -133,8 +148,10 @@ impl Library {
         if head.version > VERSION {
             return Err(DocumentError::Newer(head.version).into());
         }
-        let project: Project = serde_json::from_slice(&json).map_err(parse)?;
+        let mut project: Project = serde_json::from_slice(&json).map_err(parse)?;
         project.check()?;
+        // So far every older version reads as it is.
+        project.version = VERSION;
         Ok(project)
     }
 
@@ -167,6 +184,44 @@ impl Library {
         Ok(copy)
     }
 
+    /// Copies a file into a project's assets, unless the same content is already there. It is named
+    /// after the content: the name without its extension is the id for the document.
+    pub fn import(&self, id: &str, source: &Path) -> Result<Imported> {
+        let content = fingerprint(source).map_err(at(source))?;
+        let extension = source.extension().and_then(|e| e.to_str());
+        let file = match extension {
+            Some(extension) => format!("{content}.{}", extension.to_lowercase()),
+            None => content.clone(),
+        };
+        self.keep(id, &file, source)?;
+        Ok(Imported { id: content, file })
+    }
+
+    /// Puts an imported file that is gone back, from a copy somewhere else. Returns false, and
+    /// does nothing, if `source` has other content.
+    pub fn restore(&self, id: &str, imported: &Imported, source: &Path) -> Result<bool> {
+        let same = fingerprint(source).map_err(at(source))? == imported.id;
+        if same {
+            self.keep(id, &imported.file, source)?;
+        }
+        Ok(same)
+    }
+
+    fn keep(&self, id: &str, file: &str, source: &Path) -> Result<()> {
+        let folder = self.folder(id).join(ASSETS);
+        fs::create_dir_all(&folder).map_err(at(&folder))?;
+        let path = folder.join(file);
+        if !path.exists() {
+            let part = folder.join(format!(".{file}.part"));
+            let copied = fs::copy(source, &part).and_then(|_| fs::rename(&part, &path));
+            if let Err(error) = copied {
+                let _ = fs::remove_file(&part);
+                return Err(at(source)(error));
+            }
+        }
+        Ok(())
+    }
+
     /// Moves a project to the system's Trash, where the user can get it back.
     #[cfg(target_os = "macos")]
     pub fn trash(&self, id: &str) -> Result<()> {
@@ -191,6 +246,21 @@ fn at(path: &Path) -> impl Fn(io::Error) -> Error {
         path: path.to_owned(),
         source,
     }
+}
+
+/// Tells files apart by what is in them.
+fn fingerprint(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Sha256::new();
+    let mut part = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut part)? {
+            0 => break,
+            read => hash.update(&part[..read]),
+        }
+    }
+    let bytes = hash.finalize();
+    Ok(bytes[..8].iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Copies files and folders. A missing `from` is an empty one.
@@ -305,5 +375,51 @@ mod tests {
         assert_eq!(fs::read_to_string(media).unwrap(), "video");
         assert_eq!(library.load(&copy).unwrap().title, "Demo 2");
         assert_eq!(library.load(&id).unwrap().title, "Demo");
+    }
+
+    #[test]
+    fn the_same_file_is_imported_once_whatever_its_name() {
+        let (dir, library) = library();
+        let id = library.create(&Project::new("x")).unwrap();
+        let write = |name: &str, content: &str| {
+            let path = dir.path().join(name);
+            fs::write(&path, content).unwrap();
+            path
+        };
+        let first = library.import(&id, &write("Ảnh 1.PNG", "one")).unwrap();
+        let again = library.import(&id, &write("copy.png", "one")).unwrap();
+        let other = library.import(&id, &write("Ảnh 2.png", "two")).unwrap();
+        assert_eq!(first, again);
+        assert_ne!(first.id, other.id);
+        assert_eq!(first.file, format!("{}.png", first.id));
+        let assets = library.files(&id).assets;
+        assert_eq!(fs::read_dir(&assets).unwrap().count(), 2);
+        assert_eq!(fs::read_to_string(assets.join(&first.file)).unwrap(), "one");
+        assert!(library.import(&id, &dir.path().join("gone.png")).is_err());
+
+        // Only the same content can take the place of a file that is gone.
+        fs::remove_file(assets.join(&first.file)).unwrap();
+        let wrong = library.restore(&id, &first, &write("a.png", "three"));
+        assert!(!wrong.unwrap());
+        assert_eq!(fs::read_dir(&assets).unwrap().count(), 1);
+        assert!(
+            library
+                .restore(&id, &first, &write("b.png", "one"))
+                .unwrap()
+        );
+        assert_eq!(fs::read_to_string(assets.join(first.file)).unwrap(), "one");
+    }
+
+    #[test]
+    fn a_document_from_the_first_version_still_opens() {
+        let (_dir, library) = library();
+        let id = library.create(&Project::demo()).unwrap();
+        let path = library.folder(&id).join(DOCUMENT);
+        let mut json: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        json["version"] = 1.into();
+        json.as_object_mut().unwrap().remove("assets");
+        fs::write(&path, json.to_string()).unwrap();
+        assert_eq!(library.load(&id).unwrap(), Project::demo());
     }
 }

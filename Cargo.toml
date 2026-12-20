@@ -46,6 +46,12 @@ anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "fmt", "ansi", "env-filter"] }
 
+# Reads pictures. The same version and features as in fframes.
+image = "0.25"
+
+# Names imported files after their content.
+sha2 = "0.10"
+
 # Moves projects to the Trash. Rune already builds it.
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
 

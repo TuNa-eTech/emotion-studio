@@ -7,17 +7,20 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 mod arrange;
+mod asset;
 mod content;
 mod demo;
 mod edit;
 mod history;
 
-pub use arrange::Gesture;
+pub use arrange::{Gesture, Spot};
+pub use asset::{Asset, Files, Media};
 pub use edit::{Edit, EditError, Placement};
 pub use history::{Author, History};
 
 /// The document version this code writes. Raise it when older code would misread the file.
-pub const VERSION: u32 = 1;
+/// 2 added assets.
+pub const VERSION: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -31,6 +34,8 @@ pub struct Project {
     /// Bottom to top: later tracks draw over earlier ones.
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
 }
 
 /// The frame's aspect ratio. A closed list, because fframes needs each size at compile time.
@@ -72,7 +77,7 @@ pub struct Clip {
     pub content: Content,
     /// Offset at the start and at the end of the clip, interpolated linearly.
     pub motion: [[f32; 2]; 2],
-    /// Frames spent fading in and fading out.
+    /// Frames spent fading in and fading out, picture and sound.
     pub fade: [u32; 2],
 }
 
@@ -106,6 +111,29 @@ pub enum Content {
         size: f32,
         fill: String,
     },
+    Image {
+        asset: String,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+    },
+    Video {
+        asset: String,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        /// Frames of the file before the first one shown.
+        from: u32,
+        /// 1 is the file's own.
+        volume: f32,
+    },
+    Audio {
+        asset: String,
+        from: u32,
+        volume: f32,
+    },
 }
 
 /// Why a document cannot be used.
@@ -115,10 +143,14 @@ pub enum DocumentError {
     Newer(u32),
     #[error("fps and duration must be at least 1")]
     Empty,
-    #[error("two tracks or two clips share the id {0:?}")]
+    #[error("two tracks, clips or assets share the id {0:?}")]
     DuplicateId(String),
     #[error("clip {clip:?} is on the missing track {track:?}")]
     MissingTrack { clip: String, track: String },
+    #[error("clip {clip:?} uses the missing asset {asset:?}")]
+    MissingAsset { clip: String, asset: String },
+    #[error("{0:?} is not the name of a file in the project's folder")]
+    BadFile(String),
     #[error("clip {0:?} has no duration or ends too late")]
     ClipTimes(String),
 }
@@ -139,6 +171,7 @@ impl Project {
                 ..Track::default()
             }],
             clips: Vec::new(),
+            assets: Vec::new(),
         }
     }
 
@@ -156,6 +189,18 @@ impl Project {
                 return Err(DocumentError::DuplicateId(track.id.clone()));
             }
         }
+        let mut assets = HashSet::new();
+        for asset in &self.assets {
+            if !assets.insert(asset.id.as_str()) {
+                return Err(DocumentError::DuplicateId(asset.id.clone()));
+            }
+            // The id names files in the cache.
+            for name in [&asset.file, &asset.id] {
+                if !asset::is_plain(name) {
+                    return Err(DocumentError::BadFile(name.clone()));
+                }
+            }
+        }
         let mut clips = HashSet::new();
         for clip in &self.clips {
             if !clips.insert(clip.id.as_str()) {
@@ -165,6 +210,12 @@ impl Project {
                 return Err(DocumentError::MissingTrack {
                     clip: clip.id.clone(),
                     track: clip.track.clone(),
+                });
+            }
+            if let Some(asset) = clip.content.asset().filter(|a| !assets.contains(a)) {
+                return Err(DocumentError::MissingAsset {
+                    clip: clip.id.clone(),
+                    asset: asset.into(),
                 });
             }
             if clip.duration == 0 || clip.start.checked_add(clip.duration).is_none() {

@@ -1,0 +1,200 @@
+//! Files a project uses: pictures, videos and sounds in its folder.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Clip, Content, Project};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Asset {
+    /// Made from the file's content, so the same file is never there twice.
+    pub id: String,
+    /// The file's name when it was imported.
+    pub name: String,
+    /// The file's name in the project's `assets` folder.
+    pub file: String,
+    pub media: Media,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Media {
+    Image {
+        width: u32,
+        height: u32,
+    },
+    /// The size is that of the upright picture.
+    Video {
+        width: u32,
+        height: u32,
+        /// Degrees to turn the stored picture clockwise: phones store portrait videos sideways.
+        turn: u32,
+        /// Length in frames of the project.
+        frames: u32,
+        sound: bool,
+    },
+    Audio {
+        frames: u32,
+    },
+}
+
+impl Media {
+    /// Length in frames of the project. An image has none.
+    pub fn frames(self) -> Option<u32> {
+        match self {
+            Self::Image { .. } => None,
+            Self::Video { frames, .. } | Self::Audio { frames } => Some(frames),
+        }
+    }
+
+    pub fn size(self) -> Option<[u32; 2]> {
+        match self {
+            Self::Image { width, height } | Self::Video { width, height, .. } => {
+                Some([width, height])
+            }
+            Self::Audio { .. } => None,
+        }
+    }
+
+    pub fn has_sound(self) -> bool {
+        matches!(self, Self::Audio { .. } | Self::Video { sound: true, .. })
+    }
+}
+
+impl Asset {
+    /// Content that shows the asset as large as fits in a frame, or plays it.
+    pub fn content(&self, frame: [u32; 2]) -> Content {
+        let asset = self.id.clone();
+        let [x, y, width, height] = match self.media.size() {
+            Some(size) => fit(size, frame),
+            None => [0.0; 4],
+        };
+        match self.media {
+            Media::Image { .. } => Content::Image {
+                asset,
+                x,
+                y,
+                width,
+                height,
+            },
+            Media::Video { .. } => Content::Video {
+                asset,
+                x,
+                y,
+                width,
+                height,
+                from: 0,
+                volume: 1.0,
+            },
+            Media::Audio { .. } => Content::Audio {
+                asset,
+                from: 0,
+                volume: 1.0,
+            },
+        }
+    }
+}
+
+/// Left, top, width and height of the largest `size` in the middle of `frame`.
+fn fit(size: [u32; 2], frame: [u32; 2]) -> [f32; 4] {
+    let [w, h] = size.map(|s| s.max(1) as f32);
+    let [across, down] = frame.map(|s| s as f32);
+    let by = (across / w).min(down / h);
+    let (w, h) = ((w * by).round(), (h * by).round());
+    [
+        ((across - w) / 2.0).round(),
+        ((down - h) / 2.0).round(),
+        w,
+        h,
+    ]
+}
+
+/// Whether a name stays inside the folder it is joined to.
+pub(crate) fn is_plain(file: &str) -> bool {
+    let name = Path::new(file).file_name();
+    name.is_some_and(|name| name == file) && !file.contains(['/', '\\'])
+}
+
+impl Project {
+    pub fn asset(&self, id: &str) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.id == id)
+    }
+
+    /// Clips that use an asset.
+    pub fn uses<'a>(&'a self, asset: &'a str) -> impl Iterator<Item = &'a Clip> {
+        let uses = move |c: &&Clip| c.content.asset() == Some(asset);
+        self.clips.iter().filter(uses)
+    }
+
+    /// The file a clip plays, and how many frames of it are left behind the clip's end.
+    pub(crate) fn rest(&self, clip: &Clip) -> Option<u32> {
+        let frames = self.asset(clip.content.asset()?)?.media.frames()?;
+        Some(frames.saturating_sub(clip.content.from().saturating_add(clip.duration)))
+    }
+
+    /// Clips that can be heard, with their volume.
+    pub fn heard(&self) -> impl Iterator<Item = (&Clip, &Asset, f32)> {
+        self.clips.iter().filter_map(|clip| {
+            let volume = clip.content.volume()?;
+            let asset = self.asset(clip.content.asset()?)?;
+            let muted = self.tracks.iter().any(|t| t.id == clip.track && t.muted);
+            (volume > 0.0 && !muted && asset.media.has_sound()).then_some((clip, asset, volume))
+        })
+    }
+}
+
+/// Where the files of a project are on disk.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Files {
+    /// What was imported.
+    pub assets: PathBuf,
+    /// What can be made again from it.
+    pub cache: PathBuf,
+}
+
+impl Files {
+    pub fn asset(&self, asset: &Asset) -> PathBuf {
+        self.assets.join(&asset.file)
+    }
+
+    /// The small copy of a video that the preview plays.
+    pub fn light(&self, asset: &Asset) -> PathBuf {
+        self.cache.join(format!("{}.light.mp4", asset.id))
+    }
+
+    /// The waveform of a sound.
+    pub fn peaks(&self, asset: &Asset) -> PathBuf {
+        self.cache.join(format!("{}.peaks", asset.id))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn media_fits_in_the_middle_of_the_frame() {
+        assert_eq!(fit([1080, 1920], [1920, 1080]), [656.0, 0.0, 608.0, 1080.0]);
+        assert_eq!(fit([4000, 1000], [1080, 1080]), [0.0, 405.0, 1080.0, 270.0]);
+        assert_eq!(fit([0, 0], [1080, 1080]), [0.0, 0.0, 1080.0, 1080.0]);
+    }
+
+    #[test]
+    fn files_cannot_be_outside_the_folder() {
+        for name in ["a.mp4", "Ảnh 1.png", ".hidden"] {
+            assert!(is_plain(name), "{name}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "../a.mp4",
+            "/etc/passwd",
+            "a/b.png",
+            "a/",
+            "..\\a",
+        ] {
+            assert!(!is_plain(name), "{name}");
+        }
+    }
+}

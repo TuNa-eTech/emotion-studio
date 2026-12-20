@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use crate::{Clip, Edit, Placement, Project};
+use crate::{Clip, Content, Edit, Placement, Project};
 
 /// A drag on the timeline. `by` is in frames and may go too far: [`Project::place`] limits it.
 #[derive(Clone, Debug, PartialEq)]
@@ -22,19 +22,77 @@ pub enum Gesture {
     TrimEnd { clip: String, by: i64, ripple: bool },
 }
 
+/// Where new content goes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spot {
+    /// The id of a track with room for it.
+    On(String),
+    /// A new track, at an index from the bottom.
+    New(usize),
+}
+
 impl Project {
+    /// Finds a place for a picture, a video or a sound over some frames: the lowest track with
+    /// nothing but its kind and nothing in the way. Else pictures get a new track right over the
+    /// other pictures, so that titles stay readable, and sounds one at the bottom.
+    pub fn spot(&self, content: &Content, frames: Range<u32>) -> Spot {
+        let drawn = content.is_drawn();
+        let alike = |c: &Clip| c.content.asset().is_some() && c.content.is_drawn() == drawn;
+        let free = self.tracks.iter().find(|t| {
+            !t.locked
+                && self
+                    .on_track(&t.id)
+                    .all(|c| alike(c) && (c.end() <= frames.start || c.start >= frames.end))
+        });
+        match free {
+            Some(track) => Spot::On(track.id.clone()),
+            None if drawn => {
+                let last = self
+                    .tracks
+                    .iter()
+                    .rposition(|t| self.on_track(&t.id).any(alike));
+                // Sounds stay below.
+                let sounds = |t: &crate::Track| {
+                    self.on_track(&t.id).next().is_some()
+                        && self.on_track(&t.id).all(|c| !c.content.is_drawn())
+                };
+                let first = || self.tracks.iter().take_while(|t| sounds(t)).count();
+                Spot::New(last.map_or_else(first, |index| index + 1))
+            }
+            None => Spot::New(0),
+        }
+    }
+
     /// Where a gesture puts every clip it touches. Clips on locked tracks stay.
     pub fn place(&self, gesture: &Gesture) -> BTreeMap<String, Placement> {
         match gesture {
             Gesture::Move { clips, by, up } => self.place_moved(clips, *by, *up),
             Gesture::TrimStart { clip, by, ripple } => self.place_trimmed(clip, |clip| {
-                let by = (*by).clamp(-i64::from(clip.start), i64::from(clip.duration) - 1);
-                let start = if *ripple { 0 } else { by };
-                (start, -by, if *ripple { -by } else { 0 })
+                // With ripple the clip stays, so only its file can run out.
+                let mut earlier = if *ripple {
+                    i64::from(u32::MAX / 4)
+                } else {
+                    i64::from(clip.start)
+                };
+                if clip.content.volume().is_some() {
+                    earlier = earlier.min(i64::from(clip.content.from()));
+                }
+                let by = (*by).clamp(-earlier, i64::from(clip.duration) - 1);
+                Change {
+                    start: if *ripple { 0 } else { by },
+                    duration: -by,
+                    from: by,
+                    behind: if *ripple { -by } else { 0 },
+                }
             }),
             Gesture::TrimEnd { clip, by, ripple } => self.place_trimmed(clip, |clip| {
-                let by = (*by).max(1 - i64::from(clip.duration));
-                (0, by, if *ripple { by } else { 0 })
+                let rest = self.rest(clip).map_or(i64::MAX, i64::from);
+                let by = (*by).min(rest).max(1 - i64::from(clip.duration));
+                Change {
+                    duration: by,
+                    behind: if *ripple { by } else { 0 },
+                    ..Change::default()
+                }
             }),
         }
     }
@@ -63,32 +121,31 @@ impl Project {
                     Some(track) if changes_track => track,
                     _ => &clip.track,
                 };
-                (clip.id.clone(), shifted(clip, track, by, 0))
+                (clip.id.clone(), moved_by(clip, track, by))
             })
             .collect()
     }
 
-    /// `change` gives how far the start, the duration and the clips behind move.
     fn place_trimmed(
         &self,
         id: &str,
-        change: impl FnOnce(&Clip) -> (i64, i64, i64),
+        change: impl FnOnce(&Clip) -> Change,
     ) -> BTreeMap<String, Placement> {
         let Some(clip) = self.clip(id).filter(|c| !self.is_locked(&c.track)) else {
             return BTreeMap::new();
         };
-        let (start, duration, behind) = change(clip);
+        let change = change(clip);
         let mut placed = BTreeMap::new();
-        if behind != 0 {
+        if change.behind != 0 {
             let end = clip.end();
             for other in self.clips.iter().filter(|c| c.track == clip.track) {
                 if other.start >= end && other.id != clip.id {
-                    let to = shifted(other, &other.track, behind, 0);
+                    let to = moved_by(other, &other.track, change.behind);
                     placed.insert(other.id.clone(), to);
                 }
             }
         }
-        let to = shifted(clip, &clip.track, start, duration);
+        let to = shifted(clip, &clip.track, change);
         placed.insert(clip.id.clone(), to);
         placed
     }
@@ -122,7 +179,7 @@ impl Project {
                 if by > 0 {
                     edits.push(Edit::Place {
                         clip: clip.id.clone(),
-                        to: shifted(clip, &clip.track, -i64::from(by), 0),
+                        to: moved_by(clip, &clip.track, -i64::from(by)),
                     });
                 }
             }
@@ -142,9 +199,13 @@ impl Project {
         let behind = clips().filter(|c| c.start >= to);
         let edits = behind.map(|clip| Edit::Place {
             clip: clip.id.clone(),
-            to: shifted(clip, track, -by, 0),
+            to: moved_by(clip, track, -by),
         });
         Some(edits.collect())
+    }
+
+    fn on_track<'a>(&'a self, track: &'a str) -> impl Iterator<Item = &'a Clip> {
+        self.clips.iter().filter(move |c| c.track == track)
     }
 
     pub fn clip(&self, id: &str) -> Option<&Clip> {
@@ -170,7 +231,24 @@ impl Project {
     }
 }
 
-fn shifted(clip: &Clip, track: &str, start: i64, duration: i64) -> Placement {
+/// How far a trim moves the parts of a clip, and the clips behind it.
+#[derive(Clone, Copy, Default)]
+struct Change {
+    start: i64,
+    duration: i64,
+    from: i64,
+    behind: i64,
+}
+
+fn moved_by(clip: &Clip, track: &str, start: i64) -> Placement {
+    let change = Change {
+        start,
+        ..Change::default()
+    };
+    shifted(clip, track, change)
+}
+
+fn shifted(clip: &Clip, track: &str, change: Change) -> Placement {
     let add = |value: u32, by: i64| {
         let sum = i64::from(value).saturating_add(by);
         // Half the range, so that start and duration still add up.
@@ -178,8 +256,12 @@ fn shifted(clip: &Clip, track: &str, start: i64, duration: i64) -> Placement {
     };
     Placement {
         track: track.into(),
-        start: add(clip.start, start),
-        duration: add(clip.duration, duration).max(1),
+        start: add(clip.start, change.start),
+        duration: add(clip.duration, change.duration).max(1),
+        from: match clip.content.volume() {
+            Some(_) => add(clip.content.from(), change.from),
+            None => 0,
+        },
     }
 }
 
@@ -219,7 +301,7 @@ fn without(spans: Vec<Range<u32>>, cover: &[Range<u32>]) -> Vec<Range<u32>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Content, Track};
+    use crate::{Asset, Content, EditError, Media, Track};
 
     /// Tracks `a` (bottom) and `b`, with clips given as id, track, start and end.
     fn project(clips: &[(&str, &str, u32, u32)]) -> Project {
@@ -410,5 +492,117 @@ mod tests {
         assert_eq!(p.closing_gap("a", 25), None, "a clip is there");
         assert_eq!(p.closing_gap("a", 60), None, "nothing follows");
         assert_eq!(p.closing_gap("b", 0), None, "an empty track");
+    }
+
+    /// A project with a 100 frame video, whose clip `v` shows frames 20..60 of it at 30..70.
+    fn with_video() -> Project {
+        let mut project = project(&[("v", "a", 30, 70), ("behind", "a", 70, 80)]);
+        let asset = Asset {
+            id: "file".into(),
+            name: "file.mp4".into(),
+            file: "file.mp4".into(),
+            media: Media::Video {
+                width: 1920,
+                height: 1080,
+                turn: 0,
+                frames: 100,
+                sound: true,
+            },
+        };
+        project.clips[0].content = asset.content([1920, 1080]);
+        project.clips[0].content.set_from(20);
+        project.assets.push(asset);
+        project
+    }
+
+    #[test]
+    fn a_trim_stops_where_the_file_does() {
+        let p = with_video();
+        let place = |gesture: Gesture| {
+            let to = p.place(&gesture)["v"].clone();
+            (to.start, to.duration, to.from)
+        };
+        let clip = || "v".to_owned();
+        let start = |by, ripple| Gesture::TrimStart {
+            clip: clip(),
+            by,
+            ripple,
+        };
+        let end = |by| Gesture::TrimEnd {
+            clip: clip(),
+            by,
+            ripple: false,
+        };
+        assert_eq!(place(start(10, false)), (40, 30, 30));
+        assert_eq!(place(start(-25, false)), (10, 60, 0));
+        assert_eq!(place(start(10, true)), (30, 30, 30));
+        assert_eq!(place(start(-25, true)), (30, 60, 0));
+        assert_eq!(place(end(-10)), (30, 30, 20));
+        assert_eq!(place(end(500)), (30, 80, 20));
+        let moved = Gesture::Move {
+            clips: ids(&["v"]),
+            by: 5,
+            up: 1,
+        };
+        assert_eq!(place(moved), (35, 40, 20));
+    }
+
+    #[test]
+    fn both_halves_of_a_cut_video_go_on_where_they_were() {
+        let mut p = with_video();
+        let cut = Edit::Split {
+            clip: "v".into(),
+            at: 45,
+            second: "w".into(),
+        };
+        p.apply(cut).unwrap();
+        let from = |id: &str| p.clip(id).unwrap().content.from();
+        assert_eq!((from("v"), from("w")), (20, 35));
+    }
+
+    #[test]
+    fn new_media_goes_where_nothing_is_in_the_way() {
+        let p = with_video();
+        let video = p.clips[0].content.clone();
+        let sound = Content::Audio {
+            asset: "file".into(),
+            from: 0,
+            volume: 1.0,
+        };
+        // Track a also holds a drawn shape, so it is not for media. Track b is empty.
+        assert_eq!(p.spot(&video, 0..10), Spot::On("b".into()));
+        let mut p = project(&[("title", "a", 0, 50), ("other", "b", 0, 50)]);
+        p.assets = with_video().assets;
+        assert_eq!(p.spot(&video, 0..10), Spot::New(0));
+        assert_eq!(p.spot(&sound, 0..10), Spot::New(0));
+        p.clips[0].content = sound.clone();
+        assert_eq!(p.spot(&sound, 40..60), Spot::New(0));
+        assert_eq!(p.spot(&sound, 50..60), Spot::On("a".into()));
+        assert_eq!(p.spot(&video, 50..60), Spot::New(1));
+        p.clips[0].content = video.clone();
+        assert_eq!(p.spot(&video, 40..60), Spot::New(1));
+    }
+
+    #[test]
+    fn an_asset_takes_its_clips_along() {
+        let mut p = with_video();
+        let add = Edit::Add {
+            clip: Clip {
+                id: "new".into(),
+                content: Content::Audio {
+                    asset: "nope".into(),
+                    from: 0,
+                    volume: 1.0,
+                },
+                ..p.clips[0].clone()
+            },
+        };
+        assert_eq!(p.apply(add), Err(EditError::NoAsset("nope".into())));
+        p.apply(Edit::RemoveAsset {
+            asset: "file".into(),
+        })
+        .unwrap();
+        assert_eq!(p.clips.len(), 1);
+        assert!(p.assets.is_empty());
     }
 }

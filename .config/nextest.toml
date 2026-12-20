@@ -1,0 +1,8 @@
+# macOS stops answering when five or more tests encode video at once, each with a part per core.
+# The app never has more than two: an export and a light copy.
+[test-groups]
+video = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = "package(emotion-render) or (package(emotion-studio) and test(/importer|export/))"
+test-group = "video"

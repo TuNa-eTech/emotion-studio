@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use emotion_library::{Entry, Library};
-use emotion_project::Project;
+use emotion_project::{Files, Project};
 use rune::TextEdit;
 use rune::image::{Pixels, png_rgba_bytes};
 
@@ -186,6 +186,15 @@ impl Projects {
         });
         self.tell("Không đổi tên được", renamed);
         self.refresh();
+    }
+
+    pub fn library(&self) -> &Library {
+        &self.library
+    }
+
+    /// Where the files of the open project are.
+    pub fn files(&self) -> Files {
+        self.library.files(&self.open)
     }
 
     /// Moves a project to the Trash. Returns whether it is gone.

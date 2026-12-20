@@ -6,6 +6,9 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 ## Làm được gì
 
+- Nhập video, ảnh (cả HEIC) và âm thanh: bấm `+` trong panel Media hoặc thả file từ Finder vào cửa sổ. File được chép vào dự án. Tìm và lọc theo loại ngay trong panel.
+- Thêm media vào video: bấm đúp để thêm tại vạch phát, hoặc kéo vào timeline. Thả file từ Finder thẳng lên timeline cũng được.
+- Nghe tiếng khi phát. Chỉnh âm lượng, hiện dần và tắt dần của clip bằng nút loa trên timeline; clip có sóng âm.
 - Xem trước ngay trong cửa sổ hoặc toàn màn hình, phát lặp. Kéo trên thước thời gian hay thanh tua để tua.
 - Đổi tỉ lệ khung: 16:9, 9:16, 1:1, 4:5. Phần tử giữ nguyên khoảng cách tới tâm khung.
 - Sửa ngay trên hình khi đang dừng: bấm để chọn, kéo để di chuyển, kéo góc để đổi cỡ, bấm đúp vào chữ để sửa. Thanh nhỏ cạnh phần tử đổi màu và cỡ chữ. Phần tử trên track đã khóa thì bấm xuyên qua.
@@ -18,7 +21,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Hoàn tác và làm lại từng bước.
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có: âm thanh, nhập media. Panel Chat và Media mới chỉ có khung trống, và dự án mới tạo chưa có cách thêm clip.
+Chưa có: panel Chat mới chỉ là khung trống, và chưa thêm được chữ hay hình khối mới. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -70,7 +73,9 @@ Mỗi lần push, GitHub Actions build bản tối ưu trên macOS và đóng g�
 cargo measure
 ```
 
-Lệnh này đo thời gian vẽ khung hình, xuất dự án mẫu ở cả 4 tỉ lệ ra `out/demo-*.mp4`, rồi so hình xem trước với từng file.
+Để đo với video của bạn: `cargo run --release -p emotion-render --example media -- FILE...`.
+
+`cargo measure` đo thời gian vẽ khung hình, xuất dự án mẫu ở cả 4 tỉ lệ ra `out/demo-*.mp4`, rồi so hình xem trước với từng file.
 
 Kết quả trên Apple M1, 1080p, 30 fps:
 
@@ -90,7 +95,8 @@ Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả
 | --- | --- |
 | `crates/project` | Dữ liệu dự án: track, clip, nội dung. Không phụ thuộc giao diện hay fframes. |
 | `crates/render` | Vẽ dự án bằng fframes, cho cả xem trước và xuất file. |
-| `crates/app` | Cửa sổ Rune: khung xem trước, thanh điều khiển, timeline. |
+| `crates/library` | Dự án trên đĩa: mỗi dự án một thư mục, kèm file media đã nhập. |
+| `crates/app` | Cửa sổ Rune: xem trước, media, timeline, xuất file. |
 | `xtask` | Các lệnh phát triển nhiều bước: `cargo xtask`. |
 
 Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [CLAUDE.md](CLAUDE.md).

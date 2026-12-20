@@ -26,7 +26,9 @@ fn main() -> Result<()> {
     report("seeking", &time_frames(&mut draw, &project, &jumps)?);
 
     let started = Instant::now();
-    draw.with_project(&project, 1.0, |frames| frames.render(0))?;
+    draw.with_project(&project, &Arc::default(), 1.0, |frames| {
+        frames.render(0, true)
+    })?;
     println!("reload after an edit: {:.1} ms", ms(started.elapsed()));
 
     std::fs::create_dir_all("out")?;
@@ -50,7 +52,8 @@ fn main() -> Result<()> {
         let output = format!("out/demo-{}.mp4", size.name().replace(':', "x"));
         let output = Path::new(&output);
         let started = Instant::now();
-        export(&project, how, output, &Arc::new(Progress::default()))?;
+        let progress = Arc::new(Progress::default());
+        export(&project, &Arc::default(), how, output, &progress)?;
         println!(
             "\n{}: exported {} frames in {:.2} s",
             size.name(),
@@ -67,8 +70,8 @@ fn time_frames(
     project: &Arc<Project>,
     frames: &[u32],
 ) -> Result<Vec<Duration>> {
-    Ok(draw.with_project(project, 1.0, |draw| {
-        let costs = frames.iter().map(|&f| draw.render(f).map(|p| p.cost));
+    Ok(draw.with_project(project, &Arc::default(), 1.0, |draw| {
+        let costs = frames.iter().map(|&f| draw.render(f, true).map(|p| p.cost));
         costs.collect()
     })?)
 }
@@ -94,7 +97,9 @@ fn compare(draw: &mut FrameRender, project: &Arc<Project>, output: &Path) -> Res
     let mut worst = f64::INFINITY;
     for frame in (1..project.duration - 1).step_by(23) {
         let preview = draw
-            .with_project(project, 1.0, |frames| frames.render(frame))?
+            .with_project(project, &Arc::default(), 1.0, |frames| {
+                frames.render(frame, true)
+            })?
             .bgra;
         let mut scores = Vec::new();
         for candidate in [frame - 1, frame, frame + 1] {

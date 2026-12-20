@@ -117,7 +117,9 @@ impl Studio {
     pub fn toggle_palette(&mut self) {
         let open = !self.canvas.palette;
         if let Some((_, content)) = self.selected_content() {
-            let color = content.color().to_owned();
+            let Some(color) = content.color().map(str::to_owned) else {
+                return;
+            };
             (self.canvas.color, self.canvas.palette) = (TextEdit::new(color), open);
         }
     }
@@ -130,7 +132,8 @@ impl Studio {
                 self.canvas.color = TextEdit::new(color);
             }
             None => {
-                let now = self.selected_content().map(|(_, c)| c.color().to_owned());
+                let now = self.selected_content();
+                let now = now.and_then(|(_, c)| Some(c.color()?.to_owned()));
                 self.canvas.color = TextEdit::new(now.unwrap_or_default());
             }
         }
@@ -247,7 +250,8 @@ impl Studio {
     }
 
     fn export_to(&mut self, file: PathBuf) {
-        self.exporter.start(self.history.project().clone(), file);
+        let (project, files) = (self.history.project().clone(), self.media.files.clone());
+        self.exporter.start(project, files, file);
         // A snapshot does not wait for real time to pass.
         while rune::is_headless() && self.exporter.status().is_some() {
             std::thread::sleep(std::time::Duration::from_millis(5));

@@ -15,7 +15,7 @@ Chỉ học ý tưởng và cách tương tác. App này không có giấy phép
 └───────────┴──────────────────────────────────────────────────────────────────┘
 ```
 
-Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview và xuất video đã chạy. Chưa có: nội dung cho chat và media, âm thanh.
+Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, undo, timeline, sửa trên preview, media, âm thanh và xuất video đã chạy. Chưa có: nội dung cho chat.
 
 ## Ý tưởng đáng học
 
@@ -35,7 +35,7 @@ Hiện có: khung 5 vùng, header, theme sáng và tối. Sidebar, lưu file, un
 | Undo | Ngăn xếp `Arc<Project>` kèm nhãn và người sửa | Dự án chỉ là dữ liệu nhỏ, không cần tính thao tác ngược |
 | Tỉ lệ khung | Một `Composition<W, H>` cho mỗi tỉ lệ: 16:9, 9:16, 1:1, 4:5 | fframes lấy kích thước lúc biên dịch |
 | Âm thanh preview | `AudioMixer` của fframes đẩy vào `AudioOutput` của Rune | Cùng bộ trộn với lúc xuất file, nên nghe giống nhau. Không dùng `MultiTrackMixer` vì sẽ thành hai bộ trộn |
-| Ảnh thu nhỏ | `Thumbnails` của Rune cho file video; `FrameRender` thu nhỏ cho clip đồ họa | `ThumbnailStripPool` cần tự viết bộ giải mã: Rune không kèm cái nào |
+| Ảnh thu nhỏ | `FrameRender` thu nhỏ, cho cả clip đồ họa lẫn media | Một đường vẽ cho mọi loại, và đúng hình trong video. `ThumbnailStripPool` cần tự viết bộ giải mã |
 | Video trong preview | Bản nhẹ 540p toàn keyframe; xuất file dùng file gốc | File gốc rớt 14–33% khung hình khi có nhát cắt (đo ở giai đoạn 0) |
 | Agent | Chạy CLI `claude` có sẵn trên máy, trao đổi bằng `stream-json` | HyperFrames làm đúng cách này; không phải giữ khóa API |
 
@@ -43,7 +43,7 @@ Hai crate mới, đều không phụ thuộc Rune: `crates/library` (dự án v�
 
 ## Giai đoạn 0: thử hai rủi ro (đã xong)
 
-Đo bằng bản release trên MacBook M1, màn hình 60 Hz. Code thử: `crates/render/examples/video_clip.rs`, lệnh chạy ghi ở đầu file. Bản thử timeline đã được thay bằng `cargo pacing`, đo trên timeline thật.
+Đo bằng bản release trên MacBook M1, màn hình 60 Hz. Bản thử timeline đã được thay bằng `cargo pacing`, đo trên timeline thật; bản thử clip video đã được thay bằng `crates/render/examples/media.rs`, đo trên code thật.
 
 ### Timeline tự vẽ: đạt
 
@@ -181,7 +181,7 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Đổi font nhúng từ DM Sans sang Inter: DM Sans thiếu 89 chữ tiếng Việt, gõ "Việt" ra ô trống.
 - Lề vùng an toàn lấy từ các trang tổng hợp luật quảng cáo, chưa đối chiếu với tài liệu gốc. Số của TikTok kém chắc nhất vì mỗi nguồn một khác.
 
-## Giai đoạn 5: Media và âm thanh (phần 4)
+## Giai đoạn 5: Media và âm thanh (phần 4) (đã xong)
 
 **Panel**
 - Nút `+`, thả file từ Finder, tìm kiếm, lọc theo loại, lưới 2 cột.
@@ -197,6 +197,20 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Tránh tải lại `Previewer` khi chỉ đổi vị trí hoặc nội dung clip, nếu 33 ms mỗi lần sửa vẫn gây khựng.
 
 **Xong khi:** nhập một video, một ảnh và một bản nhạc, dựng rồi xuất; video có 8 nhát cắt phát rớt không quá 1% khung hình; hình và tiếng lệch không quá một khung hình.
+
+**Kết quả** (bản release trên MacBook M1; video thử 1080p 60 giây)
+- Nhập video, ảnh và nhạc rồi xuất ra một file MP4 có đủ hình và tiếng.
+- 8 nhát cắt kèm nhạc, phát 8 giây trong cửa sổ: rớt 0 khung hình. Hình trễ hơn tiếng nhiều nhất 10–23 ms trong 9 trên 10 lần đo, một lần 35 ms; một khung hình là 33 ms. Số này tính tới lúc khung hình vẽ xong, chưa đo bằng camera và micro. Ngay sau khi mở app thì có lúc chậm hơn: một lần đo rớt 3 khung hình và trễ 91 ms.
+- Bản nhẹ tạo bằng chính fframes: 4 giây cho 60 giây video, khoảng 68 MB mỗi phút. Vẽ khung hình ở nhát cắt: chậm nhất 13 ms, so với 219–301 ms từ file gốc.
+- Sau mỗi lần sửa, khung hình đầu mất trung vị 14 ms, chậm nhất 54 ms. Chưa cần tránh tải lại `Previewer`.
+- Sóng âm tự tính (100 giá trị mỗi giây, lưu trong `.cache/`), không dùng `WaveformBuilder`, để `render` không phụ thuộc Rune.
+
+**Giới hạn**
+- Cả file âm thanh được giải mã vào bộ nhớ, khoảng 23 MB mỗi phút.
+- Chỉ có tiếng ở tốc độ thường; phát lùi hay nhanh thì im lặng.
+- Xóa media khỏi dự án không xóa file trong `assets/`, để còn hoàn tác được.
+- Mỗi clip video chỉ có một ảnh thu nhỏ, lặp lại theo chiều dài.
+- "Tìm lại" chỉ nhận đúng file đã mất, so bằng mã băm.
 
 ## Giai đoạn 6: Chat agent (phần 2)
 

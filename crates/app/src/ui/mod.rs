@@ -5,6 +5,7 @@ mod export;
 mod header;
 mod icons;
 mod media;
+mod mix;
 mod preview;
 mod sidebar;
 mod stage;
@@ -14,7 +15,8 @@ mod toolbar;
 use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, icon, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
-use crate::layout::{GAP, PANEL_HEAD, Panel, STRIP, Zone, layout};
+use crate::importer::can_import;
+use crate::layout::{GAP, HEADER, PANEL_HEAD, Panel, STRIP, Zone, layout};
 use crate::studio::Studio;
 use crate::theme::{self, CARD_RADIUS};
 
@@ -30,6 +32,12 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     }
     let l = layout(window, &s.panels);
 
+    let left = 2.0 * GAP + l.sidebar.size;
+    s.canvas
+        .set_place([left + l.chat.size + GAP, HEADER, l.preview, l.top]);
+    let origin = [left, HEADER + l.top + GAP];
+    let mut over = Vec::new();
+    mix::view(s, &k, &mut over);
     let top = row()
         .key("top")
         .h(l.top)
@@ -39,7 +47,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(handle(Panel::Media, l.media, &k))
         .child(match s.exporter.open.is_some() && l.media.open {
             true => export::view(s, l.media, &k),
-            false => media::view(l.media, &k),
+            false => media::view(s, l.media, &k),
         });
     let content = col()
         .key("content")
@@ -47,7 +55,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .h_full()
         .child(top)
         .child(handle(Panel::Timeline, l.timeline, &k))
-        .child(timeline::view(s, l.content, l.timeline, &k));
+        .child(timeline::view(s, l.content, l.timeline, origin, &k));
     col()
         .w_full()
         .h_full()
@@ -65,6 +73,26 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                 .child(sidebar::view(s, l.sidebar, &k))
                 .child(content),
         )
+        .children(media::held(s, &k))
+        .children(over)
+        .accepts_files(can_import)
+        .on_drop_files(|s: &mut Studio, files, tx: &mut Tx| {
+            let at = tx.drop_point().map(|at| [at.x, at.y]);
+            s.drop_files(files, at, tx.drag_mods().alt);
+        })
+        .on_drop_hover(|s: &mut Studio, over, _: &mut Tx| {
+            s.media.dropping = over;
+            if !over {
+                s.media.landing = None;
+            }
+        })
+        .on_drop_move(|s: &mut Studio, at, tx: &mut Tx| {
+            s.files_over([at.x, at.y], tx.drag_mods().alt);
+        })
+        .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| {
+            s.media
+                .complain("Chỉ nhập được video, ảnh và âm thanh.".into());
+        })
 }
 
 /// A panel's surface. Its content is cut at the rounded corners.

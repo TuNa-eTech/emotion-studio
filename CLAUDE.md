@@ -17,9 +17,10 @@ cargo pacing               # move a 200-clip timeline in a window, print late fr
 cargo snap                 # render the UI to out/app.png without a window
 bacon [test|document]      # re-run clippy or tests on save without launching the app
 cargo xtask lint           # fmt --check, clippy -D warnings, rune pins check, cargo deny (`cargo lint` is clippy alone)
-cargo xtask ci             # lint, then `cargo nextest run --workspace`
+cargo xtask ci             # lint, then `cargo nextest run --workspace` (.config/nextest.toml keeps tests that encode video to two at once)
 cargo insta review         # review changed snapshots
 cargo measure              # frame times, export, preview against export (needs ffmpeg)
+cargo run --release -p emotion-render --example media -- FILE...   # light copies and cuts of real videos
 cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ```
 
@@ -31,7 +32,7 @@ cargo xtask bundle         # dist profile + `rune bundle` -> dist/*.dmg, *.zip
 ## Libraries
 
 - Rune and `rune-kit` list their features by hand in the root `Cargo.toml` (no `default-features`): Rune's defaults add a web browser, PDF preview, spellcheck and other platforms; `rune-kit`'s add 80 syntax lexers and every studio widget. Turn a feature on there when a panel needs it.
-- Look in Rune before adding a crate. `media` (on) has `NativeSurface`, `MultiTrackMixer` (audio playback), `ThumbnailStripPool` and `WaveformBuilder` (timeline strips), `probe_media` (import) and `ShuttleState` (JKL scrubbing). Rune also has `file_dialog`, `message_dialog`, `prefs` (settings as JSON), `native_menu`, `clipboard` and `task` (background work). `rune-kit` has `shell::Dock`/`SplitView`/`Sidebar`, `TabStrip`, `Table`, `Tree`, `Dialog`, `Menu`, `Toast` and the `sortable`, `chart` and `media-viewer` widgets.
+- Look in Rune before adding a crate. `media` (on) has `NativeSurface`, `AudioOutput` (used for the preview's sound), `MultiTrackMixer`, `ThumbnailStripPool`, `WaveformBuilder`, `probe_media` and `ShuttleState` (JKL scrubbing). Rune also has `file_dialog`, `message_dialog`, `prefs` (settings as JSON), `native_menu`, `clipboard` and `task` (background work). `rune-kit` has `shell::Dock`/`SplitView`/`Sidebar`, `TabStrip`, `Table`, `Tree`, `Dialog`, `Menu`, `Toast` and the `sortable`, `chart` and `media-viewer` widgets.
 - Shared crates are declared once in `[workspace.dependencies]`: `thiserror` (library errors), `anyhow` (app, examples), `tracing` + `tracing-subscriber` (logs; `RUST_LOG` filters), `insta` and `proptest` (tests). Add one to a crate with `name.workspace = true`.
 - `crates/project/tests/document.rs` snapshots the demo project's JSON: a change there changes the saved file format.
 - `deny.toml` bans fframes' `h264`/`h265` features (GPL) and checks licences, advisories and sources.
@@ -61,6 +62,9 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - `saver.rs` writes projects and thumbnails on its own thread, half a second after the last edit and when the window closes. Call `Saver::flush` before anything else reads or moves a project's folder.
 - Projects live in `~/Movies/Emotion Studio`; headless runs use a temporary folder. `EMOTION_STUDIO_LIBRARY` and `RUNE_PREFS_DIR` move both, so use them when testing in a real window (`--inspect-socket` with `rune inspect` drives one).
 - fframes videos are compiled Rust types, so `Composition` is one generic `Video` that interprets a `Project` at runtime. `with_composition!` picks the instance for the project's aspect ratio; use it wherever a project is drawn. Preview and export both use it with the Skia Metal backend, so they show the same picture. New clip content is added to `Content` in `project` and drawn in `composition.rs`.
+- Media files are `Project::assets`. `Library::import` copies a file into the project's `assets/`, named after its SHA-256, so the same file is there once; `emotion_project::Files` says where an asset, its light copy and its waveform are. `app/importer.rs` imports and reads waveforms on one thread and makes light copies on another; `media_actions.rs` turns assets into clips, and `Project::spot` finds the track. `RemoveAsset` leaves the file, so that undo works.
+- Playback shows the light copy of a video (540p, all keyframes, at the project's fps, so the frames are the same ones); a frame that stands still is drawn again from the original 150 ms later (`Shown::sharp`). Export only reads originals. fframes ignores the rotation of phone videos: `probe.rs` reads it and `composition.rs` turns the picture.
+- `render/sound.rs` mixes with fframes' `AudioMixer`, as the export does, and pushes to a `Speaker`, a trait that `app/speaker.rs` implements with Rune's `AudioOutput`. While there is sound, the picture follows what the speaker has played (`Clock::Sound`); without sound, or at other speeds, it follows time.
 - The preview edits elements like the timeline edits clips. `app/canvas.rs` is hit tests, snapping and the drag, all pure; `canvas_actions.rs` applies it. While a drag or typing goes on, `Studio::try_out` shows a draft `Project` in the preview only, and one `Edit` comes at the end. `Frames::boxes` says where the clips are, read from the laid-out picture, so the UI never measures text. The engine sends boxes only while paused.
 - `Edit::SetSize` moves everything by half the difference in size, so elements keep their place around the middle.
 - `export` writes next to the output and renames at the end; `app/export.rs` runs it on its own thread. Keep it that way: a failed or cancelled export must not touch the user's file.
@@ -100,7 +104,7 @@ Ask the owner before building on one of these:
 - An AI agent chat beside the editor, as the HyperFrames desktop app has.
 - Windows and Linux support, and whether the app will be distributed.
 
-Not built yet: audio playback and importing media. The chat and media panels are empty states. The timeline can only rearrange and duplicate clips: nothing adds a new one yet. `Track::muted` is saved but there is no sound.
+Not built yet: the chat panel is an empty state, and nothing adds new text or shapes. Sounds are decoded into memory as a whole (about 23 MB a minute).
 
 ## UI reference: HyperFrames Studio
 

@@ -1,6 +1,6 @@
 //! Every change to a document is an [`Edit`]: the user's and, later, the agent's.
 
-use crate::{Clip, Content, Project, Size, Track};
+use crate::{Asset, Clip, Content, DocumentError, Project, Size, Track, asset};
 
 /// Where a clip moves or is trimmed to.
 #[derive(Clone, Debug, PartialEq)]
@@ -8,6 +8,8 @@ pub struct Placement {
     pub track: String,
     pub start: u32,
     pub duration: u32,
+    /// Frames of its file before the first one used, see [`Content::from`].
+    pub from: u32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,13 +43,27 @@ pub enum Edit {
         clip: String,
         content: Content,
     },
+    /// Sets the frames a clip fades in and out for.
+    SetFade {
+        clip: String,
+        fade: [u32; 2],
+    },
+    /// Adds a file that is already in the project's folder.
+    AddAsset {
+        asset: Asset,
+    },
+    /// Removes an asset and the clips that use it. The file stays.
+    RemoveAsset {
+        asset: String,
+    },
     /// Replaces the track with the same id.
     SetTrack {
         track: Track,
     },
-    /// Adds a track above all others.
+    /// Adds a track. `at` counts from the bottom; past the last is on top.
     AddTrack {
         track: Track,
+        at: usize,
     },
     /// Removes a track and its clips.
     RemoveTrack {
@@ -62,6 +78,12 @@ pub enum EditError {
     NoClip(String),
     #[error("there is no track {0:?}")]
     NoTrack(String),
+    #[error("there is no asset {0:?}")]
+    NoAsset(String),
+    #[error("asset {0:?} already exists")]
+    AssetExists(String),
+    #[error(transparent)]
+    Document(#[from] DocumentError),
     #[error("track {0:?} is locked")]
     Locked(String),
     #[error("clip {0:?} already exists")]
@@ -93,6 +115,7 @@ impl Project {
                 check_times(to.start, to.duration)?;
                 let clip = &mut self.clips[index];
                 (clip.track, clip.start, clip.duration) = (to.track, to.start, to.duration);
+                clip.content.set_from(to.from);
             }
             Edit::Split { clip, at, second } => {
                 let index = self.editable_clip(&clip)?;
@@ -108,6 +131,7 @@ impl Project {
                 self.check_new_id(&clip.id)?;
                 self.editable_track(&clip.track)?;
                 check_times(clip.start, clip.duration)?;
+                self.check_asset(&clip.content)?;
                 self.clips.push(clip);
             }
             Edit::Remove { clip } => {
@@ -116,7 +140,33 @@ impl Project {
             }
             Edit::SetContent { clip, content } => {
                 let index = self.editable_clip(&clip)?;
+                self.check_asset(&content)?;
                 self.clips[index].content = content;
+            }
+            Edit::SetFade { clip, fade } => {
+                let index = self.editable_clip(&clip)?;
+                self.clips[index].fade = fade;
+            }
+            Edit::AddAsset { asset } => {
+                if self.asset(&asset.id).is_some() {
+                    return Err(EditError::AssetExists(asset.id));
+                }
+                for name in [&asset.file, &asset.id] {
+                    if !asset::is_plain(name) {
+                        return Err(DocumentError::BadFile(name.clone()).into());
+                    }
+                }
+                self.assets.push(asset);
+            }
+            Edit::RemoveAsset { asset } => {
+                if self.asset(&asset).is_none() {
+                    return Err(EditError::NoAsset(asset));
+                }
+                if let Some(clip) = self.uses(&asset).find(|c| self.is_locked(&c.track)) {
+                    return Err(EditError::Locked(clip.track.clone()));
+                }
+                self.clips.retain(|c| c.content.asset() != Some(&asset));
+                self.assets.retain(|a| a.id != asset);
             }
             Edit::SetTrack { track } => {
                 let Some(old) = self.tracks.iter_mut().find(|t| t.id == track.id) else {
@@ -124,11 +174,11 @@ impl Project {
                 };
                 *old = track;
             }
-            Edit::AddTrack { track } => {
+            Edit::AddTrack { track, at } => {
                 if self.track_index(&track.id).is_some() {
                     return Err(EditError::TrackExists(track.id));
                 }
-                self.tracks.push(track);
+                self.tracks.insert(at.min(self.tracks.len()), track);
             }
             Edit::RemoveTrack { track } => {
                 self.editable_track(&track)?;
@@ -161,6 +211,13 @@ impl Project {
         }
     }
 
+    fn check_asset(&self, content: &Content) -> Result<(), EditError> {
+        match content.asset().filter(|id| self.asset(id).is_none()) {
+            Some(id) => Err(EditError::NoAsset(id.into())),
+            None => Ok(()),
+        }
+    }
+
     fn check_new_id(&self, id: &str) -> Result<(), EditError> {
         match self.clips.iter().any(|c| c.id == id) {
             true => Err(EditError::ClipExists(id.into())),
@@ -180,6 +237,9 @@ impl Clip {
             duration: self.duration - length,
             ..self.clone()
         };
+        second
+            .content
+            .set_from(self.content.from().saturating_add(length));
         second.motion[0] = self.offset_at(at);
         second.fade[0] = 0;
         self.motion[1] = self.offset_at(at - 1);

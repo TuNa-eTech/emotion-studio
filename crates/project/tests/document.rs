@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use emotion_project::{
-    Author, Clip, Content, Edit, EditError, Gesture, History, Placement, Project, Size, Track,
+    Asset, Author, Clip, Content, Edit, EditError, Gesture, History, Media, Placement, Project,
+    Size, Track,
 };
 use proptest::prelude::*;
 
@@ -32,6 +33,7 @@ fn a_locked_track_refuses_edits_to_its_clips() {
         track: track.into(),
         start: 0,
         duration: 10,
+        from: 0,
     };
 
     assert_eq!(
@@ -99,6 +101,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
     };
     let track =
         || prop::sample::select(vec!["titles", "shapes", "overlay", "nope"]).prop_map(String::from);
+    let file = || prop::sample::select(vec!["file-1", "file-2"]).prop_map(String::from);
     let text = |text: String| Content::Text {
         x: 0.0,
         y: 0.0,
@@ -116,6 +119,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
                     track,
                     start,
                     duration,
+                    from: 0,
                 },
             }
         }),
@@ -148,12 +152,31 @@ fn any_edit() -> impl Strategy<Value = Edit> {
                 locked
             },
         }),
-        track().prop_map(|id| Edit::AddTrack {
+        (track(), 0usize..5).prop_map(|(id, at)| Edit::AddTrack {
+            at,
             track: Track {
                 id,
                 ..Track::default()
             }
         }),
+        (file(), 1u32..300).prop_map(|(id, frames)| Edit::AddAsset {
+            asset: Asset {
+                name: id.clone(),
+                file: id.clone(),
+                id,
+                media: Media::Audio { frames },
+            }
+        }),
+        file().prop_map(|asset| Edit::RemoveAsset { asset }),
+        (clip(), file(), 0u32..300).prop_map(|(clip, asset, from)| Edit::SetContent {
+            clip,
+            content: Content::Audio {
+                asset,
+                from,
+                volume: 1.0
+            },
+        }),
+        (clip(), any::<[u32; 2]>()).prop_map(|(clip, fade)| Edit::SetFade { clip, fade }),
         track().prop_map(|track| Edit::RemoveTrack { track }),
     ]
 }
@@ -239,7 +262,7 @@ proptest! {
         let mut project = Project::demo();
         let id = project.clips[clip].id.clone();
         let track = project.tracks[track].id.clone();
-        let to = Placement { track: track.clone(), start, duration };
+        let to = Placement { track: track.clone(), start, duration, from: 0 };
         project.apply(Edit::Place { clip: id.clone(), to }).unwrap();
 
         let placed = project.clips.iter().find(|c| c.id == id).unwrap();

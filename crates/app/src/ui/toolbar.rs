@@ -69,6 +69,17 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             |s| s.delete_selected(s.timeline.switches.ripple),
             k,
         ))
+        .child(
+            button(
+                "mix",
+                &icons::SOUND,
+                "Âm lượng và fade",
+                super::mix::clip(s).is_none(),
+                |s| s.media.mixing ^= true,
+                k,
+            )
+            .expanded(s.media.mixing),
+        )
         .child(divider(k))
         .child(toggle(
             "snapping",

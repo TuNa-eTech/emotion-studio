@@ -1,6 +1,11 @@
 //! Icons the kit does not have. Drawn here on a 16 point grid.
 
-use rune::Icon;
+use rune::{Color, Icon};
+
+/// The colour of waveforms, on the dark ground of clips and tiles in both themes.
+pub fn wave() -> Color {
+    Color::srgb(0x5eead4)
+}
 
 const fn icon(name: &'static str, body: &'static str) -> Icon {
     Icon {

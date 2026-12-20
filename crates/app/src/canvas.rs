@@ -191,6 +191,8 @@ pub struct Canvas {
     /// In a cell because only drawing knows the size.
     fit: Cell<Fit>,
     screen: Cell<Screen>,
+    /// Where the stage is in the window, as `[x, y, width, height]`.
+    place: Cell<[f32; 4]>,
     /// The seek bar: how far along it is and how wide.
     along: Cell<[f32; 2]>,
     /// Live, so that playback does not rebuild the view.
@@ -209,6 +211,7 @@ impl Canvas {
             color: TextEdit::default(),
             fit: Cell::default(),
             screen: Cell::default(),
+            place: Cell::default(),
             along: Cell::default(),
             thumb: Live::new([0.0, 0.0]),
             clock: LiveText::new(minutes(0, 1)),
@@ -226,6 +229,17 @@ impl Canvas {
         let margin = if self.is_full() { 0.0 } else { MARGIN };
         self.fit.set(Fit::new(stage, size, margin));
         self.fit.get()
+    }
+
+    /// Called as the window is drawn.
+    pub fn set_place(&self, place: [f32; 4]) {
+        self.place.set(place);
+    }
+
+    /// Whether a point of the window is over the stage.
+    pub fn is_over(&self, [x, y]: [f32; 2]) -> bool {
+        let [left, top, width, height] = self.place.get();
+        (left..left + width).contains(&x) && (top..top + height).contains(&y)
     }
 
     // The seek bar

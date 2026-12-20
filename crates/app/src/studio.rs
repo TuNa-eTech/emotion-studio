@@ -1,7 +1,7 @@
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
-use emotion_project::{Author, Edit, History, Project};
+use emotion_project::{Author, Clip, Edit, History, Project};
 use emotion_render::{ClipBox, PreviewEngine, PreviewFrame, PreviewStats};
 use rune::native_surface::{ByteFrame, ColorInfo, Format};
 use rune::prefs::Prefs;
@@ -11,13 +11,17 @@ use crate::bench::Bench;
 use crate::canvas::{Canvas, Look};
 use crate::export::{Choice, Exporter};
 use crate::layout::{Panel, Panels};
+use crate::media::Media;
 use crate::pictures::Pictures;
 use crate::projects::Projects;
+use crate::speaker;
 use crate::theme::Theme;
 use crate::timeline::{Switches, Timeline};
 
 /// How long `--playback-test` plays, in seconds.
 const PLAYBACK_TEST: f64 = 8.0;
+/// Seconds it waits first, so that it does not measure the app starting.
+const SETTLE: f64 = 2.0;
 
 /// Names the folder the settings are saved in. Same as the bundle id in `Cargo.toml`.
 const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
@@ -29,6 +33,9 @@ const SWITCHES: &str = "timeline";
 const LOOK: &str = "preview";
 const EXPORT: &str = "export";
 
+/// Seconds between two looks whether the media files are still there.
+const LOOK_EVERY: f64 = 2.0;
+
 /// Seconds without an edit before the project is saved.
 const SAVE_AFTER: f64 = 0.5;
 
@@ -39,6 +46,9 @@ pub struct Studio {
     pub timeline: Timeline,
     pub canvas: Canvas,
     pub exporter: Exporter,
+    pub media: Media,
+    /// The selected clip while its volume or a fade is being dragged.
+    pub mixing_draft: Option<Clip>,
     pub pictures: Pictures,
     pub picture: NativeSurface,
     pub engine: PreviewEngine,
@@ -54,6 +64,8 @@ pub struct Studio {
     save_at: Option<f64>,
     prefs: Prefs,
     stats_at: f64,
+    /// When the media files were last looked for.
+    looked_at: f64,
     /// Set by `--playback-test`: when playback started, once it has.
     playback_test: Option<Option<f64>>,
     /// Set by `--timeline-test`.
@@ -69,6 +81,7 @@ struct Rendered {
     /// Of the engine, see [`PreviewEngine::revision`].
     revision: u64,
     boxes: Option<Vec<ClipBox>>,
+    sharp: bool,
 }
 
 impl Studio {
@@ -98,7 +111,12 @@ impl Studio {
         let (sender, rendered) = mpsc::channel();
         let waker = Arc::new(OnceLock::<Waker>::new());
         let look: Look = prefs.get(LOOK).unwrap_or_default();
-        let engine = PreviewEngine::spawn(project.clone(), look.detail.scale(), {
+        let mut media = Media::new(projects.library(), projects.files());
+        media.open(projects.files(), &project);
+        let files = media.files.clone();
+        let speaker = Box::new(speaker::open);
+        let scale = look.detail.scale();
+        let engine = PreviewEngine::spawn(project.clone(), files, scale, speaker, {
             let (picture, waker) = (picture.clone(), waker.clone());
             let mut id = 0;
             let headless = rune::is_headless();
@@ -114,6 +132,7 @@ impl Studio {
                         frame,
                         revision: shown.revision,
                         boxes: shown.boxes,
+                        sharp: shown.sharp,
                     });
                     if let Some(waker) = waker.get() {
                         waker();
@@ -126,6 +145,8 @@ impl Studio {
             timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
             canvas: Canvas::new(look),
             exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
+            media,
+            mixing_draft: None,
             pictures: Pictures::spawn(),
             history: History::new(project),
             projects,
@@ -139,6 +160,7 @@ impl Studio {
             stats: PreviewStats::default(),
             error: None,
             stats_at: 0.0,
+            looked_at: 0.0,
             playback_test: has_flag("--playback-test").then_some(None),
             bench: None,
             rendered,
@@ -148,7 +170,13 @@ impl Studio {
             studio.show(Bench::project());
             studio.bench = Some(Bench::default());
         }
-        studio.pictures.want(studio.history.project());
+        studio
+            .pictures
+            .want(studio.history.project(), &studio.media.files);
+        if rune::is_headless() {
+            studio.media.importer.flush();
+            studio.poll_media();
+        }
         studio.wait_if_headless(0);
         studio
     }
@@ -157,9 +185,10 @@ impl Studio {
         self.picture.set_waker(waker.clone());
         self.pictures.set_waker(waker.clone());
         self.exporter.set_waker(waker.clone());
+        self.media.importer.set_waker(waker.clone());
         let _ = self.waker.set(waker.clone());
         self.projects.saver.set_waker(waker);
-        if has_flag("--autoplay") || self.playback_test.is_some() {
+        if has_flag("--autoplay") {
             self.engine.play();
         }
     }
@@ -185,7 +214,12 @@ impl Studio {
         redraw |= self.pictures.poll();
         redraw |= self.take_rendered();
         redraw |= self.exporter.poll();
-        if self.exporter.status().is_some() {
+        redraw |= self.poll_media();
+        if now - self.looked_at >= LOOK_EVERY {
+            self.looked_at = now;
+            redraw |= self.media.look_for(self.history.project());
+        }
+        if self.exporter.status().is_some() || self.media.importer.is_copying() {
             tx.wake_after(Duration::from_millis(100));
         }
         self.follow_writing();
@@ -199,15 +233,30 @@ impl Studio {
             tx.wake_after(Duration::from_millis(8));
         }
         if let Some(started) = &mut self.playback_test
-            && now - *started.get_or_insert(now) >= PLAYBACK_TEST
+            && let at = now - *started.get_or_insert(now) - SETTLE
+            && at < PLAYBACK_TEST
         {
+            if at >= 0.0 && !playing {
+                self.engine.play();
+            }
+            tx.wake_after(Duration::from_millis(8));
+        } else if self.playback_test.is_some() {
             let PreviewStats {
-                played, dropped, ..
+                played,
+                dropped,
+                behind,
+                ..
             } = self.engine.stats();
             let (_, on_screen) = self.picture.counts();
             println!(
                 "{PLAYBACK_TEST} s: {played} frames rendered, {dropped} dropped, {on_screen} draws completed"
             );
+            if !behind.is_zero() {
+                println!(
+                    "picture at most {:.1} ms behind the sound",
+                    behind.as_secs_f64() * 1000.0
+                );
+            }
             self.playback_test = None;
             tx.quit();
         }
@@ -338,9 +387,11 @@ impl Studio {
 
     /// Shows the new document and plans to save it.
     fn changed(&mut self) {
+        self.mixing_draft = None;
         let project = self.history.project();
         self.engine.set_project(project.clone());
-        self.pictures.want(project);
+        self.media.look_for(project);
+        self.pictures.want(project, &self.media.files);
         self.timeline.changed(project);
         // The video may have become shorter.
         self.show_playhead(self.engine.frame());
@@ -362,6 +413,8 @@ impl Studio {
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
         self.exporter.finish();
+        self.media.importer.finish();
+        self.poll_media();
         self.save();
         self.projects.saver.finish();
     }
@@ -390,6 +443,9 @@ impl Studio {
         if id == self.projects.open {
             return;
         }
+        // Files still on their way in belong to this project.
+        self.media.importer.stop();
+        self.poll_media();
         self.save();
         self.projects.saver.flush();
         if let Some(project) = self.projects.switch(id) {
@@ -413,9 +469,16 @@ impl Studio {
 
     pub fn trash_project(&mut self, id: &str) {
         // Nothing may write to the folder after it moved.
+        let open = id == self.projects.open;
+        if open {
+            self.media.importer.stop();
+        }
         self.save();
         self.projects.saver.flush();
         if !self.projects.trash(id) {
+            if open {
+                self.media.prepare(self.history.project());
+            }
             return;
         }
         self.remember_pins();
@@ -468,11 +531,11 @@ impl Studio {
     /// Starts over with another document.
     fn show(&mut self, project: Project) {
         let project = Arc::new(project);
-        self.engine.pause();
-        self.engine.seek(0);
-        self.engine.set_region(None);
-        self.engine.set_project(project.clone());
-        self.pictures.want(&project);
+        self.media.importer.stop();
+        self.media.open(self.projects.files(), &project);
+        self.mixing_draft = None;
+        self.engine.open(project.clone(), self.media.files.clone());
+        self.pictures.want(&project, &self.media.files);
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.canvas.leave();
         self.history = History::new(project);
@@ -492,7 +555,7 @@ impl Studio {
         }
     }
 
-    fn wait_if_headless(&mut self, frame: u32) {
+    pub fn wait_if_headless(&mut self, frame: u32) {
         let revision = self.engine.revision();
         // Playback has moved on by the time its frames are here.
         while rune::is_headless()
@@ -500,7 +563,7 @@ impl Studio {
             && let Ok(rendered) = self.rendered.recv_timeout(Duration::from_secs(30))
         {
             self.canvas.boxes = rendered.boxes.unwrap_or_default();
-            if (rendered.frame, rendered.revision) == (frame, revision) {
+            if rendered.sharp && (rendered.frame, rendered.revision) == (frame, revision) {
                 break;
             }
         }

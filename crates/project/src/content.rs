@@ -27,9 +27,10 @@ impl Size {
 
 impl Content {
     pub fn shift(&mut self, [dx, dy]: [f32; 2]) {
-        let (x, y) = self.origin();
-        *x = tenths(*x + dx);
-        *y = tenths(*y + dy);
+        if let Some((x, y)) = self.origin() {
+            *x = tenths(*x + dx);
+            *y = tenths(*y + dy);
+        }
     }
 
     /// Grows the content around a point that stays in place. `by` is a factor across and one
@@ -39,11 +40,14 @@ impl Content {
             true => [by[0]; 2],
             false => by,
         };
-        let (x, y) = self.origin();
-        *x = tenths(fixed[0] + (*x - fixed[0]) * by[0]);
-        *y = tenths(fixed[1] + (*y - fixed[1]) * by[1]);
+        if let Some((x, y)) = self.origin() {
+            *x = tenths(fixed[0] + (*x - fixed[0]) * by[0]);
+            *y = tenths(fixed[1] + (*y - fixed[1]) * by[1]);
+        }
         match self {
-            Self::Rect { width, height, .. } => {
+            Self::Rect { width, height, .. }
+            | Self::Image { width, height, .. }
+            | Self::Video { width, height, .. } => {
                 *width = tenths(*width * by[0]);
                 *height = tenths(*height * by[1]);
             }
@@ -51,6 +55,7 @@ impl Content {
             Self::Text { size, .. } | Self::FrameCounter { size, .. } => {
                 *size = tenths(*size * by[0]);
             }
+            Self::Audio { .. } => {}
         }
     }
 
@@ -59,12 +64,14 @@ impl Content {
         !matches!(self, Self::Rect { .. })
     }
 
-    pub fn color(&self) -> &str {
+    /// The colour of what has one. Pictures and sounds do not.
+    pub fn color(&self) -> Option<&str> {
         match self {
             Self::Rect { fill, .. } | Self::Text { fill, .. } | Self::FrameCounter { fill, .. } => {
-                fill
+                Some(fill)
             }
-            Self::Glow { color, .. } => color,
+            Self::Glow { color, .. } => Some(color),
+            Self::Image { .. } | Self::Video { .. } | Self::Audio { .. } => None,
         }
     }
 
@@ -74,6 +81,7 @@ impl Content {
                 fill
             }
             Self::Glow { color, .. } => color,
+            Self::Image { .. } | Self::Video { .. } | Self::Audio { .. } => return,
         };
         *color = to.into();
     }
@@ -82,7 +90,7 @@ impl Content {
     pub fn font_size(&self) -> Option<f32> {
         match self {
             Self::Text { size, .. } | Self::FrameCounter { size, .. } => Some(*size),
-            Self::Rect { .. } | Self::Glow { .. } => None,
+            _ => None,
         }
     }
 
@@ -106,12 +114,58 @@ impl Content {
         }
     }
 
-    fn origin(&mut self) -> (&mut f32, &mut f32) {
+    /// The id of the file it shows or plays.
+    pub fn asset(&self) -> Option<&str> {
+        match self {
+            Self::Image { asset, .. } | Self::Video { asset, .. } | Self::Audio { asset, .. } => {
+                Some(asset)
+            }
+            _ => None,
+        }
+    }
+
+    /// Frames of the file before the first one used.
+    pub fn from(&self) -> u32 {
+        match self {
+            Self::Video { from, .. } | Self::Audio { from, .. } => *from,
+            _ => 0,
+        }
+    }
+
+    pub fn set_from(&mut self, to: u32) {
+        if let Self::Video { from, .. } | Self::Audio { from, .. } = self {
+            *from = to;
+        }
+    }
+
+    /// How loud it plays, 1 being the file's own volume. `None` for what never has sound.
+    pub fn volume(&self) -> Option<f32> {
+        match self {
+            Self::Video { volume, .. } | Self::Audio { volume, .. } => Some(*volume),
+            _ => None,
+        }
+    }
+
+    pub fn set_volume(&mut self, to: f32) {
+        if let Self::Video { volume, .. } | Self::Audio { volume, .. } = self {
+            *volume = to;
+        }
+    }
+
+    /// Whether there is something to see.
+    pub fn is_drawn(&self) -> bool {
+        !matches!(self, Self::Audio { .. })
+    }
+
+    fn origin(&mut self) -> Option<(&mut f32, &mut f32)> {
         match self {
             Self::Rect { x, y, .. }
             | Self::Glow { x, y, .. }
             | Self::Text { x, y, .. }
-            | Self::FrameCounter { x, y, .. } => (x, y),
+            | Self::FrameCounter { x, y, .. }
+            | Self::Image { x, y, .. }
+            | Self::Video { x, y, .. } => Some((x, y)),
+            Self::Audio { .. } => None,
         }
     }
 }
@@ -161,7 +215,7 @@ mod tests {
         };
         text.stretch([900.0, 500.0], [1.5, 9.0]);
         assert_eq!(text.font_size(), Some(150.0));
-        let (x, y) = text.origin();
+        let (x, y) = text.origin().unwrap();
         assert_eq!([*x, *y], [990.0, 530.0]);
     }
 }

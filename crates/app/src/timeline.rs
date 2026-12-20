@@ -7,7 +7,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use emotion_project::{Clip, Edit, Gesture, Placement, Project};
+use emotion_project::{Clip, Content, Edit, Gesture, Placement, Project, Spot};
 use rune::{Live, LiveText, TextEdit};
 use rune_kit::timeline::{RulerTick, compute_ruler_ticks, zoom_around_x};
 use serde::{Deserialize, Serialize};
@@ -59,6 +59,8 @@ pub struct Camera {
     pub top: f32,
     /// Of the area with the clips.
     pub size: [f32; 2],
+    /// Where that area is in the window.
+    pub origin: [f32; 2],
     end: u32,
     rows: usize,
 }
@@ -104,6 +106,16 @@ pub enum Part {
     Start,
     Body,
     End,
+}
+
+/// Where something new would go.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Landing {
+    pub spot: Spot,
+    pub start: u32,
+    pub duration: u32,
+    /// The frame an edge snapped to.
+    pub snapped: Option<u32>,
 }
 
 /// What a press took hold of.
@@ -187,9 +199,10 @@ impl Timeline {
     }
 
     /// Called as the view is drawn, with the size it has.
-    pub fn measure(&self, size: [f32; 2], project: &Project) -> Camera {
+    pub fn measure(&self, origin: [f32; 2], size: [f32; 2], project: &Project) -> Camera {
         self.look(|c| {
-            (c.size, c.end, c.rows) = (size, project.duration, project.tracks.len());
+            (c.origin, c.size) = (origin, size);
+            (c.end, c.rows) = (project.duration, project.tracks.len());
             if c.zoom == 0.0 {
                 c.fit(0..project.duration);
             }
@@ -240,6 +253,20 @@ impl Timeline {
         match self.selection_span(project) {
             Some(span) => drop(self.look(|c| c.fit(span))),
             None => self.zoom_to_fit(),
+        }
+    }
+
+    /// Scrolls up or down to the track of the selected clip that is lowest.
+    pub fn show_selected(&self, project: &Project) {
+        let rows = project.tracks.len();
+        let tracks = self.selected_clips(project);
+        let rows = tracks.filter_map(|c| Some(rows - 1 - project.track_index(&c.track)?));
+        if let Some(row) = rows.max() {
+            self.look(|c| {
+                c.rows = project.tracks.len();
+                let (top, height) = (row as f32 * TRACK, c.size[1]);
+                c.top = c.top.min(top).max(top + TRACK - height);
+            });
         }
     }
 
@@ -313,6 +340,50 @@ impl Timeline {
             _ => Part::Body,
         };
         Some((clip, part))
+    }
+
+    /// Says that the clips are not in view, so nothing can be dropped on them.
+    pub fn fold(&self) {
+        self.look(|c| c.origin = [f32::INFINITY; 2]);
+    }
+
+    /// Where `length` frames go when they are let go of at a point of the window. `free` turns
+    /// snapping off. Away from the free tracks it is wherever there is room for `content`.
+    pub fn land(
+        &self,
+        [x, y]: [f32; 2],
+        length: u32,
+        free: bool,
+        content: Option<&Content>,
+        project: &Project,
+    ) -> Option<Landing> {
+        let camera = self.camera();
+        let (x, y) = (x - camera.origin[0], y - camera.origin[1]);
+        let [width, height] = camera.size;
+        if camera.zoom == 0.0 || !(0.0..width).contains(&x) || !(0.0..height).contains(&y) {
+            return None;
+        }
+        let at = camera.frame(x).max(0.0);
+        let clips = project.clips.iter().flat_map(|c| [c.start, c.end()]);
+        let targets: Vec<u32> = [0, self.playhead].into_iter().chain(clips).collect();
+        let snapped = match self.switches.snapping && !free {
+            true => snap(&[0, length], &targets, at, SNAP / camera.zoom),
+            false => None,
+        };
+        let snapped = snapped.filter(|(start, _)| *start >= 0);
+        let track = self.track_at(y, project).map(|i| &project.tracks[i]);
+        let start = snapped.map_or(at.round() as u32, |(start, _)| start as u32);
+        let room = || match content {
+            Some(content) => project.spot(content, start..start.saturating_add(length)),
+            None => Spot::New(project.tracks.len()),
+        };
+        let track = track.filter(|t| !t.locked);
+        Some(Landing {
+            spot: track.map_or_else(room, |t| Spot::On(t.id.clone())),
+            start,
+            duration: length,
+            snapped: snapped.map(|(_, target)| target),
+        })
     }
 
     /// Takes hold of what is at a point. `add` keeps the clips selected before.
@@ -546,7 +617,7 @@ mod tests {
     fn demo() -> (Timeline, Project) {
         let project = Project::demo();
         let timeline = Timeline::new(30, Switches::default());
-        timeline.measure([400.0, 300.0], &project);
+        timeline.measure([0.0; 2], [400.0, 300.0], &project);
         timeline.look(|c| (c.zoom, c.left) = (2.0, 0.0));
         (timeline, project)
     }
@@ -567,18 +638,46 @@ mod tests {
                 track,
                 start,
                 duration,
+                from: 0,
             },
         }
+    }
+
+    #[test]
+    fn something_dropped_lands_on_the_track_under_it() {
+        let (timeline, mut project) = demo();
+        timeline.measure([100.0, 500.0], [400.0, 300.0], &project);
+        timeline.look(|c| (c.zoom, c.left) = (2.0, 0.0));
+        let land = |x: f32, y: f32, project: &Project| {
+            timeline.land([100.0 + x, 500.0 + y], 50, true, None, project)
+        };
+        let landing = land(80.0, TITLES, &project).unwrap();
+        assert_eq!(landing.spot, Spot::On("titles".into()));
+        assert_eq!((landing.start, landing.duration), (40, 50));
+        // Beside the clips is no place, and neither is a locked track.
+        assert_eq!(land(-1.0, TITLES, &project), None);
+        assert_eq!(land(80.0, 301.0, &project), None);
+        project.tracks[2].locked = true;
+        let landing = land(80.0, TITLES, &project).unwrap();
+        assert_eq!(landing.spot, Spot::New(project.tracks.len()));
+        // It snaps like a clip does: a tile starts at 16.
+        let snapped = timeline.land([134.0, 505.0], 50, false, None, &project);
+        assert_eq!(snapped.unwrap().start, 16);
+        timeline.fold();
+        assert_eq!(land(80.0, TITLES, &project), None);
     }
 
     #[test]
     fn the_first_draw_shows_everything() {
         let project = Project::demo();
         let timeline = Timeline::new(30, Switches::default());
-        let camera = timeline.measure([624.0, 300.0], &project);
+        let camera = timeline.measure([0.0; 2], [624.0, 300.0], &project);
         assert_eq!((camera.zoom, camera.left), (2.0, 0.0));
         // The user's zoom stays when the panel gets another size.
-        assert_eq!(timeline.measure([300.0, 200.0], &project).zoom, 2.0);
+        assert_eq!(
+            timeline.measure([0.0; 2], [300.0, 200.0], &project).zoom,
+            2.0
+        );
     }
 
     #[test]

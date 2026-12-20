@@ -135,6 +135,7 @@ impl Project {
                 track("overlay", "Overlay"),
             ],
             clips,
+            assets: Vec::new(),
         }
     }
 }

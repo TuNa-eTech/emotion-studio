@@ -2,15 +2,19 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use emotion_project::Project;
+use emotion_project::{Files, Project};
 use fframes::{
-    AbortSignal, EncoderOptions, FFramesLogger, FFramesLoggerVariant, RenderOptions, YuvMatrix,
+    AbortSignal, DynamicMediaProvider, EncoderOptions, FFramesLogger, FFramesLoggerVariant,
+    RenderOptions, Video, YuvMatrix,
 };
 use fframes_skia_renderer::metal::SkiaMetalCtx;
 use fframes_skia_renderer::{SkiaFFramesRenderer, SkiaPipelineConfig};
 
+use crate::Error;
 use crate::composition::with_composition;
-use crate::{Error, media};
+use crate::sources::{RATE, Sources};
+
+const AUDIO_BITRATE: i64 = 256_000;
 
 /// How to write a video file.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -77,37 +81,93 @@ impl FFramesLogger for Counter {
 /// cancelled leaves what was there.
 pub fn export(
     project: &Arc<Project>,
+    files: &Arc<Files>,
     how: Export,
     output: &Path,
     progress: &Arc<Progress>,
 ) -> Result<(), Error> {
+    let mut sources = Sources::new(files);
+    sources.load_pictures(project);
+    sources.load_sounds(project);
+    let media = sources.provider(project);
+    for clip in &project.clips {
+        let asset = clip.content.asset().and_then(|id| project.asset(id));
+        if let Some(asset) = asset.filter(|a| !files.asset(a).is_file()) {
+            return Err(Error::MissingRequiredMedia(asset.name.clone()));
+        }
+    }
+    let format = Output {
+        fps: project.fps,
+        size: project.size.pixels().map(|s| s as usize),
+        scale: how.scale,
+        bitrate: how.bitrate(project),
+        keyframes: 24,
+        part: None,
+    };
+    with_composition!(
+        project.clone(), &media, how.scale,
+        video => write(&video, &media, format, output, progress)
+    )
+}
+
+/// The technical side of a video file.
+pub(crate) struct Output {
+    pub fps: u32,
+    /// Of the composition.
+    pub size: [usize; 2],
+    pub scale: f64,
+    pub bitrate: i64,
+    /// Frames from one keyframe to the next.
+    pub keyframes: i32,
+    /// The fewest frames encoded in one go.
+    pub part: Option<usize>,
+}
+
+/// Writes any video to a file that appears when it is complete.
+pub(crate) fn write<V: Video + Sync + Send>(
+    video: &V,
+    media: &DynamicMediaProvider<'_>,
+    format: Output,
+    output: &Path,
+    progress: &Arc<Progress>,
+) -> Result<(), Error> {
+    // With five or more at once, as `cargo test` would have, macOS stops answering. The app has two
+    // at most: an export and a light copy.
+    #[cfg(test)]
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    #[cfg(test)]
+    let _one = ONE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let drafts = Drafts::new(output)?;
-    let media = media();
-    let [width, height] = project
+    let [width, height] = format
         .size
-        .pixels()
-        .map(|s| (f64::from(s) * how.scale).round() as usize);
+        .map(|s| (s as f64 * format.scale).round() as usize);
     let gpu = SkiaMetalCtx::new(width, height)?;
     let backend = SkiaFFramesRenderer::new_metal(&gpu, SkiaPipelineConfig::default())?;
     let options = RenderOptions {
-        media: Some(&media),
-        override_fps: Some(project.fps as usize),
-        scale_resolution: how.scale,
+        media: Some(media),
+        override_fps: Some(format.fps as usize),
+        scale_resolution: format.scale,
         logger: FFramesLoggerVariant::Custom(Arc::new(Counter(progress.clone()))),
         abort_signal: Some(&progress.stop),
         tmp_files_directory: Some(&drafts.parts),
         video_encoder_options: EncoderOptions {
             preferred_encoder: Some("h264_videotoolbox"),
             color_matrix: YuvMatrix::Bt709,
-            bitrate: Some(how.bitrate(project)),
+            bitrate: Some(format.bitrate),
+            gop_size: format.keyframes,
+            segment_frames: format.part,
+            ..Default::default()
+        },
+        audio_encoder_options: EncoderOptions {
+            sample_rate: RATE as usize,
+            bitrate: Some(AUDIO_BITRATE),
             ..Default::default()
         },
         ..Default::default()
     };
-    with_composition!(
-        project.clone(),
-        video => fframes::render(&drafts.video, &video, backend, &options)
-    )?;
+    fframes::render(&drafts.video, video, backend, &options)?;
     // fframes does not look at the signal while it joins the parts.
     if progress.stop.is_aborted() {
         return Err(Error::Aborted);
@@ -176,7 +236,14 @@ mod tests {
         let dir = folder("export");
         let project = Arc::new(Project::demo());
         let progress = Arc::new(Progress::default());
-        export(&project, SMALL, &dir.join("a.mp4"), &progress).unwrap();
+        export(
+            &project,
+            &Arc::default(),
+            SMALL,
+            &dir.join("a.mp4"),
+            &progress,
+        )
+        .unwrap();
         assert_eq!(progress.frames(), project.duration as usize);
         assert_eq!(files(&dir), ["a.mp4"]);
         assert!(std::fs::metadata(dir.join("a.mp4")).unwrap().len() > 10_000);
@@ -195,7 +262,7 @@ mod tests {
         let progress = Arc::new(Progress::default());
         let worker = std::thread::spawn({
             let (output, progress) = (output.clone(), progress.clone());
-            move || export(&project, SMALL, &output, &progress)
+            move || export(&project, &Arc::default(), SMALL, &output, &progress)
         });
         while progress.frames() < 50 && !worker.is_finished() {
             std::thread::sleep(Duration::from_millis(1));

@@ -199,7 +199,8 @@ fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
 // The bar
 
 fn bar(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Option<El> {
-    let (clip, content) = s.selected_content()?;
+    // Pictures and videos have nothing to change here.
+    let (clip, content) = s.selected_content().filter(|(_, c)| c.color().is_some())?;
     let rect = fit.rect(s.canvas.find(clip)?);
     let writing = s.canvas.writing.as_ref().filter(|w| w.0 == clip);
     let rows = 1 + usize::from(writing.is_some()) + usize::from(s.canvas.palette);
@@ -312,6 +313,7 @@ fn main_row(content: &Content, k: &Kit) -> El {
         Content::Glow { .. } => "Quầng sáng",
         Content::Text { .. } => "Chữ",
         Content::FrameCounter { .. } => "Bộ đếm",
+        Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => "Media",
     };
     line()
         .child(
@@ -325,18 +327,18 @@ fn main_row(content: &Content, k: &Kit) -> El {
         )
         .children(size)
         .children(write)
-        .child(
-            swatch(content.color(), 20.0, k)
+        .children(content.color().map(|color| {
+            swatch(color, 20.0, k)
                 .key("color")
                 .help("Màu")
                 .label("Màu")
-                .on_press(|s: &mut Studio| s.toggle_palette()),
-        )
+                .on_press(|s: &mut Studio| s.toggle_palette())
+        }))
 }
 
 fn palette(s: &Studio, content: &Content, width: f32, k: &Kit) -> El {
     let swatches = COLORS.map(|(color, name)| {
-        let ring = match content.color() == color {
+        let ring = match content.color() == Some(color) {
             true => k.c.icon_accent,
             false => k.c.border_base,
         };

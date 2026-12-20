@@ -176,7 +176,13 @@ impl Studio {
             name: free_track_name(project),
             ..Track::default()
         };
-        self.edit("Thêm track", [Edit::AddTrack { track }]);
+        self.edit(
+            "Thêm track",
+            [Edit::AddTrack {
+                track,
+                at: usize::MAX,
+            }],
+        );
     }
 
     pub fn remove_track(&mut self, id: &str) {
@@ -225,7 +231,7 @@ impl Studio {
 }
 
 /// `Track 1`, `Track 2`... whichever no track has yet.
-fn free_track_name(project: &Project) -> String {
+pub fn free_track_name(project: &Project) -> String {
     let taken = |name: &String| project.tracks.iter().any(|t| t.name == *name);
     let names = (project.tracks.len() + 1..).map(|n| format!("Track {n}"));
     names

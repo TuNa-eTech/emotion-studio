@@ -8,6 +8,10 @@ patch = [
     "src/canvas.rs",
     "src/canvas_actions.rs",
     "src/export.rs",
+    "src/importer.rs",
+    "src/media.rs",
+    "src/media_actions.rs",
+    "src/pictures.rs",
     "src/projects.rs",
     "src/studio.rs",
     "src/theme.rs",
@@ -20,6 +24,7 @@ patch = [
     "src/ui/stage.rs",
     "src/ui/export.rs",
     "src/ui/media.rs",
+    "src/ui/mix.rs",
     "src/ui/timeline.rs",
     "src/ui/toolbar.rs",
 ]
