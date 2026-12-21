@@ -351,7 +351,7 @@ impl Studio {
         self.save_chats();
         tx.scroll_to_bottom("messages");
         if r.plan.export {
-            self.choose_export(tx)
+            self.open_export(tx)
         }
     }
     pub fn stop_local(&mut self) {

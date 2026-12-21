@@ -1,170 +1,335 @@
-//! Writes the video on a worker thread while the window goes on.
+//! The export dialog has its own draft. An export in flight owns its snapshot.
+mod actions;
+mod destination;
+use destination::Policy;
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use emotion_project::{Files, Project};
-use emotion_render::{Error, Export, Progress, Quality};
-use rune::Waker;
+use emotion_render::{Export, Progress, Quality};
+use rune::{NativeSurface, TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 
-/// The short side of the video, and its size against the composition.
-pub const SIZES: [(&str, f64); 3] = [("720p", 2.0 / 3.0), ("1080p", 1.0), ("4K", 2.0)];
+pub const SIZES: [(&str, u32); 6] = [
+    ("480p", 480),
+    ("720p", 720),
+    ("1080p", 1080),
+    ("2K", 1152),
+    ("1440p", 1440),
+    ("4K", 2160),
+];
 pub const QUALITIES: [(&str, Quality); 3] = [
-    ("Low", Quality::Small),
-    ("Medium", Quality::Good),
+    ("Draft", Quality::Small),
+    ("Balanced", Quality::Good),
     ("High", Quality::Best),
 ];
 
-/// Indexes into [`SIZES`] and [`QUALITIES`], saved between runs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "Saved")]
 pub struct Choice {
-    pub size: usize,
-    pub quality: usize,
+    pub resolution: u32,
+    pub quality: Level,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub enum Level {
+    Draft,
+    #[default]
+    Balanced,
+    High,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SavedLevel {
+    Name(Level),
+    Index(usize),
+}
+#[derive(Deserialize)]
+struct Saved {
+    size: Option<usize>,
+    resolution: Option<u32>,
+    quality: Option<SavedLevel>,
+}
+impl From<Saved> for Choice {
+    fn from(saved: Saved) -> Self {
+        let resolution = saved
+            .resolution
+            .or_else(|| saved.size.map(|i| [720, 1080, 2160][i.min(2)]))
+            .filter(|h| SIZES.iter().any(|&(_, v)| v == *h))
+            .unwrap_or(1080);
+        let quality = match saved.quality {
+            Some(SavedLevel::Name(level)) => level,
+            Some(SavedLevel::Index(i)) => Level::ALL[i.min(2)],
+            None => Level::Balanced,
+        };
+        Self {
+            resolution,
+            quality,
+        }
+    }
+}
+impl Level {
+    pub const ALL: [Self; 3] = [Self::Draft, Self::Balanced, Self::High];
+}
 impl Default for Choice {
     fn default() -> Self {
         Self {
-            size: 1,
-            quality: 1,
+            resolution: 1080,
+            quality: Level::Balanced,
         }
     }
 }
-
 impl Choice {
-    /// Saved settings may be from another version.
-    pub fn checked(self) -> Self {
-        Self {
-            size: self.size.min(SIZES.len() - 1),
-            quality: self.quality.min(QUALITIES.len() - 1),
-        }
-    }
-
     pub fn how(self) -> Export {
         Export {
-            scale: SIZES[self.size].1,
-            quality: QUALITIES[self.quality].1,
+            scale: self.resolution as f64 / 1080.,
+            quality: QUALITIES[self.quality as usize].1,
         }
     }
 }
 
-/// How the last export ended.
+#[derive(Default)]
+pub struct Draft {
+    pub name: TextEdit,
+    pub folder: Option<PathBuf>,
+    pub range: Option<Range<u32>>,
+}
+impl Draft {
+    pub fn has_extension(&self) -> bool {
+        stem(&self.name.text) != self.name.text.trim()
+    }
+    pub fn path(&self) -> Result<PathBuf, &'static str> {
+        let name = stem(&self.name.text);
+        if name.len() > 245 {
+            return Err("Shorten the file name.");
+        }
+        if name.is_empty()
+            || name.starts_with('.')
+            || name.contains(['/', '\\', ':'])
+            || name.chars().any(char::is_control)
+        {
+            return Err("Enter a valid file name without slashes or a leading dot.");
+        }
+        let dir = self
+            .folder
+            .as_ref()
+            .ok_or("Choose a folder to save your video.")?;
+        Ok(dir.join(format!("{name}.mp4")))
+    }
+}
+fn stem(name: &str) -> &str {
+    let mut name = name.trim();
+    while let Some(head) = name.get(..name.len().saturating_sub(4))
+        && name[head.len()..].eq_ignore_ascii_case(".mp4")
+    {
+        name = head.trim_end();
+    }
+    name
+}
+#[derive(Clone)]
+struct Request {
+    doc: Arc<Project>,
+    files: Arc<Files>,
+    frames: Range<u32>,
+    how: Export,
+    file: PathBuf,
+}
+impl Request {
+    fn audio(&self) -> bool {
+        audio_in(&self.doc, &self.frames)
+    }
+}
+pub fn audio_in(doc: &Project, frames: &Range<u32>) -> bool {
+    doc.heard()
+        .any(|(c, _, _)| c.start < frames.end && c.end() > frames.start)
+}
+
 pub enum End {
     Done { file: PathBuf, bytes: u64 },
+    Conflict(destination::Existing),
     Cancelled,
     Failed(String),
 }
 
 struct Job {
-    file: PathBuf,
     frames: u32,
     started: Instant,
     progress: Arc<Progress>,
-    result: mpsc::Receiver<Result<(), Error>>,
+    result: mpsc::Receiver<End>,
     worker: JoinHandle<()>,
     shown: usize,
 }
-
-/// What the panel says about the export going on.
 pub struct Status {
     pub done: u32,
     pub frames: u32,
     pub left: Option<Duration>,
+    pub cancelling: bool,
 }
-
 impl Status {
     pub fn share(&self) -> f32 {
         self.done as f32 / self.frames.max(1) as f32
     }
 }
 
-/// What opening the export panel changes about the others.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Before {
-    pub media_open: bool,
-    pub prefers_chat: bool,
-}
-
 pub struct Exporter {
-    /// The panels as they were before its own opened. `None` while it is closed.
-    pub open: Option<Before>,
+    pub open: bool,
+    pub quitting: bool,
     pub choice: Choice,
+    pub draft: Draft,
+    pub recent: Vec<PathBuf>,
     pub end: Option<End>,
-    /// The project the video is of.
+    pub elapsed: Duration,
     pub project: String,
+    pub picture: NativeSurface,
+    pub note: Option<String>,
+    pub return_to: Option<String>,
+    initial_folder: Option<mpsc::Receiver<Option<PathBuf>>>,
+    request: Option<Request>,
     job: Option<Job>,
     waker: Option<Waker>,
 }
-
 impl Exporter {
     pub fn new(choice: Choice) -> Self {
         Self {
-            open: None,
-            choice: choice.checked(),
+            open: false,
+            quitting: false,
+            choice,
+            draft: Draft::default(),
+            recent: vec![],
             end: None,
+            elapsed: Duration::ZERO,
             project: String::new(),
+            picture: NativeSurface::new(),
+            note: None,
+            return_to: None,
+            initial_folder: None,
+            request: None,
             job: None,
             waker: None,
         }
     }
-
-    pub fn set_waker(&mut self, waker: Waker) {
-        self.waker = Some(waker);
+    // A previous export may have been on a disconnected volume. Do not block
+    // the editor or overwrite a folder the user has since chosen explicitly.
+    fn suggest_folder(&mut self) {
+        let recent = self.recent.clone();
+        let wake = self.waker.clone();
+        let (tx, rx) = mpsc::channel();
+        self.initial_folder = Some(rx);
+        let check = move || {
+            let folder = recent.into_iter().chain(movies()).find(|dir| {
+                dir.is_dir() && rustix::fs::access(dir, rustix::fs::Access::WRITE_OK).is_ok()
+            });
+            let _ = tx.send(folder);
+            if let Some(w) = wake {
+                w()
+            }
+        };
+        if rune::is_headless() {
+            check();
+            self.poll_folder();
+        } else {
+            std::thread::spawn(check);
+        }
+    }
+    fn poll_folder(&mut self) -> bool {
+        let Some(rx) = &self.initial_folder else {
+            return false;
+        };
+        let folder = match rx.try_recv() {
+            Ok(dir) => dir,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => None,
+        };
+        self.initial_folder = None;
+        if self.draft.folder.is_some() {
+            return false;
+        }
+        self.draft.folder = folder;
+        true
     }
 
-    /// Starts writing `project` as it is now; later edits do not change the video.
-    pub fn start(&mut self, project: Arc<Project>, files: Arc<Files>, file: PathBuf) {
+    pub fn set_waker(&mut self, waker: Waker) {
+        self.waker = Some(waker)
+    }
+    pub fn doc<'a>(&'a self, current: &'a Project) -> &'a Project {
+        self.request.as_ref().map_or(current, |r| r.doc.as_ref())
+    }
+    pub fn output(&self) -> Option<&Path> {
+        self.request.as_ref().map(|r| r.file.as_path())
+    }
+    pub fn range(&self, doc: &Project) -> Range<u32> {
+        self.request
+            .as_ref()
+            .map(|r| r.frames.clone())
+            .or_else(|| self.draft.range.clone())
+            .unwrap_or(0..doc.duration)
+    }
+    pub fn start(&mut self, doc: Arc<Project>, files: Arc<Files>, file: PathBuf) {
         if self.job.is_some() {
             return;
         }
+        self.request = Some(Request {
+            frames: self.draft.range.clone().unwrap_or(0..doc.duration),
+            doc,
+            files,
+            file,
+            how: self.choice.how(),
+        });
+        self.launch(Policy::Ask)
+    }
+    fn launch(&mut self, policy: Policy) {
+        if self.job.is_some() {
+            return;
+        }
+        let Some(request) = self.request.clone() else {
+            return;
+        };
         self.end = None;
+        self.note = None;
+        let frames = request.frames.len() as u32;
         let progress = Arc::new(Progress::default());
         let (report, result) = mpsc::channel();
-        let frames = project.duration;
+        let wake = self.waker.clone();
+        let counter = progress.clone();
         let worker = std::thread::Builder::new()
             .name("export".into())
-            .spawn({
-                let (file, progress) = (file.clone(), progress.clone());
-                let (how, waker) = (self.choice.how(), self.waker.clone());
-                move || {
-                    let done = emotion_render::export(&project, &files, how, &file, &progress);
-                    let _ = report.send(done);
-                    if let Some(waker) = waker {
-                        waker();
-                    }
+            .spawn(move || {
+                let done = destination::run(&request, policy, &counter).unwrap_or_else(End::Failed);
+                let _ = report.send(done);
+                if let Some(w) = wake {
+                    w()
                 }
-            })
-            .expect("spawn the export thread");
-        self.job = Some(Job {
-            file,
-            frames,
-            started: Instant::now(),
-            progress,
-            result,
-            worker,
-            shown: 0,
-        });
-    }
-
-    /// The end comes a moment later.
-    pub fn cancel(&self) {
-        if let Some(job) = &self.job {
-            job.progress.cancel();
+            });
+        match worker {
+            Ok(worker) => {
+                self.job = Some(Job {
+                    frames,
+                    started: Instant::now(),
+                    progress,
+                    result,
+                    worker,
+                    shown: 0,
+                })
+            }
+            Err(e) => self.end = Some(End::Failed(e.to_string())),
         }
     }
-
-    /// Cancels and waits until nothing is left of the export.
+    pub fn cancel(&self) {
+        if let Some(j) = &self.job {
+            j.progress.cancel();
+        }
+    }
     pub fn finish(&mut self) {
         self.cancel();
-        if let Some(job) = self.job.take() {
-            let _ = job.worker.join();
+        if let Some(j) = self.job.take() {
+            let _ = j.worker.join();
         }
     }
-
     pub fn status(&self) -> Option<Status> {
         let job = self.job.as_ref()?;
         let done = (job.progress.frames() as u32).min(job.frames);
@@ -172,45 +337,37 @@ impl Exporter {
             done,
             frames: job.frames,
             left: time_left(job.started.elapsed(), done, job.frames),
+            cancelling: job.progress.cancelled(),
         })
     }
-
-    /// Follows the export. Returns whether there is something new to show.
     pub fn poll(&mut self) -> bool {
         let Some(job) = &mut self.job else {
             return false;
         };
-        let result = match job.result.try_recv() {
-            Ok(result) => result,
+        let end = match job.result.try_recv() {
+            Ok(end) => end,
             Err(mpsc::TryRecvError::Empty) => {
-                let before = std::mem::replace(&mut job.shown, job.progress.frames());
-                return job.shown != before;
+                let done = job.progress.frames();
+                return std::mem::replace(&mut job.shown, done) != done;
             }
-            Err(mpsc::TryRecvError::Disconnected) => {
-                Err(Error::Custom("the export stopped unexpectedly".into()))
-            }
+            Err(_) => End::Failed("The render worker stopped unexpectedly.".into()),
         };
-        let file = std::mem::take(&mut job.file);
+        self.elapsed = job.started.elapsed();
         self.job = None;
-        self.end = Some(match result {
-            Ok(()) => End::Done {
-                bytes: std::fs::metadata(&file).map_or(0, |m| m.len()),
-                file,
-            },
-            Err(Error::Aborted) => End::Cancelled,
-            Err(Error::MissingRequiredMedia(name)) => End::Failed(format!("{name} is missing")),
-            Err(error) => {
-                tracing::warn!(%error, "export failed");
-                End::Failed(error.to_string())
-            }
-        });
+        if let End::Done { file, .. } = &end
+            && let Some(dir) = file.parent()
+        {
+            self.recent.retain(|p| p != dir);
+            self.recent.insert(0, dir.into());
+            self.recent.truncate(5);
+        }
+        self.end = Some(end);
         true
     }
 }
-
 /// From the speed so far, once there is enough to tell.
 fn time_left(passed: Duration, done: u32, frames: u32) -> Option<Duration> {
-    (done >= 10 && passed >= Duration::from_secs(1))
+    (done >= 10 && done < frames && passed >= Duration::from_secs(1))
         .then(|| passed.mul_f64(f64::from(frames - done) / f64::from(done)))
 }
 
@@ -232,7 +389,7 @@ pub fn megabytes(bytes: u64) -> String {
 /// Where videos go unless the user says otherwise.
 pub fn movies() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;
-    Some(Path::new(&home).join("Movies")).filter(|dir| dir.is_dir())
+    Some(Path::new(&home).join("Movies"))
 }
 
 #[cfg(test)]
@@ -258,7 +415,59 @@ mod tests {
     #[test]
     fn saved_choices_stay_in_range() {
         let saved: Choice = serde_json::from_str(r#"{"size":9}"#).unwrap();
-        assert_eq!(saved.checked().how().scale, 2.0);
+        assert_eq!(saved.how().scale, 2.0);
+    }
+
+    #[test]
+    fn legacy_4k_and_new_preset_ids_round_trip() {
+        use emotion_project::Size::*;
+        let old: Choice = serde_json::from_str(r#"{"size":2,"quality":1}"#).unwrap();
+        assert_eq!((old.resolution, old.quality), (2160, Level::Balanced));
+        for ((_, resolution), long) in SIZES.into_iter().zip([854, 1280, 1920, 2048, 2560, 3840]) {
+            let short = resolution as usize;
+            for (size, expected) in [
+                (Landscape, [long, short]),
+                (Portrait, [short, long]),
+                (Square, [short, short]),
+                (Feed, [short, short * 5 / 4]),
+            ] {
+                let doc = Project {
+                    size,
+                    ..Project::demo()
+                };
+                let mut previous = 0;
+                for quality in Level::ALL {
+                    let choice = Choice {
+                        resolution,
+                        quality,
+                    };
+                    let json = serde_json::to_string(&choice).unwrap();
+                    assert_eq!(serde_json::from_str::<Choice>(&json).unwrap(), choice);
+                    let how = choice.how();
+                    assert_eq!(how.dimensions(&doc), expected);
+                    assert!(how.bitrate(&doc) > previous);
+                    previous = how.bitrate(&doc);
+                    assert_eq!(
+                        how.target_bytes(&doc, doc.fps, true),
+                        (previous as u64 + 256_000) / 8
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn output_stays_in_the_chosen_folder_with_one_extension() {
+        let mut draft = Draft {
+            folder: Some("videos".into()),
+            ..Default::default()
+        };
+        for bad in ["", " ", ".mp4", "../a", "..", "x:y", "a/b", "a\\b", "a\nb"] {
+            draft.name = TextEdit::new(bad);
+            assert!(draft.path().is_err());
+        }
+        draft.name = TextEdit::new("  Tết.mp4.MP4 ");
+        assert_eq!(draft.path().unwrap(), Path::new("videos/Tết.mp4"));
     }
 
     #[test]
@@ -271,7 +480,11 @@ mod tests {
         };
         let mut exporter = Exporter::new(Choice::default());
         exporter.start(Arc::new(project), Arc::default(), dir.join("a.mp4"));
+        exporter.start(Arc::new(Project::demo()), Arc::default(), dir.join("b.mp4"));
+        assert_eq!(exporter.output(), Some(dir.join("a.mp4").as_path()));
+        let until = Instant::now() + Duration::from_secs(25);
         while exporter.status().unwrap().done < 5 {
+            assert!(Instant::now() < until && !exporter.job.as_ref().unwrap().worker.is_finished());
             std::thread::sleep(Duration::from_millis(5));
         }
         exporter.finish();

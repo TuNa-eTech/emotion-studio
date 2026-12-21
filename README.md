@@ -16,7 +16,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Đổi tỉ lệ khung: 16:9, 9:16, 1:1, 4:5. Phần tử giữ nguyên khoảng cách tới tâm khung.
 - Sửa ngay trên hình khi đang dừng: bấm để chọn, kéo để di chuyển, kéo góc để đổi cỡ, bấm đúp vào chữ để sửa. Thanh nhỏ cạnh phần tử đổi màu và cỡ chữ. Phần tử trên track đã khóa thì bấm xuyên qua.
 - Lưới và vùng an toàn của TikTok, Reels, Shorts, trong nút `⋯`.
-- Xuất MP4 ở 720p, 1080p hoặc 4K, có tiến độ và nút hủy. File chỉ xuất hiện khi đã xong.
+- [Xuất video](#xuất-video) MP4 trên máy, từ 480p đến 4K. Có thể xuất toàn bộ hoặc một đoạn và tiếp tục dựng trong khi xuất.
 - Dựng trên timeline: clip có tên và ảnh thu nhỏ; kéo một hay nhiều clip, cắt mép, cắt đôi, nhân bản, xóa, đóng khoảng trống. Chuột phải lên clip, track hay thước để mở menu.
 - Bật tắt bắt dính và dồn clip. Ẩn, tắt tiếng, khóa, đổi tên, thêm và xóa track.
 - Kéo khoảng hở giữa các panel để đổi cỡ, bấm nút ở góc panel để thu gọn. App nhớ lại cho lần mở sau.
@@ -29,6 +29,25 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
+
+## Xuất video
+
+1. Bấm **Export video** trên thanh trên cùng, tìm Export bằng `⌘K` hoặc duyệt bước Export trong Chat. Hộp thoại hiển thị một khung hình, thời lượng, kích thước và âm thanh của bản xuất.
+2. Giữ **Entire timeline** để xuất cả video. Muốn lấy một đoạn, đánh dấu In và Out trên timeline rồi chọn **Range → In / Out**. Mã thời gian hiển thị phút, giây và frame. Video lấy từ frame In đến ngay trước frame Out.
+3. Đặt tên, dùng **Browse…** chọn thư mục hoặc chọn một trong năm thư mục gần đây. App tự thêm `.mp4`. Nếu trùng tên, **Keep both** thêm số vào tên mới. **Replace** chỉ thay file cũ sau khi xuất thành công.
+4. Chọn độ phân giải và chất lượng. **Draft** cho file nhẹ, **Balanced** là mặc định, **High** tăng bitrate để giữ chi tiết. Dung lượng hiển thị là ước tính theo bitrate mục tiêu.
+5. Bấm **Export video**. Bấm **Run in background** hoặc `Esc` để tiếp tục dựng bản hiện tại. Giữ Studio mở và giữ các file nguồn tại chỗ. Bấm tiến độ trên thanh trên cùng để xem lại, hủy hoặc mở file đã xuất trong Finder.
+
+| Mức | 16∶9 | 9∶16 | 1∶1 | 4∶5 |
+|---|---|---|---|---|
+| 480p | 854 × 480 | 480 × 854 | 480 × 480 | 480 × 600 |
+| 720p | 1280 × 720 | 720 × 1280 | 720 × 720 | 720 × 900 |
+| 1080p | 1920 × 1080 | 1080 × 1920 | 1080 × 1080 | 1080 × 1350 |
+| 2K | 2048 × 1152 | 1152 × 2048 | 1152 × 1152 | 1152 × 1440 |
+| 1440p | 2560 × 1440 | 1440 × 2560 | 1440 × 1440 | 1440 × 1800 |
+| 4K / 2160p | 3840 × 2160 | 2160 × 3840 | 2160 × 2160 | 2160 × 2700 |
+
+File MP4 dùng H.264 với fps của dự án và AAC 48 kHz khi có âm thanh. Render đọc file gốc theo bản dựng lúc bấm xuất. Lưới, vùng an toàn, nhận xét và nét vẽ góp ý trên Preview chỉ hiện khi dựng.
 
 ## Góp ý trực tiếp trên Preview
 

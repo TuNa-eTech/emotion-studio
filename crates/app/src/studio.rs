@@ -188,6 +188,7 @@ impl Studio {
             rendered,
             waker,
         };
+        studio.exporter.recent = studio.prefs.get("export-folders").unwrap_or_default();
         if has_flag("--timeline-test") {
             studio.show(Bench::project());
             studio.bench = Some(Bench::default());
@@ -265,7 +266,7 @@ impl Studio {
             }
         }
         redraw |= self.take_rendered();
-        redraw |= self.exporter.poll();
+        redraw |= self.poll_export();
         redraw |= self.poll_media();
         redraw |= self.poll_finder();
         redraw |= self.poll_chat();
@@ -335,6 +336,9 @@ impl Studio {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.exporter.open {
+            return false;
+        }
         if self.media_key(event, tx) {
             return true;
         }
@@ -598,7 +602,8 @@ impl Studio {
 
     pub fn set_choice(&mut self, change: impl FnOnce(&mut Choice)) {
         change(&mut self.exporter.choice);
-        self.remember(EXPORT, &self.exporter.choice.clone());
+        let choice = self.exporter.choice;
+        self.remember(EXPORT, &choice);
     }
 
     pub fn open_project(&mut self, id: &str) {

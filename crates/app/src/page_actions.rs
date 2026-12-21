@@ -206,9 +206,7 @@ impl Studio {
             Command::Reveal => self.reveal_project(&self.projects.open.clone(), tx),
             Command::Export => {
                 self.go(Page::Editor);
-                if self.exporter.open.is_none() {
-                    self.toggle_export();
-                }
+                self.open_export(tx);
             }
             Command::ToggleSidebar => {
                 let open = self.panels.sidebar_open;

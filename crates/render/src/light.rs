@@ -103,5 +103,6 @@ fn output(fps: u32, size: [usize; 2]) -> Output {
         bitrate: BITRATE,
         keyframes: 1,
         part: Some(PART),
+        range: None,
     }
 }

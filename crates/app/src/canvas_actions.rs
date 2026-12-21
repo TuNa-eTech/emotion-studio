@@ -1,12 +1,10 @@
-//! What the preview's buttons, menus, drags and keys do, and the export panel's.
+//! What the preview's buttons, menus, drags and keys do.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use emotion_project::{Content, Edit, Project, Size};
-use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
+use rune::{Key, KeyEvent, TextEdit, Tx};
 
-use crate::export::{Before, End, file_name, movies};
 use crate::layout::Panel;
 use crate::request::Message;
 use crate::studio::Studio;
@@ -266,77 +264,6 @@ impl Studio {
                 // That is where they are sent from.
                 self.set_open(Panel::Chat, true);
             }
-        }
-    }
-
-    // Export
-
-    /// Opens or closes the export panel, which takes the place of the media panel.
-    pub fn toggle_export(&mut self) {
-        match self.exporter.open.take() {
-            Some(before) => {
-                self.panels.media_open = before.media_open;
-                self.panels.prefers_chat = before.prefers_chat;
-            }
-            None => {
-                self.exporter.open = Some(Before {
-                    media_open: self.panels.media_open,
-                    prefers_chat: self.panels.prefers_chat,
-                });
-                self.panels.set_open(Panel::Media, true);
-            }
-        }
-    }
-
-    /// Asks where the video goes and starts writing it.
-    pub fn choose_export(&mut self, tx: &mut Tx) {
-        let options = FileDialogOptions {
-            title: "Export video".into(),
-            directory: self.export_folder(),
-            file_name: Some(file_name(&self.history.project().title)),
-            confirm_label: Some("Export".into()),
-            ..FileDialogOptions::default()
-        };
-        tx.save_file(
-            options.filter("Video MP4", &["mp4"]),
-            |s: &mut Studio, answer, _| match answer {
-                Ok(Some(file)) => s.export_to(file),
-                Ok(None) => {}
-                Err(error) => {
-                    tracing::warn!(%error, "no save dialog");
-                    s.exporter.end = Some(End::Failed(error.to_string()));
-                }
-            },
-        );
-    }
-
-    /// The folder used last, or the user's movies.
-    fn export_folder(&self) -> Option<PathBuf> {
-        match &self.exporter.end {
-            Some(End::Done { file, .. }) => file.parent().map(Into::into),
-            _ => movies(),
-        }
-    }
-
-    /// Shows a finished video in the Finder, or plays it in the user's own player.
-    pub fn show_export(&mut self, file: &Path, reveal: bool, tx: &mut Tx) {
-        let shown = match reveal {
-            true => tx.reveal_path(file),
-            false => tx.open_path(file),
-        };
-        if let Err(error) = shown {
-            tracing::warn!(%error, "the video cannot be shown");
-        }
-    }
-
-    fn export_to(&mut self, file: PathBuf) {
-        let (project, files) = (self.history.project().clone(), self.media.files.clone());
-        self.exporter.project = self.projects.open.clone();
-        self.exporter.start(project, files, file);
-        // A snapshot does not wait for real time to pass.
-        while rune::is_headless() && self.exporter.status().is_some() {
-            std::thread::sleep(std::time::Duration::from_millis(5));
-            self.exporter.poll();
         }
     }
 }

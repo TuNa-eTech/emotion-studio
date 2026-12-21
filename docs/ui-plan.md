@@ -169,7 +169,10 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 - Nhấp đúp vào chữ để sửa; màu và cỡ chữ nằm trên một thanh nổi nhỏ.
 
 **Xuất video**
-- Bảng trong cột phải: độ phân giải, chất lượng, nơi lưu, tiến độ, hủy, mở trong Finder. Tiến độ lấy từ `FFramesLogger`, hủy bằng `AbortSignal`.
+- Dialog Rune mở từ Header, Command Palette hoặc Chat, giữ bố cục Media và Focus. Cột trái có ảnh từ playhead và thông số, cột phải có tên, thư mục, độ phân giải và chất lượng. Cửa sổ hẹp dùng một cột cuộn giữa tiêu đề và hàng nút.
+- [Bảng kích thước](../README.md#xuất-video) có 480p, 720p, 1080p, 2K, 1440p và 4K. Cấu hình lưu theo cạnh ngắn và tên mức chất lượng. Giá trị cũ `size = 2` vẫn là 4K.
+- Mỗi lần xuất giữ một bản dựng. `RenderOptions.frame_range` chọn khoảng [In, Out) trên trục thời gian gốc cho cả hình và tiếng. `FFramesLogger` báo số frame, `AbortSignal` yêu cầu hủy. Có thể ẩn dialog để dựng tiếp hoặc mở lại từ Header.
+- Kiểm tra thư mục, xung đột tên và dung lượng trên worker. Chỉ đưa file hoàn chỉnh vào đích. Hỗ trợ giữ cả hai bản, thay thế có xác nhận, thử lại, mở video và hiện trong Finder.
 
 **Xong khi:** `cargo measure` vẫn cho thấy preview khớp file xuất ở cả 4 tỉ lệ; hủy giữa chừng không để lại file hỏng.
 
@@ -184,7 +187,7 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 ## Giai đoạn 5: Media và âm thanh (phần 4) (đã xong)
 
 **Panel**
-- Media ở bên phải Preview, cùng vị trí với Export. Dưới 360 px, ba nguồn nằm trên một hàng. Từ 360 px, thanh chọn nguồn rộng 88 px nằm dọc cạnh lưới. Mỗi nguồn giữ riêng tìm kiếm, bộ lọc và vị trí cuộn.
+- Media ở bên phải Preview và giữ nguyên vị trí khi mở Export. Dưới 360 px, ba nguồn nằm trên một hàng. Từ 360 px, thanh chọn nguồn rộng 88 px nằm dọc cạnh lưới. Mỗi nguồn giữ riêng tìm kiếm, bộ lọc và vị trí cuộn.
 - **Project** nhập file hoặc thư mục từ Finder, hỗ trợ chọn nhiều file, sắp xếp theo tên, lần nhập hoặc số lượt dùng. Thư mục là nhãn trong dự án. Kéo để di chuyển file hoặc thư mục, xóa thư mục để đưa nội dung lên cấp cha. Xóa file đang dùng cần xác nhận, track khóa chặn thao tác này.
 - **Library** tổng hợp file còn tồn tại trên máy theo mã nội dung, ưu tiên bản của dự án đang mở. Có thể lọc theo dự án nguồn. Khi dùng, file được nhập vào dự án đích và tính lại thời lượng theo fps của dự án đó.
 - **Catalog** gồm 8 mẫu ngoại tuyến thuộc Titles, Lower Thirds, Backgrounds và Overlays. Mỗi mẫu có bản Mint và Coral. Mẫu dùng nhiều được xếp trước. Nền được chèn dưới các track hiện tại, các mẫu khác được chèn phía trên. Một lần hoàn tác gỡ toàn bộ lớp vừa chèn.

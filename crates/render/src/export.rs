@@ -1,3 +1,4 @@
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -32,14 +33,26 @@ pub enum Quality {
 }
 
 impl Export {
+    /// Use the encoder's even-pixel rounding, including 854 × 480.
+    pub fn dimensions(&self, project: &Project) -> [usize; 2] {
+        let [w, h] = project.size.pixels();
+        let size = fframes::VideoSize::new_scaled(w as usize, h as usize, self.scale);
+        [size.width, size.height]
+    }
+
+    pub fn target_bytes(&self, project: &Project, frames: u32, audio: bool) -> u64 {
+        let bits = self.bitrate(project) + if audio { AUDIO_BITRATE } else { 0 };
+        (bits as f64 * f64::from(frames) / (8. * f64::from(project.fps.max(1)))) as u64
+    }
+
     /// Bits per second: the same for every pixel, so a larger video gets more.
-    fn bitrate(&self, project: &Project) -> i64 {
+    pub fn bitrate(&self, project: &Project) -> i64 {
         let per_pixel = match self.quality {
             Quality::Small => 0.08,
             Quality::Good => 0.19,
             Quality::Best => 0.386,
         };
-        let [width, height] = project.size.pixels().map(|s| f64::from(s) * self.scale);
+        let [width, height] = self.dimensions(project).map(|s| s as f64);
         (width * height * f64::from(project.fps) * per_pixel) as i64
     }
 }
@@ -55,6 +68,10 @@ impl Progress {
     /// Frames drawn so far.
     pub fn frames(&self) -> usize {
         self.done.load(Ordering::Relaxed)
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.stop.is_aborted()
     }
 
     /// Makes [`export`] end with [`Error::Aborted`].
@@ -86,21 +103,49 @@ pub fn export(
     output: &Path,
     progress: &Arc<Progress>,
 ) -> Result<(), Error> {
-    let mut sources = Sources::new(files);
-    sources.load_pictures(project);
-    sources.load_sounds(project);
-    let media = sources.provider(project);
-    for clip in &project.clips {
-        let asset = clip.content.asset().and_then(|id| project.asset(id));
-        if let Some(asset) = asset.filter(|a| !files.asset(a).is_file()) {
+    export_range(project, files, how, 0..project.duration, output, progress)
+}
+
+/// Preserve original clip timing, offsets and fades. fframes selects both the
+/// rendered frames and the corresponding interval of the original audio mix.
+pub fn export_range(
+    project: &Arc<Project>,
+    files: &Arc<Files>,
+    how: Export,
+    frames: Range<u32>,
+    output: &Path,
+    progress: &Arc<Progress>,
+) -> Result<(), Error> {
+    if frames.is_empty() || frames.end > project.duration {
+        return Err(Error::Custom("Invalid export range".into()));
+    }
+    let mut cut = (**project).clone();
+    cut.clips
+        .retain(|c| c.start < frames.end && c.end() > frames.start);
+    let heard: std::collections::HashSet<_> = cut.heard().map(|(c, _, _)| c.id.clone()).collect();
+    cut.clips.retain(|c| {
+        heard.contains(&c.id)
+            || (c.content.is_drawn() && project.tracks.iter().any(|t| t.id == c.track && !t.hidden))
+    });
+    let used: std::collections::HashSet<_> =
+        cut.clips.iter().filter_map(|c| c.content.asset()).collect();
+    cut.assets.retain(|a| used.contains(a.id.as_str()));
+    for asset in &cut.assets {
+        if !files.asset(asset).is_file() {
             return Err(Error::MissingRequiredMedia(asset.name.clone()));
         }
     }
+    let project = Arc::new(cut);
+    let mut sources = Sources::new(files);
+    sources.load_pictures(&project);
+    sources.load_sounds(&project);
+    let media = sources.provider(&project);
     let format = Output {
         fps: project.fps,
         size: project.size.pixels().map(|s| s as usize),
         scale: how.scale,
-        bitrate: how.bitrate(project),
+        bitrate: how.bitrate(&project),
+        range: Some(frames.start as usize..frames.end as usize),
         keyframes: 24,
         part: None,
     };
@@ -121,6 +166,7 @@ pub(crate) struct Output {
     pub keyframes: i32,
     /// The fewest frames encoded in one go.
     pub part: Option<usize>,
+    pub range: Option<Range<usize>>,
 }
 
 /// Writes any video to a file that appears when it is complete.
@@ -140,15 +186,15 @@ pub(crate) fn write<V: Video + Sync + Send>(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let drafts = Drafts::new(output)?;
-    let [width, height] = format
-        .size
-        .map(|s| (s as f64 * format.scale).round() as usize);
+    let fframes::VideoSize { width, height } =
+        fframes::VideoSize::new_scaled(format.size[0], format.size[1], format.scale);
     let gpu = SkiaMetalCtx::new(width, height)?;
     let backend = SkiaFFramesRenderer::new_metal(&gpu, SkiaPipelineConfig::default())?;
     let options = RenderOptions {
         media: Some(media),
         override_fps: Some(format.fps as usize),
         scale_resolution: format.scale,
+        frame_range: format.range,
         logger: FFramesLoggerVariant::Custom(Arc::new(Counter(progress.clone()))),
         abort_signal: Some(&progress.stop),
         tmp_files_directory: Some(&drafts.parts),

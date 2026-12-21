@@ -43,12 +43,13 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let k = theme::kit(s.theme.is_dark(cx.system_dark()));
     let window = cx.window_size();
     s.canvas.see_window(cx.is_full_screen());
+    let mut over = Vec::new();
     if s.canvas.is_full() {
-        return preview::full_screen(s, [window.0, window.1]);
+        export::view(s, window, &k, &mut over);
+        return preview::full_screen(s, [window.0, window.1]).children(over);
     }
     let l = layout(window, &s.panels);
 
-    let mut over = Vec::new();
     palette::view(s, &k, &mut over);
     let sidebar = sidebar::view(s, l.sidebar, &k, &mut over);
     let page = match s.pages.now {
@@ -63,16 +64,17 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Publish => Some(later::publish(s, l.content, &k)),
     };
     if let Some(page) = page {
+        export::view(s, window, &k, &mut over);
         return body(s, cx, sidebar, page, &k).children(over);
     }
 
-    if s.review.focus && s.exporter.open.is_none() {
+    if s.review.focus {
         let w = (window.0 * 0.24).clamp(280., 460.);
         let h = window.1 - HEADER - GAP;
         let pw = window.0 - w - 3. * GAP;
         s.canvas.set_place([w + 2. * GAP, HEADER, pw, h]);
         viewer::view(s, window, &k, &mut over);
-        return body(
+        let focused = body(
             s,
             cx,
             chat::view(
@@ -88,8 +90,9 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             ),
             preview::view(s, [pw, h], &k),
             &k,
-        )
-        .children(over);
+        );
+        export::view(s, window, &k, &mut over);
+        return focused.children(over);
     }
     let left = 2.0 * GAP + l.sidebar.size;
     s.canvas
@@ -104,10 +107,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .child(handle(Panel::Chat, l.chat, &k))
         .child(preview::view(s, [l.preview, l.top], &k))
         .child(handle(Panel::Media, l.media, &k))
-        .child(match s.exporter.open.is_some() && l.media.open {
-            true => export::view(s, l.media, &k),
-            false => media::view(s, l.media, &k),
-        });
+        .child(media::view(s, l.media, &k));
     let content = col()
         .key("content")
         .w(l.content)
@@ -122,9 +122,14 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             window.1 <= 680.,
             &k,
         ));
-    body(s, cx, sidebar, content, &k)
+    export::view(s, window, &k, &mut over);
+    let editor = body(s, cx, sidebar, content, &k)
         .children(media::held(s, &k))
-        .children(over)
+        .children(over);
+    if s.exporter.open {
+        return editor;
+    }
+    editor
         .accepts_files(can_import)
         .on_drop_files(|s: &mut Studio, files, tx: &mut Tx| {
             let at = tx.drop_point().map(|at| [at.x, at.y]);

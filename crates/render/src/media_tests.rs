@@ -488,3 +488,71 @@ fn a_still_picture_gets_sharp_after_a_moment() {
         .collect();
     assert_eq!(frames.last(), Some(&(20, false)));
 }
+
+#[test]
+fn export_range_preserves_original_video_offset_and_audio_onset() {
+    let folder = Folder::new();
+    let files = folder.files();
+    let project = Arc::new(with_video(&folder));
+    let output = files.assets.join("cut.mp4");
+    let progress = Arc::new(Progress::default());
+    let how = Export {
+        scale: 0.5,
+        quality: Quality::Best,
+    };
+    crate::export_range(&project, &files, how, 9..38, &output, &progress).unwrap();
+    assert_eq!(progress.frames(), 29);
+    let (start, end) = tone_in(&output).unwrap();
+    assert!(
+        (start - 0.2).abs() < 0.012 && (end - 0.7).abs() < 0.012,
+        "{start} {end}"
+    );
+    let mut result = self::project(vec![asset("cut", "cut.mp4", project.assets[0].media)]);
+    result.clips = vec![clip("cut", result.assets[0].content([1920, 1080]), 0, 29)];
+    result.duration = 29;
+    FrameRender::new()
+        .unwrap()
+        .with_project(&Arc::new(result), &files, 0.5, |frames| {
+            for frame in [6, 14, 28] {
+                let actual = shown(&frames.render(frame, true)?);
+                assert!(
+                    (actual - (frame + 24) as f32).abs() < 0.3,
+                    "frame {frame} shows {actual}"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn only_sources_visible_or_audible_in_the_selection_are_required() {
+    let folder = Folder::new();
+    let files = folder.files();
+    let mut doc = with_video(&folder);
+    std::fs::remove_file(files.asset(&doc.assets[0])).unwrap();
+    let output = folder.0.join("result.mp4");
+    let attempt = |doc: &Project, range| {
+        crate::export_range(
+            &Arc::new(doc.clone()),
+            &files,
+            Export {
+                scale: 0.25,
+                quality: Quality::Small,
+            },
+            range,
+            &output,
+            &Arc::default(),
+        )
+    };
+    assert!(attempt(&doc, 0..0).is_err());
+    assert!(attempt(&doc, 0..76).is_err());
+    attempt(&doc, 0..15).unwrap();
+    doc.tracks[0].hidden = true;
+    assert!(matches!(
+        attempt(&doc, 15..30),
+        Err(crate::Error::MissingRequiredMedia(_))
+    ));
+    doc.tracks[0].muted = true;
+    attempt(&doc, 15..30).unwrap();
+}

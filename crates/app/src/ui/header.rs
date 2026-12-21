@@ -30,17 +30,23 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
     // The progress stays in view with the panel closed.
     let export = match s.exporter.status() {
         Some(status) => format!("Exporting {:.0}%", status.share() * 100.0),
-        None => "Export video".into(),
+        None => match s.exporter.end {
+            Some(crate::export::End::Done { .. }) => "Export complete",
+            Some(crate::export::End::Failed(_)) => "Export failed",
+            Some(crate::export::End::Conflict(_)) => "File exists",
+            _ => "Export video",
+        }
+        .into(),
     };
-    if !editing {
+    if !editing && s.exporter.status().is_none() && s.exporter.end.is_none() {
         return bar.build(k);
     }
     bar.trailing(
         Button::new(export)
             .variant(ButtonVariant::Contrast)
             .control_size(ControlSize::Large)
-            .expanded(s.exporter.open.is_some())
-            .on_press(Studio::toggle_export)
+            .expanded(s.exporter.open)
+            .on_press(Studio::open_export)
             .build(k)
             .key("export"),
     )

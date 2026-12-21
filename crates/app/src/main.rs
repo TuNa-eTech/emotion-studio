@@ -68,6 +68,7 @@ fn main() -> ExitCode {
         ..AppSpec::new("Emotion Studio", layout::WINDOW, Studio::new, ui::view)
     })
     .titlebar(Titlebar::new(layout::HEADER))
+    .on_quit_request(Studio::confirm_export_quit)
     .on_close(Studio::close)
     .run();
     ExitCode::SUCCESS
