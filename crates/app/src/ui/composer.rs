@@ -473,7 +473,7 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
         "agent",
         |s: &mut Studio, picked, tx| {
             if picked == Some("settings") {
-                return s.go(crate::pages::Page::Settings);
+                return s.chat_settings(None, tx);
             }
             tx.focus(FIELD, false);
             if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.program()) == picked) {
@@ -549,7 +549,7 @@ fn models(s: &mut Studio, tx: &mut Tx) {
         MODEL,
         |s: &mut Studio, picked, tx| {
             if picked == Some("settings") {
-                return s.go(crate::pages::Page::Settings);
+                return s.chat_settings(None, tx);
             }
             if picked == Some("refresh") {
                 s.chat.look_again(s.chat.choice.agent);

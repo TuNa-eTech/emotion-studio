@@ -1,422 +1,465 @@
-//! The settings page.
+//! The settings rail replaces the project rail while the editor stays mounted in Studio.
+mod tools;
+mod workspace;
+use super::{
+    card, icons,
+    page::{heading, muted, small, tile},
+};
+use crate::{
+    settings::{Confirm, Section, results},
+    studio::Studio,
+};
+use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
-use emotion_agent::{Agent, Missing};
-use rune::{El, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, CopyButton, Kit, SegmentedControl};
-
-use super::chat::mono;
-use super::page::{heading, muted, page, small, tile};
-use crate::chat::Found;
-use crate::pages::Page;
-use crate::studio::Studio;
-use crate::theme::Theme;
-
-const KEYS: [(&str, &str); 23] = [
-    ("Find a project or run a command", "⌘K"),
-    ("New project", "⌘N"),
-    ("Import projects from a folder", "⌘O"),
-    ("Settings", "⌘,"),
-    ("Open or collapse the sidebar", "⇧⌘S"),
-    ("Undo, redo", "⌘Z, ⇧⌘Z"),
-    ("Play or pause", "Space"),
-    ("Play backward, pause, play forward", "J K L"),
-    ("Back or forward one frame", "← →"),
-    ("Back or forward ten frames", "⇧← ⇧→"),
-    ("Start and end of the loop", "I O"),
-    ("Split at playhead", "S"),
-    ("Select tool, split tool", "V B"),
-    ("Snapping", "N"),
-    ("Zoom to selection", "Z"),
-    ("Full screen", "F"),
-    ("Select all", "⌘A"),
-    ("Duplicate", "⌘D"),
-    ("Delete", "⌫"),
-    ("Drag without snapping", "Hold ⌥"),
-    ("Keep a shape's proportions", "Hold ⇧"),
-    ("Ask the agent about the selection", "A"),
-    ("Mention a clip in the chat", "@"),
-];
-
-pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
-    let theme = Theme::ALL.iter().position(|t| *t == s.theme);
-    let names = Theme::ALL.map(|theme| match theme {
-        Theme::System => "System",
-        Theme::Light => "Light",
-        Theme::Dark => "Dark",
-    });
-    let theme = SegmentedControl::new(&names, theme)
-        .key("theme")
-        .label("Appearance")
-        .width(Some(240.0))
-        .on_pick(|s: &mut Studio, i, _| s.set_theme(Theme::ALL[i]))
-        .build(k);
-    let general = group(
-        "General",
-        vec![
-            setting(
-                "Appearance",
-                muted_line("Colors of the window.", k),
-                theme,
-                k,
-            ),
-            setting(
-                "Projects folder",
-                small(s.projects.library().root().display().to_string(), k)
-                    .key("library-folder")
-                    .w_full()
-                    .truncate(),
-                Button::new("Show in Finder")
-                    .variant(ButtonVariant::Outline)
-                    .on_press(|s: &mut Studio, tx: &mut Tx| {
-                        let root = s.projects.library().root().to_owned();
-                        if let Err(error) = tx.reveal_path(&root) {
-                            tracing::warn!(%error, "the projects folder cannot be shown");
-                        }
-                    })
-                    .build(k)
-                    .key("show-library"),
-                k,
-            ),
-        ],
-        k,
-    );
-    let keys = group(
-        "Keyboard shortcuts",
-        KEYS.iter()
-            .map(|(what, keys)| {
-                let keys = text(*keys).font(mono(k)).color(k.c.text_base);
-                line(k)
-                    .py(8.0)
-                    .child(
-                        text(*what)
-                            .grow(1.0)
-                            .font(k.ty.ui_compact)
-                            .color(k.c.text_base),
-                    )
-                    .child(keys)
-            })
-            .collect(),
-        k,
-    );
-    let about = group(
-        "About",
-        vec![setting(
-            "Emotion Studio",
-            muted_line("An early version, for macOS.", k),
-            small(format!("Version {}", env!("CARGO_PKG_VERSION")), k),
-            k,
-        )],
-        k,
-    );
-    page(
-        Page::Settings,
-        "Kept on this Mac.",
-        Vec::new(),
-        vec![
-            general,
-            chat_agents(s, k),
-            models(s, k),
-            voice(s, k),
-            keys,
-            about,
-        ],
-        width,
-        k,
-    )
+fn control(k: &Kit) -> El {
+    k.focus_ring(k.interactive(row()).focusable(true), 2., 1.)
 }
-
-fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
-    let (state, command) = match s.chat.found(agent) {
-        Some(Found::Looking) => ("Checking…".to_owned(), None),
-        None => ("Not checked yet".to_owned(), None),
-        Some(Found::Ready(_)) => ("Ready".to_owned(), None),
-        Some(Found::Missing(Missing::NotInstalled)) => (
-            "Not installed. Run in Terminal:".into(),
-            Some(agent.install()),
-        ),
-        Some(Found::Missing(Missing::SignedOut)) => (
-            "Not signed in. Run in Terminal:".into(),
-            Some(agent.sign_in()),
-        ),
-        Some(Found::Missing(Missing::Broken(why))) => (format!("Not responding ({why})"), None),
-    };
-    let command = command.map(|command| {
-        row()
-            .w_full()
-            .gap(6.)
-            .center_y()
-            .child(
-                text(command)
-                    .min_w(0.)
-                    .shrink()
-                    .selectable(true)
-                    .wrap()
-                    .wrap_anywhere()
-                    .font(mono(k))
-                    .color(k.c.text_base),
-            )
-            .child(
-                CopyButton::new(command)
-                    .help("Copy command")
-                    .copied_help("Copied")
-                    .build(k)
-                    .key(format!("copy-command-{}", agent.program())),
-            )
-    });
-    let state = col()
-        .w_full()
-        .gap(4.0)
-        .child(small(state, k).w_full().wrap())
-        .children(command);
-    let found = s.chat.found(agent);
-    let check = Button::new(if found.is_none() {
-        "Check"
-    } else {
-        "Check again"
-    })
-    .variant(ButtonVariant::Outline)
-    .disabled(
-        matches!(found, Some(Found::Looking))
-            || s.chat.working.as_ref().is_some_and(|w| w.agent == agent),
-    )
-    .on_press(move |s: &mut Studio| s.chat.look_again(agent))
-    .build(k)
-    .key(format!("check-{}", agent.program()));
-    setting(agent.name(), state, check, k)
-}
-
-fn muted_line(words: &'static str, k: &Kit) -> El {
-    muted(words, k).font(k.ty.small)
-}
-
-fn group(title: &'static str, rows: Vec<El>, k: &Kit) -> El {
-    let count = rows.len();
-    let rows = rows.into_iter().enumerate().map(|(i, row)| {
-        let line = (i + 1 < count).then(|| el().w_full().h(1.0).fill(k.c.border_muted));
-        col().w_full().child(row).children(line)
-    });
-    col()
-        .key(title)
-        .w_full()
-        .gap(10.0)
-        .child(heading(title, k))
-        .child(tile(k).w_full().children(rows))
-}
-
-fn line(_: &Kit) -> El {
-    row().w_full().px(16.0).py(12.0).gap(16.0).center_y()
-}
-
-fn setting(name: &'static str, about: El, control: El, k: &Kit) -> El {
-    line(k)
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(2.0)
-                .child(text(name).font(k.ty.ui_compact).color(k.c.text_base))
-                .child(about),
-        )
-        .child(control)
-}
-
-fn btn(id: &str, name: &str, k: &Kit, f: impl Fn(&mut Studio, &mut Tx) + 'static) -> El {
-    Button::new(name.to_owned())
+fn btn(id: &str, title: &str, k: &Kit, f: impl Fn(&mut Studio, &mut Tx) + 'static) -> El {
+    Button::new(title.to_owned())
         .variant(ButtonVariant::Outline)
         .on_press(f)
         .build(k)
         .key(id.to_owned())
 }
-fn chat_agents(s: &Studio, k: &Kit) -> El {
-    let mut items = vec![line(k)
-        .child(muted_line("Choose an agent beside + in Chat. Checking a CLI may contact its provider. Editing tools run locally.", k)
-            .min_w(0.).grow(1.).wrap())
-        .child(btn("back-chat", "Back to chat", k, |s, t| {
-            s.go(Page::Editor);
-            s.set_open(crate::layout::Panel::Chat, true);
-            t.focus("composer", false)
-        }))];
-    items.extend(Agent::ALL.map(|a| agent(s, a, k)));
-    group("Chat agents", items, k)
+fn line(_: &Kit) -> El {
+    row().w_full().center_y().px(16.).py(14.).gap(14.)
+}
+fn anchor(s: &Studio, name: &'static str, node: El, k: &Kit) -> El {
+    let row = node.key(format!("pref-{name}"));
+    if s.settings.target == Some(name) {
+        row.focusable(true)
+            .radius(9.)
+            .fill(k.c.icon_accent.alpha(0.10))
+            .border(1., k.c.icon_accent)
+    } else {
+        row
+    }
+}
+fn setting(s: &Studio, name: &'static str, about: El, control: El, k: &Kit) -> El {
+    anchor(s, name, line(k), k)
+        .child(
+            col()
+                .min_w(0.)
+                .grow(1.)
+                .gap(4.)
+                .child(
+                    text(name)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .wrap()
+                        .w_full(),
+                )
+                .child(about),
+        )
+        .child(control)
+}
+fn label(s: impl Into<String>, k: &Kit) -> El {
+    small(s, k).w_full().wrap().wrap_anywhere()
+}
+fn group(title: &'static str, rows: Vec<El>, k: &Kit) -> El {
+    let mut items = Vec::new();
+    for (index, item) in rows.into_iter().enumerate() {
+        if index > 0 {
+            items.push(
+                el().key(format!("divider-{index}"))
+                    .w_full()
+                    .h(1.)
+                    .fill(k.c.border_muted),
+            )
+        }
+        items.push(item);
+    }
+    col()
+        .key(title)
+        .w_full()
+        .gap(10.)
+        .child(heading(title, k))
+        .child(
+            tile(k)
+                .fill(k.c.text_base.alpha(0.028))
+                .w_full()
+                .children(items),
+        )
+}
+fn note(words: impl Into<String>, k: &Kit) -> El {
+    row()
+        .gap(9.)
+        .w_full()
+        .child(icon(&icons::LOCK, 16.).color(k.c.icon_accent))
+        .child(muted(words, k).min_w(0.).grow(1.))
+}
+fn glyph(section: Section) -> &'static Icon {
+    use Section::*;
+    match section {
+        General => &icons::SETTINGS,
+        Editing => &icons::BLADE,
+        Export => &icons::EXPORT,
+        Storage => &icons::FOLDER,
+        Shortcuts => &icons::RULES,
+        Agents => &icons::TERMINAL,
+        Models => &icons::COMPUTER,
+        Voice => &icons::SPEAKER,
+        About => &icons::SPARKLE,
+    }
+}
+fn search(s: &Studio, k: &Kit) -> El {
+    let field = text_input(&s.settings.search, k.ty.ui_compact)
+        .key("search-settings")
+        .label("Search settings")
+        .placeholder("Search settings", k.c.text_muted)
+        .single_line()
+        .grow(1.)
+        .min_w(0.)
+        .color(k.c.text_base)
+        .caret(k.c.text_base, k.selection())
+        .on_edit(|s: &mut Studio| &mut s.settings.search)
+        .on_submit(Studio::pick_result)
+        .on_input_key(|s: &mut Studio, event, tx| s.settings_key(event, tx));
+    row()
+        .center_y()
+        .gap(7.)
+        .w_full()
+        .h(38.)
+        .px(10.)
+        .fill(k.c.bg_base)
+        .radius(10.)
+        .border(1., k.c.border_base)
+        .child(icon(&icons::SEARCH, 16.).color(k.c.text_muted))
+        .child(k.focus_ring(field, 1., 3.))
+        .children((!s.settings.search.text.is_empty()).then(|| {
+            control(k)
+                .role("button")
+                .label("Clear search")
+                .key("settings-clear")
+                .child(icon(&icons::CLEAR, 16.).color(k.c.text_muted))
+                .on_press(|s: &mut Studio, t: &mut Tx| {
+                    s.visit_settings(s.settings.section, None, t);
+                    t.focus("search-settings", false)
+                })
+        }))
+}
+fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
+    let mut list = col()
+        .key("settings-nav")
+        .role("navigation")
+        .label("Settings sections")
+        .w_full()
+        .min_h(0.)
+        .grow(1.)
+        .scroll(ScrollSpec::default())
+        .gap(3.);
+    for (i, section) in Section::ALL.into_iter().enumerate() {
+        if let Some(title) = match i {
+            0 => Some("WORKSPACE"),
+            5 => Some("AI & TOOLS"),
+            8 => Some("APPLICATION"),
+            _ => None,
+        } {
+            list = list.child(
+                small(title, k)
+                    .key(title)
+                    .px(11.)
+                    .pt(if short { 6. } else { 17. })
+                    .pb(4.),
+            );
+        }
+        let on = section == s.settings.section && s.settings.search.text.trim().is_empty();
+        let color = if on { k.c.icon_accent } else { k.c.text_base };
+        let mut entry = control(k)
+            .key(format!("nav-{section:?}"))
+            .role("button")
+            .label(section.title())
+            .center_y()
+            .w_full()
+            .h(if short { 31. } else { 40. })
+            .px(11.)
+            .gap(11.)
+            .radius(9.)
+            .child(icon(glyph(section), 18.).color(color))
+            .child(text(section.title()).font(k.ty.ui_compact).color(color))
+            .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(section, None, t));
+        if on {
+            entry = entry.fill(color.alpha(0.14))
+        }
+        list = list.child(entry);
+    }
+    col()
+        .key("settings-sidebar")
+        .h_full()
+        .w(if wide { 218. } else { 182. })
+        .pt(6.)
+        .gap(10.)
+        .child(search(s, k))
+        .child(list)
+        .children((!short).then(|| {
+            row()
+                .gap(8.)
+                .px(10.)
+                .h(32.)
+                .center_y()
+                .child(icon(&icons::COMPUTER, 17.).color(k.c.text_muted))
+                .child(small("On this Mac", k))
+        }))
+}
+fn choice(s: &Studio, k: &Kit) -> El {
+    row()
+        .w_full()
+        .h(38.)
+        .gap(10.)
+        .center_y()
+        .child(col().grow(1.).min_w(0.).child(search(s, k)))
+        .child(btn(
+            "settings-menu",
+            &format!("{}  ▾", s.settings.section.title()),
+            k,
+            |s, t| {
+                let menu = PopupMenu::new().items(Section::ALL.map(|section| {
+                    PopupItem::new(section.title(), section.title())
+                        .checked(section == s.settings.section)
+                }));
+                t.popup_menu(menu, "settings-menu", |s: &mut Studio, key, t| {
+                    if let Some(section) = Section::ALL
+                        .into_iter()
+                        .find(|section| Some(section.title()) == key)
+                    {
+                        s.visit_settings(section, None, t)
+                    }
+                });
+            },
+        ))
+}
+fn matches(s: &Studio, k: &Kit) -> Vec<El> {
+    let hits = results(&s.settings.search.text);
+    if hits.is_empty() {
+        return vec![muted(
+            "No settings found. Try “voice”, “4K” or “captions”.",
+            k,
+        )];
+    }
+    let mut list = col().w_full().gap(5.);
+    for (i, item) in hits.into_iter().enumerate() {
+        let mut hit = control(k)
+            .key(format!("setting-result-{i}"))
+            .role("button")
+            .label(item.1)
+            .w_full()
+            .center_y()
+            .gap(12.)
+            .px(14.)
+            .py(12.)
+            .radius(9.)
+            .child(icon(glyph(item.0), 17.).color(k.c.text_muted))
+            .child(
+                text(item.1)
+                    .font(k.ty.ui_compact)
+                    .color(k.c.text_base)
+                    .min_w(0.)
+                    .grow(1.)
+                    .wrap(),
+            )
+            .child(small(item.0.title(), k).color(k.c.icon_accent))
+            .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(item.0, Some(item.1), t));
+        if s.settings.marked == i {
+            hit = hit.fill(k.c.icon_accent.alpha(0.13))
+        }
+        list = list.child(hit);
+    }
+    vec![list]
+}
+pub fn view(s: &Studio, (width, height): (f32, f32), k: &Kit, over: &mut Vec<El>) -> El {
+    use Section::*;
+    let wide = width >= 1040.;
+    let narrow = width < 760.;
+    let short = height <= 660.;
+    let room = width
+        - 28.
+        - if narrow {
+            0.
+        } else if wide {
+            232.
+        } else {
+            196.
+        };
+    let pad = ((room - 820.) / 2.).max(if wide { 38. } else { 20. });
+    let inner = room - 2. * pad;
+    let sec = s.settings.section;
+    let filtering = !s.settings.search.text.trim().is_empty();
+    let (title, desc) = if filtering {
+        ("Search results", "Select a result to reveal the setting.")
+    } else {
+        (sec.title(), sec.description())
+    };
+    let rows = if filtering {
+        matches(s, k)
+    } else {
+        match sec {
+            Agents => tools::agents(s, k),
+            Models => tools::models(s, k),
+            Voice => tools::voice(s, k),
+            _ => workspace::content(s, inner, k),
+        }
+    };
+    let offset = s.settings.offsets[sec as usize].clone();
+    let mut body = col()
+        .key(if filtering {
+            "settings-results".into()
+        } else {
+            sec.scope()
+        })
+        .w_full()
+        .grow(1.)
+        .min_h(0.)
+        .px(pad)
+        .py(if short { 21. } else { 38. })
+        .gap(if short { 18. } else { 26. })
+        .scroll(ScrollSpec::default())
+        .child(
+            col()
+                .w_full()
+                .gap(6.)
+                .child(text(title).font(super::page::title(k)).color(k.c.text_base))
+                .child(muted(desc, k).w_full()),
+        );
+    if !filtering {
+        body = body.on_scroll_offset(move |p| offset.set(p.offset[1]))
+    }
+    let mut page = card("page", k)
+        .label("Settings")
+        .min_h(0.)
+        .min_w(0.)
+        .grow(1.);
+    if !s.settings.failed.is_empty() {
+        page = page.child(
+            line(k)
+                .child(
+                    label(
+                        "Could not save changes. They only apply to this session.",
+                        k,
+                    )
+                    .min_w(0.)
+                    .grow(1.)
+                    .color(k.c.danger.fg),
+                )
+                .child(btn("retry-settings", "Retry", k, |s, _| {
+                    s.retry_preferences()
+                })),
+        )
+    }
+    let page = page.child(body.children(rows));
+    confirm(s, k, over);
+    let outer = if narrow {
+        col().child(choice(s, k))
+    } else {
+        row().child(nav(s, wide, short, k))
+    };
+    outer
+        .key("body")
+        .w_full()
+        .min_h(0.)
+        .grow(1.)
+        .px(14.)
+        .pb(14.)
+        .gap(14.)
+        .child(page)
 }
 
-fn models(s: &Studio, k: &Kit) -> El {
-    let a = &s.chat.choice.access;
-    let mut items: Vec<_> = [
-        (
-            "Whisper",
-            "Local captions · whisper-cli and .bin",
-            a.whisper.as_ref(),
+fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
+    let Some(action) = s.settings.confirm else {
+        return;
+    };
+    let (title, desc, ok) = match action {
+        Confirm::Layout => (
+            "Reset panel layout?",
+            "Restore the sizes and visibility of editor panels. Project edits and chat history stay intact.".into(),
+            "Reset layout",
         ),
-        (
-            "Language",
-            "Local edit suggestions · llama-cli and .gguf",
-            a.llm.as_ref(),
+        Confirm::RemoveKey => (
+            "Remove the ElevenLabs key?",
+            "Delete this credential from your macOS Keychain. Your voice settings will be kept.".into(),
+            "Remove key",
         ),
-        (
-            "Cutout",
-            "Image masks · U²-Net .onnx and Python ONNX Runtime",
-            a.mask.as_ref(),
+        Confirm::Forget(i) => (
+            "Forget this model?",
+            format!("Disconnect {}. Its file stays on disk and Studio will skip it on startup.", crate::models::MODELS[i].label),
+            "Forget",
         ),
-    ]
-    .into_iter()
-    .map(|(name, hint, path)| {
-        let desc = path.map_or_else(
-            || hint.to_string(),
-            |p| {
-                let size = a
-                    .sizes
-                    .get(name)
-                    .map(|n| format!(" · {:.1} MiB", *n as f64 / 1048576.))
-                    .unwrap_or_default();
-                format!("{hint}{size} · {}", p.display())
-            },
-        );
-        let mut buttons = row().gap(4.).child(btn(
-            &format!("choose-{name}"),
-            "Choose file…",
-            k,
-            move |s, t| s.choose_model_file(name, t),
-        ));
-        if path.is_some() {
-            buttons = buttons.child(btn(&format!("forget-{name}"), "Forget", k, move |s, _| {
-                s.set_access(|a| match name {
-                    "Whisper" => a.whisper = None,
-                    "Language" => a.llm = None,
-                    _ => a.mask = None,
-                })
-            }))
-        }
-        setting(name, muted(desc, k).wrap().wrap_anywhere(), buttons, k)
-    })
-    .collect();
-    let mut picker = row().gap(4.).child(btn(
-        "choose-temp",
-        "Choose folder…",
-        k,
-        Studio::choose_scratch,
-    ));
-    if a.scratch.is_some() {
-        picker = picker.child(btn("reset-temp", "Reset", k, |s, _| {
-            s.set_access(|o| o.scratch = None)
-        }));
-    }
-    let location = a
-        .scratch
-        .as_ref()
-        .map_or_else(|| "Project cache".into(), |p| p.display().to_string());
-    items.push(setting(
-        "Temporary files",
-        muted(location, k).wrap().wrap_anywhere(),
-        picker,
-        k,
-    ));
-    group("Local models", items, k)
-}
-fn voice(s: &Studio, k: &Kit) -> El {
-    use crate::services::ServiceAction::*;
-    let access = &s.chat.choice.access;
-    let mut items = vec![setting(
-        "ElevenLabs",
-        muted_line(
-            "Send approved text for voiceover. Your own account may be billed.",
-            k,
+        Confirm::Cache => ("Clear generated previews?", s.settings.disk.review(), "Clear previews"),
+        Confirm::Licenses => (
+            "Open-source licenses",
+            concat!("Phosphor Icons\n\n", include_str!("../../assets/phosphor/LICENSE"), "\n\nInter\n\n",include_str!("../../../render/assets/Inter-OFL.txt")).to_string(),
+            "Done",
+        ),
+    };
+    let close = move |s: &mut Studio| {
+        s.settings.confirm = None;
+        s.settings.after_dialog = Some(match action {
+            Confirm::Layout => "reset-layout".into(),
+            Confirm::RemoveKey => "remove-key".into(),
+            Confirm::Cache => "review-cache".into(),
+            Confirm::Licenses => "licenses".into(),
+            Confirm::Forget(i) => format!("forget-{}", crate::models::MODELS[i].name),
+        });
+    };
+    let cancel = btn("settings-cancel", "Cancel", k, move |s, _| close(s));
+    let accept = Button::new(ok)
+        .variant(ButtonVariant::Contrast)
+        .on_press(move |s: &mut Studio, _: &mut Tx| {
+            close(s);
+            match action {
+                Confirm::Layout => {
+                    s.panels = Default::default();
+                    s.save_panels()
+                }
+                Confirm::RemoveKey => s.service_action(crate::services::ServiceAction::Remove),
+                Confirm::Forget(i) => {
+                    s.forget_model(i);
+                    s.settings.after_dialog =
+                        Some(format!("choose-{}", crate::models::MODELS[i].name));
+                }
+                Confirm::Cache => {
+                    s.scan_storage(true);
+                    s.settings.after_dialog = Some("nav-Storage".into())
+                }
+                Confirm::Licenses => {}
+            }
+        })
+        .build(k)
+        .key("settings-confirm");
+    Dialog::new("settings-dialog", title)
+        .open(true)
+        .width(490.)
+        .height(if action == Confirm::Licenses {
+            400.
+        } else {
+            248.
+        })
+        .body_scrollable(false)
+        .body_padded(false)
+        .on_close(close)
+        .child(
+            col()
+                .w_full()
+                .h_full()
+                .padding(16.)
+                .gap(12.)
+                .child(
+                    col()
+                        .key("settings-dialog-text")
+                        .scroll(ScrollSpec::default())
+                        .w_full()
+                        .grow(1.)
+                        .min_h(0.)
+                        .child(muted(desc, k).w_full().wrap().wrap_anywhere()),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .gap(8.)
+                        .child(el().grow(1.))
+                        .children((action != Confirm::Licenses).then_some(cancel))
+                        .child(accept),
+                ),
         )
-        .wrap(),
-        btn(
-            "toggle-eleven",
-            if access.eleven {
-                "Disable service"
-            } else {
-                "Enable service"
-            },
-            k,
-            |s, _| s.set_access(|a| a.eleven ^= true),
-        ),
-        k,
-    )];
-    if !s.chat.local.service_status.is_empty() {
-        items.push(line(k).child(muted(&s.chat.local.service_status, k).wrap()))
-    }
-    if access.eleven {
-        items.push(setting(
-            "Voice model",
-            muted_line("Choose the model for approved requests.", k),
-            btn("voice-model", access.voice_model(), k, |s, _| {
-                s.set_access(|a| a.fast_voice ^= true)
-            }),
-            k,
-        ));
-        let key = rune::text_input(&s.chat.local.key, k.ty.ui)
-            .key("service-secret")
-            .label("ElevenLabs API key")
-            .secure()
-            .single_line()
-            .h(32.)
-            .grow(1.)
-            .min_w(0.)
-            .px(8.)
-            .radius(8.)
-            .fill(k.c.pressed)
-            .color(k.c.text_base)
-            .placeholder("API key · Keychain only", k.c.text_muted)
-            .on_edit(|s: &mut Studio| &mut s.chat.local.key);
-        let voice = rune::text_input(&s.chat.local.voice, k.ty.ui)
-            .key("voice-id")
-            .label("Voice ID")
-            .single_line()
-            .h(32.)
-            .grow(1.)
-            .min_w(0.)
-            .px(8.)
-            .radius(8.)
-            .fill(k.c.pressed)
-            .color(k.c.text_base)
-            .placeholder("Voice ID", k.c.text_muted)
-            .on_edit(|s: &mut Studio| &mut s.chat.local.voice);
-        items.push(
-            line(k)
-                .child(voice)
-                .child(btn("save-voice", "Use voice", k, |s, _| {
-                    let id = s.chat.local.voice.text.trim().to_owned();
-                    let mut a = s.chat.choice.access.clone();
-                    a.voice = id.clone();
-                    if let Err(e) = crate::services::validate(&a) {
-                        s.chat.local.service_status = e
-                    } else {
-                        s.set_access(|a| a.voice = id)
-                    }
-                })),
-        );
-        items.push(
-            line(k)
-                .child(key)
-                .child(btn("save-key", "Save / replace key", k, |s, _| {
-                    s.service_action(Save)
-                })),
-        );
-        items.push(setting(
-            "Check account",
-            muted_line(
-                "One request to ElevenLabs with your key. No project data.",
-                k,
-            ),
-            btn("test-key", "Test connection", k, |s, _| {
-                s.service_action(Test)
-            }),
-            k,
-        ));
-    }
-    items.push(setting(
-        "System Keychain",
-        muted_line(
-            "Remove the ElevenLabs key at any time, even while offline.",
-            k,
-        ),
-        btn("remove-key", "Remove key", k, |s, _| {
-            s.service_action(Remove)
-        }),
-        k,
-    ));
-    group("Voice service", items, k)
+        .build(k, over)
 }

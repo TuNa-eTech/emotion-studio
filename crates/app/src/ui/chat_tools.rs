@@ -571,12 +571,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         return None;
     }
     let r = local.review.as_ref()?;
-    let setup = r
-        .plan
-        .jobs
-        .first()
-        .filter(|_| r.product.is_none())
-        .and_then(|&op| s.chat.choice.access.setup(op));
+    let setup = s.review_setup();
     let external = r.plan.jobs.contains(&Op::Eleven) && r.product.is_none() && setup.is_none();
     let mut content = scroll().children(r.plan.lines.iter().map(|line| {
         col()
@@ -669,8 +664,14 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
             .child(key("Later", "later", k, |s, _| s.dismiss_review(false)))
             .child(rune::el().grow(1.))
             .child(if setup.is_some() {
-                action("Settings…", "tool-setup", k, |s, _| {
-                    s.go(crate::pages::Page::Settings)
+                action("Settings…", "tool-setup", k, |s, tx| {
+                    let op = s
+                        .chat
+                        .local
+                        .review
+                        .as_ref()
+                        .and_then(|r| r.plan.jobs.first().copied());
+                    s.chat_settings(op, tx)
                 })
             } else {
                 action(launch, "apply-tools", k, Studio::apply_review)

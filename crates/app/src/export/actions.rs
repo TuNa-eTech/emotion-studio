@@ -48,6 +48,9 @@ impl Studio {
                 folder: None,
                 range: None,
             };
+            ex.manual_folder = false;
+        }
+        if !ex.manual_folder {
             ex.suggest_folder();
         }
         self.export_picture()
@@ -116,6 +119,7 @@ impl Studio {
         };
         tx.open_folder(options, |s: &mut Studio, answer, _| match answer {
             Ok(Some(dir)) => {
+                s.exporter.manual_folder = true;
                 s.exporter.draft.folder = Some(dir);
                 s.exporter.note = None;
             }
@@ -138,7 +142,10 @@ impl Studio {
             return Some("The In/Out range changed. Select a range again.");
         }
         if self.exporter.initial_folder.is_some() && draft.folder.is_none() {
-            return Some("Checking recent folders…");
+            return Some("Checking destination…");
+        }
+        if self.exporter.fixed.is_some() && draft.folder.is_none() {
+            return Some("Fixed folder unavailable or read-only. Choose another folder.");
         }
         draft.path().err()
     }

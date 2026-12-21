@@ -63,8 +63,20 @@ impl Studio {
                 self.pause();
             }
         }
+        if page == Page::Settings && self.pages.now != Page::Settings {
+            self.settings.from = self.pages.now;
+            self.settings.focus = None;
+            self.settings.target = None;
+            self.settings.restore_scroll = true;
+        }
         if self.pages.now == Page::Settings && page != Page::Settings {
-            self.chat.local.key = rune::TextEdit::default().secure();
+            self.wipe_secret();
+            self.settings.after_dialog = None;
+            self.settings.confirm = None;
+            self.settings.search = TextEdit::default();
+            self.settings.last_query.clear();
+            self.settings.marked = 0;
+            self.settings.disk.cancel();
         }
         self.pages.now = page;
         self.pages.peek = None;
@@ -211,6 +223,11 @@ impl Studio {
             Command::ToggleSidebar => {
                 let open = self.panels.sidebar_open;
                 self.set_open(Panel::Sidebar, !open);
+            }
+            Command::Go(Page::Settings) => {
+                let key = tx.focused().map(str::to_owned);
+                self.go(Page::Settings);
+                self.settings.focus = key;
             }
             Command::Go(page) => self.go(page),
         }

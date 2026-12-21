@@ -30,6 +30,17 @@ Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agen
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
+## Tùy chỉnh Emotion Studio
+
+Mở **Settings** từ sidebar, nhấn `⌘,` hoặc chọn Settings trong `⌘K`. Nhấn `⌘F` rồi thử gõ “phụ đề”, “phu de”, “2K”, “API key” hoặc “⌘K”. Dùng ↑ ↓ và Return để đến dòng cần chỉnh. Esc đóng xác nhận, xóa tìm kiếm rồi quay về trang trước. Studio ghi tùy chọn trên máy. Nếu ghi lỗi, sửa quyền lưu và bấm **Retry** trong Settings.
+
+- **General** chọn System, Light hoặc Dark. **Reset layout** chỉ đặt lại các panel sau khi xác nhận.
+- **Editing** dùng chung chất lượng Preview, lưới, vùng an toàn, chiều cao track, snapping và ripple với trình dựng. Chất lượng xem độc lập với chất lượng video xuất.
+- **Export** dùng chung độ phân giải và chất lượng với hộp thoại xuất. **Last used** tìm trong năm đích xuất thành công gần nhất rồi đến Movies. **Fixed folder** giữ thư mục chỉ định. Khi ổ đĩa vắng mặt, hãy kết nối lại hoặc chọn đích khác. Đổi mặc định giữ nguyên thư mục đã chọn tay và bản xuất đang chạy.
+- **Storage** mở thư viện trong Finder, chọn thư mục tạm và đo dung lượng. Bấm **Review…** để xem số bản xem trước có thể tạo lại và dung lượng trước khi xác nhận dọn. Studio kiểm tra lại các tệp của dự án đã đóng, bỏ qua liên kết và các bản thiếu nguồn. Lần mở dự án sau, Studio tạo lại bản xem trước khi cần.
+- **Shortcuts** tra cứu phím theo khu vực. **About** hiển thị phiên bản để sao chép, kiến trúc máy và giấy phép.
+- **Chat agents**, **Local models** và **Voice & API keys** quản lý công cụ. Nếu bước Review báo thiếu thành phần, bấm **Settings…** để tới đúng mục, sau đó **Back to review** để tự chạy lại. Chọn agent và model trò chuyện ngay cạnh dấu **+** trong Chat.
+
 ## Xuất video
 
 1. Bấm **Export video** trên thanh trên cùng, tìm Export bằng `⌘K` hoặc duyệt bước Export trong Chat. Hộp thoại hiển thị một khung hình, thời lượng, kích thước và âm thanh của bản xuất.
@@ -89,9 +100,13 @@ Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chư
 
 ### Công cụ tùy chọn
 
-- Trên macOS, **Voiceover** dùng giọng hệ thống qua `say`. Xử lý tiếng và đồng bộ cần `ffmpeg`. Các worker dùng tệp tạm và chạy trong sandbox chặn mạng. App tìm chương trình trong `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`.
-- Trong **Local models**, chọn tệp có sẵn trên máy. **Transcribe** dùng `whisper-cli` cùng model ggml `.bin`. **Plan an edit** dùng `llama-cli` cùng `.gguf`. **Remove background** cho ảnh tĩnh dùng U²-Net `.onnx` đầu vào 320×320, Python 3 với NumPy, Pillow và ONNX Runtime khả dụng ở chế độ `-I`. Studio không tải model. **Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án. **Forget** gỡ liên kết và giữ nguyên tệp.
-- Để dùng giọng ElevenLabs, bật dịch vụ trong **Settings → Voice service**, chọn model, đặt Voice ID và lưu key trong Keychain của macOS. **Test connection** gửi một yêu cầu kiểm tra tài khoản. **# ElevenLabs voice** chỉ gửi văn bản đã duyệt trực tiếp tới ElevenLabs sau **Allow once**. Nếu dừng hoặc bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần. Chọn **Disable service** để tắt riêng ElevenLabs. **Remove key** xóa key ngay cả khi offline.
+- Trên macOS, **Voiceover** dùng giọng hệ thống qua `say`. Xử lý tiếng và đồng bộ cần `ffmpeg`. Các worker dùng tệp tạm và chạy trong sandbox chặn mạng. App ưu tiên runtime riêng, sau đó tìm chương trình trong `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`.
+- Khi mở lần đầu, Studio tải nền [Whisper Base đa ngôn ngữ](https://huggingface.co/ggerganov/whisper.cpp), [Qwen2.5 0.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF) và [U²-NetP](https://github.com/danielgatis/rembg/releases/tag/v0.0.0) vào thư mục `models` cạnh `prefs.json` (khoảng 644 MB nếu tải cả ba). Lần mở sau, Studio kiểm tra SHA-256 và chỉ tải lại tệp thiếu hoặc hỏng. Chế độ headless và benchmark không tải model.
+- Trong **Settings → Local models**, xem tiến độ từng model, nhấn **Cancel** để hủy tải, **Retry** khi lỗi hoặc **Download again** để tải lại. Studio chỉ thay tệp cũ sau khi kiểm tra xong tệp mới. **Choose file…** dùng model riêng. **Forget** ngừng sử dụng và tự tải model đó, vẫn giữ tệp. Nhấn **Download** để bật lại model mặc định.
+- Lần mở đầu trên macOS, Studio cũng tải và cài hai runtime riêng vào thư mục `models`. **Media runtime** gồm Python 3.12, pywhispercpp, FFmpeg, NumPy, Pillow và ONNX Runtime cho tạo phụ đề, xử lý âm thanh và xóa nền. **Language runtime** dùng llama.cpp cho model GGUF. Các gói được ghim phiên bản và SHA-256, không cần quyền quản trị hay Python hệ thống. Studio kiểm tra trong sandbox chặn mạng trước khi thay bản cũ. Trong **Settings → Local models**, chọn **Retry** nếu cài lỗi hoặc **Reinstall** để cài lại. Headless và benchmark không tự cài.
+- Trong Chat, chọn **Plan an edit** và nhập yêu cầu như “Tắt tiếng clip”. Qwen chỉ nhận văn bản, có thể đề xuất tối đa 12 bước từ 11 công cụ (chia clip, cắt đầu/cuối, nhân đôi, âm lượng, tắt tiếng, hạ nhạc, fade in/out, kiểm tra dự án, xem thông tin clip). Duyệt danh sách và chỉnh đích, vị trí hoặc thông số trước khi áp dụng. Model không phân tích nội dung video hoặc tự sửa timeline.
+- **Storage → Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án.
+- Để dùng giọng ElevenLabs, bật dịch vụ trong **Settings → Voice & API keys**, chọn model, đặt Voice ID và lưu key trong Keychain của macOS. **Test connection** gửi một yêu cầu kiểm tra tài khoản. **# ElevenLabs voice** chỉ gửi văn bản đã duyệt trực tiếp tới ElevenLabs sau **Allow once**. Nếu dừng hoặc bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần. Dùng công tắc **ElevenLabs** để tắt dịch vụ. **Remove key** cần xác nhận và vẫn dùng được khi dịch vụ đã tắt hoặc khi offline.
 
 ## Cài đặt
 

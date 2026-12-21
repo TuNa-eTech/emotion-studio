@@ -460,6 +460,7 @@ fn recent(s: &mut Studio, tx: &mut Tx) {
                 .and_then(|v| v.parse::<usize>().ok())
                 .and_then(|i| dirs.get(i))
             {
+                s.exporter.manual_folder = true;
                 s.exporter.draft.folder = Some(dir.clone());
                 s.exporter.note = None;
             }

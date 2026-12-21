@@ -555,7 +555,9 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
                                 Button::new("Agent settings…")
                                     .variant(ButtonVariant::Ghost)
                                     .control_size(ControlSize::Small)
-                                    .on_press(|s: &mut Studio| s.go(crate::pages::Page::Settings))
+                                    .on_press(|s: &mut Studio, tx: &mut Tx| {
+                                        s.chat_settings(None, tx)
+                                    })
                                     .build(k)
                                     .key("agent-settings"),
                             ),

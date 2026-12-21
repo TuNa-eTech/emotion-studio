@@ -147,6 +147,7 @@ fn workspace(open: bool, k: &Kit) -> El {
             tx.popup_menu(menu, "workspace", |s: &mut Studio, picked, _| {
                 if picked == Some("settings") {
                     s.go(Page::Settings);
+                    s.settings.focus = Some("workspace".into());
                 }
             });
         })
@@ -181,6 +182,7 @@ fn line(
         base
     };
     let line = base
+        .focusable(true)
         .key(key)
         .role("button")
         .label(name.clone())
@@ -225,7 +227,12 @@ fn place_named(s: &Studio, page: Page, name: impl Into<String>, open: bool, k: &
         key,
         (s.pages.now == page, open),
         k,
-        move |s, _| s.go(page),
+        move |s, _| {
+            s.go(page);
+            if page == Page::Settings {
+                s.settings.focus = Some("settings".into())
+            }
+        },
     )
 }
 

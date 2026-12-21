@@ -182,6 +182,8 @@ pub struct Exporter {
     pub choice: Choice,
     pub draft: Draft,
     pub recent: Vec<PathBuf>,
+    pub fixed: Option<PathBuf>,
+    pub manual_folder: bool,
     pub end: Option<End>,
     pub elapsed: Duration,
     pub project: String,
@@ -201,6 +203,8 @@ impl Exporter {
             choice,
             draft: Draft::default(),
             recent: vec![],
+            fixed: None,
+            manual_folder: false,
             end: None,
             elapsed: Duration::ZERO,
             project: String::new(),
@@ -215,13 +219,22 @@ impl Exporter {
     }
     // A previous export may have been on a disconnected volume. Do not block
     // the editor or overwrite a folder the user has since chosen explicitly.
-    fn suggest_folder(&mut self) {
+    pub fn suggest_folder(&mut self) {
+        if self.manual_folder || self.job.is_some() {
+            return;
+        }
+        self.draft.folder = None;
+        let fixed = self.fixed.clone();
         let recent = self.recent.clone();
         let wake = self.waker.clone();
         let (tx, rx) = mpsc::channel();
         self.initial_folder = Some(rx);
         let check = move || {
-            let folder = recent.into_iter().chain(movies()).find(|dir| {
+            let folders = match fixed {
+                Some(dir) => vec![dir],
+                None => recent.into_iter().chain(movies()).collect(),
+            };
+            let folder = folders.into_iter().find(|dir| {
                 dir.is_dir() && rustix::fs::access(dir, rustix::fs::Access::WRITE_OK).is_ok()
             });
             let _ = tx.send(folder);
@@ -246,7 +259,7 @@ impl Exporter {
             Err(_) => None,
         };
         self.initial_folder = None;
-        if self.draft.folder.is_some() {
+        if self.manual_folder || self.draft.folder.is_some() {
             return false;
         }
         self.draft.folder = folder;
@@ -410,6 +423,39 @@ mod tests {
         assert_eq!(time_left(second * 2, 100, 300), Some(second * 4));
         assert_eq!(time_left(second * 2, 5, 300), None);
         assert_eq!(time_left(second / 2, 100, 300), None);
+    }
+
+    #[test]
+    fn fixed_destination_never_falls_back_or_overrides_a_manual_choice() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path().join("Thư mục");
+        std::fs::create_dir(&dir).unwrap();
+        let mut ex = Exporter::new(Choice::default());
+        ex.recent.push(folder.path().into());
+        ex.fixed = Some(dir.clone());
+        let check = |ex: &mut Exporter| {
+            ex.suggest_folder();
+            for _ in 0..200 {
+                ex.poll_folder();
+                if ex.initial_folder.is_none() {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            panic!("folder check stalled")
+        };
+        check(&mut ex);
+        assert_eq!(ex.draft.folder, Some(dir.clone()));
+        std::fs::remove_dir(&dir).unwrap();
+        check(&mut ex);
+        assert_eq!(ex.draft.folder, None);
+        ex.fixed = None;
+        check(&mut ex);
+        assert_eq!(ex.draft.folder.as_deref(), Some(folder.path()));
+        ex.manual_folder = true;
+        ex.fixed = Some(dir);
+        check(&mut ex);
+        assert_eq!(ex.draft.folder.as_deref(), Some(folder.path()));
     }
 
     #[test]

@@ -626,7 +626,10 @@ impl Studio {
                 self.chat.local.show_originals = false;
                 self.local_error("Shorter context · original messages kept.");
             }
-            "settings" => self.go(Page::Settings),
+            "settings" => {
+                self.go(Page::Settings);
+                self.settings.focus = Some("composer".into())
+            }
             "help" => self.chat.local.help = true,
             "stop" => {
                 if self.chat.local.job.is_some() {

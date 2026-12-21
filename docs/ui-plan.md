@@ -289,6 +289,13 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 - Khi phát, các dấu trên video tạm ẩn. Phần nghe thử chỉ chỉnh tín hiệu ra loa. Các dấu, tốc độ và âm lượng nghe thử đều nằm ngoài `project.json`.
 - Xem [hướng dẫn thao tác](../README.md#góp-ý-trực-tiếp-trên-preview). Trong lúc agent chạy, người dựng có thể thêm thẻ vào tin tiếp theo. Chỉnh hướng một lượt đã bắt đầu vẫn là việc riêng.
 
+## Settings trong Rune
+
+- `Page::Settings` thay sidebar dự án bằng danh mục. Từ 760 điểm hiển thị hai cột. Dưới ngưỡng đó dùng menu cạnh ô tìm kiếm. Mỗi nhóm có vùng cuộn riêng. Danh sách trong `settings.rs` cung cấp tên, từ khóa và đích đến cho tìm kiếm. Dữ liệu người dùng nằm ngoài chỉ mục.
+- General, Editing và Export dùng lại trạng thái của trình dựng. Mã mục gần nhất và thư mục xuất cố định dùng `settings-section` và `export-fixed-folder`. Lỗi lưu có thể thử lại. Storage đo và dọn bản xem trước bằng worker, xác minh lại từng tệp đã được duyệt trước khi xóa.
+- Chat agents chỉ kiểm tra CLI theo yêu cầu. Local models dùng chung bộ tải lúc khởi động và có thể hủy từng gói. Voice & API keys chỉ lưu khóa trong Keychain. Chuyển mục xóa phần khóa vừa gõ. Trở lại Review vẫn cần người dùng duyệt từng lượt.
+- Shortcuts nhóm phím theo phạm vi. About lấy phiên bản gói khi biên dịch và mở giấy phép ngay trong ứng dụng. Xem [hướng dẫn Settings](../README.md#tùy-chỉnh-emotion-studio).
+
 ## Thứ tự và phụ thuộc
 
 ```

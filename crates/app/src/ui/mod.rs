@@ -48,6 +48,17 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         export::view(s, window, &k, &mut over);
         return preview::full_screen(s, [window.0, window.1]).children(over);
     }
+    if s.pages.now == Page::Settings {
+        let page = settings::view(s, window, &k, &mut over);
+        export::view(s, window, &k, &mut over);
+        return col()
+            .w_full()
+            .h_full()
+            .fill(k.c.page)
+            .child(header::view(s, cx.chrome_insets(), &k))
+            .child(page)
+            .children(over);
+    }
     let l = layout(window, &s.panels);
 
     palette::view(s, &k, &mut over);
@@ -57,7 +68,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Home => Some(home::view(s, l.content, &k)),
         Page::Projects => Some(library::projects(s, l.content, &k)),
         Page::Import => Some(library::import(s, l.content, &k)),
-        Page::Settings => Some(settings::view(s, l.content, &k)),
+        Page::Settings => unreachable!(),
         Page::BrandKits => Some(later::brand_kits(s, l.content, &k)),
         Page::CreativeDna => Some(later::creative_dna(l.content, &k)),
         Page::Inspirations => Some(later::inspirations(s, l.content, &k)),

@@ -50,11 +50,13 @@ pub struct Studio {
     pub history: History,
     pub projects: Projects,
     pub pages: Pages,
+    pub settings: crate::settings::Settings,
     pub timeline: Timeline,
     pub canvas: Canvas,
     pub exporter: Exporter,
     pub media: Media,
     pub chat: Chat,
+    pub downloads: crate::models::Downloads,
     /// The selected clip while its volume or a fade is being dragged.
     pub mixing_draft: Option<Clip>,
     pub pictures: Pictures,
@@ -164,6 +166,7 @@ impl Studio {
             canvas: Canvas::new(look),
             exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
             media,
+            downloads: Default::default(),
             chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
             mixing_draft: None,
             pictures: Pictures::spawn(),
@@ -171,6 +174,10 @@ impl Studio {
             projects,
             pages: Pages::default(),
             theme: prefs.get(THEME).unwrap_or_default(),
+            settings: crate::settings::Settings {
+                section: prefs.get("settings-section").unwrap_or_default(),
+                ..Default::default()
+            },
             prefs,
             theme_shown: None,
             unsaved: false,
@@ -188,6 +195,7 @@ impl Studio {
             rendered,
             waker,
         };
+        studio.exporter.fixed = studio.prefs.get("export-fixed-folder").unwrap_or_default();
         studio.exporter.recent = studio.prefs.get("export-folders").unwrap_or_default();
         if has_flag("--timeline-test") {
             studio.show(Bench::project());
@@ -217,6 +225,17 @@ impl Studio {
         let _ = self.media.posters.waker.set(waker.clone());
         self.pages.finder.set_waker(waker.clone());
         let _ = self.waker.set(waker.clone());
+        if !rune::is_headless()
+            && self.bench.is_none()
+            && self.prefs.is_persistent()
+            && let Some(dir) = self.prefs.path().and_then(|p| p.parent())
+        {
+            self.downloads.startup(
+                &mut self.chat.choice.access,
+                dir.join("models"),
+                waker.clone(),
+            );
+        }
         self.projects.saver.set_waker(waker);
         if has_flag("--autoplay") {
             self.engine.play();
@@ -225,6 +244,7 @@ impl Studio {
 
     /// Follows playback. The playhead is live, so moving it does not rebuild the view.
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
+        self.poll_settings(tx);
         if self.theme_shown != Some(self.theme) {
             self.theme_shown = Some(self.theme);
             tx.set_color_scheme(self.theme.into());
@@ -267,8 +287,10 @@ impl Studio {
         }
         redraw |= self.take_rendered();
         redraw |= self.poll_export();
+        redraw |= self.settings.disk.poll();
         redraw |= self.poll_media();
         redraw |= self.poll_finder();
+        redraw |= self.poll_downloads();
         redraw |= self.poll_chat();
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
@@ -338,6 +360,9 @@ impl Studio {
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if self.exporter.open {
             return false;
+        }
+        if self.pages.now == crate::pages::Page::Settings {
+            return self.settings_key(event, tx);
         }
         if self.media_key(event, tx) {
             return true;
@@ -741,9 +766,10 @@ impl Studio {
     }
 
     pub fn remember<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {
-        if let Err(error) = self.prefs.set(key, value) {
-            tracing::warn!(%error, key, "setting not saved");
-        }
+        self.settings.save(&mut self.prefs, key, value)
+    }
+    pub fn retry_preferences(&mut self) {
+        self.settings.retry(&mut self.prefs)
     }
 
     pub fn wait_if_headless(&mut self, frame: u32) {

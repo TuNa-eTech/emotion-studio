@@ -1,0 +1,2 @@
+root ::= "[" item ("," item){0,11} "]"
+item ::= "\"" ("split" | "trim" | "trim-end" | "gain" | "fade" | "fade-out" | "music" | "mute" | "duplicate" | "check" | "inspect") "\""

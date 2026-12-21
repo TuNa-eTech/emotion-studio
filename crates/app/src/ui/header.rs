@@ -15,7 +15,27 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
             true => s.history.project().title.clone(),
             false => s.pages.now.name().into(),
         });
-    if let Some(problem) = &s.projects.problem {
+    if s.pages.now == Page::Settings {
+        bar = bar.leading(
+            Button::new(format!(
+                "‹   Back to {}",
+                if s.settings.focus.as_deref() == Some("composer") {
+                    if s.chat.local.review.is_some() {
+                        "review"
+                    } else {
+                        "chat"
+                    }
+                } else {
+                    s.settings.from.name()
+                }
+            ))
+            .variant(ButtonVariant::Ghost)
+            .disabled(s.settings.disk.cleaning)
+            .on_press(Studio::leave_settings)
+            .build(k)
+            .key("settings-back"),
+        );
+    } else if let Some(problem) = &s.projects.problem {
         bar = bar.leading(
             text(problem.clone())
                 .key("problem")

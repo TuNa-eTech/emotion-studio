@@ -6,6 +6,7 @@ use std::{sync::mpsc, time::Duration};
 
 #[cfg(target_os = "macos")]
 mod vault {
+    use super::NO_KEY;
     use security_framework::passwords::{
         delete_generic_password, get_generic_password, set_generic_password,
     };
@@ -19,7 +20,7 @@ mod vault {
         get_generic_password(SERVICE, ACCOUNT)
             .ok()
             .and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(|| "No readable key. Check Settings and Keychain access.".into())
+            .ok_or_else(|| NO_KEY.into())
     }
     pub fn remove() -> Result<(), String> {
         delete_generic_password(SERVICE, ACCOUNT)
@@ -50,9 +51,15 @@ fn client() -> ureq::Agent {
         .build()
         .into()
 }
+const NO_KEY: &str = "No readable key. Check Settings and Keychain access.";
+const REJECTED: &str = "Key rejected or missing permission.";
+pub fn key_error(error: &str) -> bool {
+    matches!(error, NO_KEY | REJECTED)
+}
+
 fn failure(e: ureq::Error) -> String {
     match e {
-        ureq::Error::StatusCode(401 | 403) => "Key rejected or missing permission.".into(),
+        ureq::Error::StatusCode(401 | 403) => REJECTED.into(),
         ureq::Error::StatusCode(429) => "Usage or rate limit reached. No automatic retry.".into(),
         ureq::Error::StatusCode(code) => {
             format!("Provider returned HTTP {code}. Check your account before retrying.")
@@ -140,9 +147,45 @@ pub enum ServiceAction {
     Remove,
     Test,
 }
+pub struct CredentialResult {
+    message: String,
+    needs_key: Option<bool>,
+}
+
+fn credential(
+    action: ServiceAction,
+    input: &str,
+    save: impl FnOnce(&str) -> Result<(), String>,
+    remove: impl FnOnce() -> Result<(), String>,
+    read: impl FnOnce() -> Result<String, String>,
+    test: impl FnOnce(String) -> Result<(), String>,
+) -> CredentialResult {
+    let result = match action {
+        ServiceAction::Save if input.trim().is_empty() => Err("Enter a key first.".to_owned()),
+        ServiceAction::Save => {
+            save(input.trim()).map(|_| "Key saved in Keychain. No request sent.")
+        }
+        ServiceAction::Remove => remove().map(|_| "Key removed."),
+        ServiceAction::Test => read().and_then(test).map(|_| "Connected."),
+    };
+    let needs_key = match &result {
+        Ok(_) => Some(matches!(action, ServiceAction::Remove)),
+        Err(e) if key_error(e) => Some(true),
+        _ => None,
+    };
+    CredentialResult {
+        message: result.map(String::from).unwrap_or_else(|e| e),
+        needs_key,
+    }
+}
 impl Studio {
+    pub fn access_locked(&self) -> bool {
+        self.chat.is_working()
+            || self.chat.local.credentials.is_some()
+            || self.chat.local.job.is_some()
+    }
     pub fn set_access(&mut self, change: impl FnOnce(&mut Options)) {
-        if self.chat.is_working() || self.chat.local.credentials.is_some() {
+        if self.access_locked() {
             self.chat.local.service_status = "Finish the active request first.".into();
             return;
         }
@@ -170,10 +213,11 @@ impl Studio {
             ..Default::default()
         };
         tx.open_folder(opts, |s: &mut Studio, answer, _| {
+            s.settings.disk.error = answer.as_ref().err().map(|e| e.to_string());
             if let Ok(Some(path)) = answer {
                 match tempfile::tempdir_in(&path) {
                     Ok(_) => s.set_access(|a| a.scratch = Some(path)),
-                    Err(e) => s.chat.local.service_status = e.to_string(),
+                    Err(e) => s.settings.disk.error = Some(e.to_string()),
                 }
             }
         });
@@ -184,6 +228,10 @@ impl Studio {
             ..Default::default()
         };
         tx.open_files(opts, move |s: &mut Studio, answer, _| {
+            let Some(i) = crate::models::MODELS.iter().position(|m| m.name == which) else {
+                return;
+            };
+            s.settings.model_errors[i] = answer.as_ref().err().map(|e| e.to_string());
             if let Ok(Some(files)) = answer
                 && let Some(path) = files.into_iter().next()
             {
@@ -198,17 +246,18 @@ impl Studio {
                         .and_then(|e| e.to_str())
                         .is_none_or(|e| !valid.contains(&e))
                 {
-                    s.chat.local.service_status = format!("Choose a .{} file", valid[0]);
+                    s.settings.model_errors[i] = Some(format!("Choose a .{} file", valid[0]));
                     return;
                 }
                 let bytes = match crate::chat_jobs::model_size(&path, which) {
                     Ok(size) => size,
                     Err(e) => {
-                        s.chat.local.service_status = e;
+                        s.settings.model_errors[i] = Some(e);
                         return;
                     }
                 };
                 s.set_access(|o| {
+                    o.disabled_models.remove(which);
                     o.sizes.insert(which.into(), bytes);
                     match which {
                         "Whisper" => o.whisper = Some(path),
@@ -222,7 +271,7 @@ impl Studio {
     pub fn service_action(&mut self, action: ServiceAction) {
         let access = &self.chat.choice.access;
         if self.chat.local.credentials.is_some()
-            || matches!(action, ServiceAction::Test) && !access.eleven
+            || !matches!(action, ServiceAction::Remove) && !access.eleven
         {
             return;
         }
@@ -232,33 +281,28 @@ impl Studio {
         self.chat.local.service_status = "Working…".into();
         let wake = self.chat.waker();
         std::thread::spawn(move || {
-            let result = match action {
-                ServiceAction::Save => {
-                    if input.text.trim().is_empty() {
-                        Err("Enter a key first.".to_owned())
-                    } else {
-                        vault::put(input.text.trim())
-                            .map(|_| "Key saved in Keychain. No request sent.")
-                    }
-                }
-                ServiceAction::Remove => vault::remove().map(|_| "Key removed."),
-                ServiceAction::Test => vault::get()
-                    .and_then(|k| {
-                        client()
-                            .get("https://api.elevenlabs.io/v1/user")
-                            .header("xi-api-key", k.as_str())
-                            .call()
-                            .map_err(failure)
-                    })
-                    .and_then(|r| {
-                        if r.status().is_success() {
-                            Ok("Connected.")
-                        } else {
-                            Err("Could not verify access.".into())
-                        }
-                    }),
-            };
-            let _ = send.send(result.map(String::from).unwrap_or_else(|e| e));
+            let result = credential(
+                action,
+                &input.text,
+                vault::put,
+                vault::remove,
+                vault::get,
+                |k| {
+                    client()
+                        .get("https://api.elevenlabs.io/v1/user")
+                        .header("xi-api-key", k.as_str())
+                        .call()
+                        .map_err(failure)
+                        .and_then(|r| {
+                            if r.status().is_success() {
+                                Ok(())
+                            } else {
+                                Err("Could not verify access.".into())
+                            }
+                        })
+                },
+            );
+            let _ = send.send(result);
             if let Some(w) = wake {
                 w()
             }
@@ -270,9 +314,18 @@ impl Studio {
             let msg = match rx.try_recv() {
                 Ok(v) => v,
                 Err(mpsc::TryRecvError::Empty) => return false,
-                Err(_) => "Keychain operation interrupted.".to_string(),
+                Err(_) => CredentialResult {
+                    message: "Keychain operation interrupted.".to_string(),
+                    needs_key: None,
+                },
             };
-            l.service_status = msg;
+            if let Some(missing) = msg.needs_key {
+                l.needs_key = missing;
+                if !missing && l.notice.as_deref().is_some_and(key_error) {
+                    l.notice = None;
+                }
+            }
+            l.service_status = msg.message;
             l.credentials = None;
             return true;
         }
@@ -287,6 +340,45 @@ mod tests {
         cell::Cell,
         sync::atomic::{AtomicBool, Ordering},
     };
+
+    #[test]
+    fn managing_keys_only_tests_the_account_on_request() {
+        use ServiceAction::*;
+        let fake = std::cell::RefCell::new(None::<String>);
+        let calls = Cell::new(0);
+        let run = |action, input: &str| {
+            credential(
+                action,
+                input,
+                |v| {
+                    fake.replace(Some(v.into()));
+                    Ok(())
+                },
+                || {
+                    fake.replace(None);
+                    Ok(())
+                },
+                || fake.borrow().clone().ok_or(NO_KEY.to_owned()),
+                |v| {
+                    calls.set(calls.get() + 1);
+                    if v == "valid" {
+                        Ok(())
+                    } else {
+                        Err(REJECTED.into())
+                    }
+                },
+            )
+        };
+        assert_eq!(run(Test, "").needs_key, Some(true));
+        assert_eq!(run(Save, "example").needs_key, Some(false));
+        assert_eq!(calls.get(), 0);
+        assert_eq!(run(Test, "").needs_key, Some(true));
+        assert!(!run(Save, "valid").message.contains("valid"));
+        assert_eq!(run(Test, "").needs_key, Some(false));
+        assert_eq!(run(Remove, "").needs_key, Some(true));
+        assert!(fake.borrow().is_none());
+        assert_eq!(calls.get(), 2);
+    }
 
     #[test]
     fn offline_and_missing_secrets_never_reach_transport() {

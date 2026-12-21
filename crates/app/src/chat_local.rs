@@ -18,6 +18,10 @@ pub struct Options {
     pub eleven: bool,
     pub voice: String,
     pub fast_voice: bool,
+    // Executable paths come only from the installer, never serialized preferences.
+    #[serde(skip)]
+    pub runtimes: [Option<PathBuf>; 2],
+    pub disabled_models: std::collections::BTreeSet<String>,
     pub whisper: Option<PathBuf>,
     pub llm: Option<PathBuf>,
     pub mask: Option<PathBuf>,
@@ -40,6 +44,19 @@ impl Options {
             }
             Op::Prompt if self.llm.is_none() => Some("Choose a local GGUF language model.".into()),
             Op::Cutout if self.mask.is_none() => Some("Choose a local U²-Net ONNX model.".into()),
+            Op::Transcribe | Op::Cutout | Op::Clean | Op::AudioFx | Op::Sync | Op::Prompt
+                if self.runtimes[usize::from(op == Op::Prompt)].is_none()
+                    && !crate::models::runtime::has_alternative(op) =>
+            {
+                Some(
+                    if op == Op::Prompt {
+                        "Install the Language runtime to run this model."
+                    } else {
+                        "Install the Media runtime to run this tool."
+                    }
+                    .into(),
+                )
+            }
             _ => None,
         }
     }
@@ -79,7 +96,8 @@ pub struct Local {
     pub key: TextEdit,
     pub voice: TextEdit,
     pub service_status: String,
-    pub credentials: Option<std::sync::mpsc::Receiver<String>>,
+    pub credentials: Option<std::sync::mpsc::Receiver<crate::services::CredentialResult>>,
+    pub needs_key: bool,
     pub last_result: Option<Product>,
     pub import_sources: Vec<Arc<tempfile::TempDir>>,
 }
@@ -394,7 +412,20 @@ impl Studio {
                     }
                 }
                 Err(e) => {
-                    self.chat.local.review = None;
+                    // A rejected or absent key can be repaired without rebuilding the request.
+                    // Retrying still requires a new Allow once.
+                    if self
+                        .chat
+                        .local
+                        .review
+                        .as_ref()
+                        .is_some_and(|r| r.plan.jobs.contains(&Op::Eleven))
+                        && crate::services::key_error(&e)
+                    {
+                        self.chat.local.needs_key = true;
+                    } else {
+                        self.chat.local.review = None;
+                    }
                     self.local_error(e)
                 }
             }

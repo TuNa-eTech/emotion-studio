@@ -3,6 +3,7 @@
 use crate::{
     chat_local::{Draft, Options, Review},
     local_tools::{self, Op},
+    models::runtime,
 };
 use Op::*;
 use emotion_project::{Clip, Edit, Files, Gesture, Project};
@@ -213,6 +214,7 @@ fn io(e: std::io::Error) -> String {
     e.to_string()
 }
 struct Worker<'a> {
+    runtimes: &'a [Option<PathBuf>; 2],
     dir: &'a Path,
     stop: &'a AtomicBool,
 }
@@ -226,11 +228,10 @@ impl Worker<'_> {
     }
     fn call(&self, name: &str, args: &[&OsStr], stdout: Option<&Path>) -> Result<(), String> {
         self.check()?;
-        let bin = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
-            .iter()
-            .map(|s| Path::new(s).join(name))
-            .find(|p| p.is_file())
-            .ok_or_else(|| format!("Install {name} locally first."))?;
+        let bin = runtime::binary(self.runtimes, name)
+            .filter(|p| p.is_file())
+            .or_else(|| runtime::external(name))
+            .ok_or_else(|| format!("{name} is unavailable. Check Settings → Local models."))?;
         if !cfg!(target_os = "macos") {
             return Err("Offline workers require macOS.".into());
         }
@@ -370,7 +371,11 @@ fn run(
         align: None,
     };
     let dir = out.temp.path();
-    let w = Worker { dir, stop: &stop };
+    let w = Worker {
+        dir,
+        stop: &stop,
+        runtimes: &access.runtimes,
+    };
     for n in frames {
         w.check()?;
         let path = dir.join(format!("frame-{n}.png"));
@@ -397,22 +402,37 @@ fn run(
                 &wav,
                 "aresample=16000,aformat=channel_layouts=mono",
             )?;
-            w.call(
-                "whisper-cli",
-                &[
-                    "-ng".as_ref(),
-                    "-m".as_ref(),
-                    model.as_os_str(),
-                    "-l".as_ref(),
-                    "auto".as_ref(),
-                    "-osrt".as_ref(),
-                    "-of".as_ref(),
-                    "speech".as_ref(),
-                    "-f".as_ref(),
-                    wav.as_os_str(),
-                ],
-                None,
-            )?;
+            if access.runtimes[runtime::MEDIA].is_some() {
+                w.call(
+                    "python3",
+                    &[
+                        "-I".as_ref(),
+                        "-B".as_ref(),
+                        "-c".as_ref(),
+                        include_str!("models/runtime/transcribe.py").as_ref(),
+                        model.as_os_str(),
+                        wav.as_os_str(),
+                    ],
+                    None,
+                )?;
+            } else {
+                w.call(
+                    "whisper-cli",
+                    &[
+                        "-ng".as_ref(),
+                        "-m".as_ref(),
+                        model.as_os_str(),
+                        "-l".as_ref(),
+                        "auto".as_ref(),
+                        "-osrt".as_ref(),
+                        "-of".as_ref(),
+                        "speech".as_ref(),
+                        "-f".as_ref(),
+                        wav.as_os_str(),
+                    ],
+                    None,
+                )?;
+            }
             let path = dir.join("speech.srt");
             let s = std::fs::read_to_string(&path).map_err(io)?;
             out.report = format!(
@@ -547,26 +567,45 @@ fn run(
         Prompt => {
             let path = dir.join("steps.txt");
             let llm = model(&access.llm, "Language")?;
-            let prompt = format!(
-                "Choose only editing tool IDs from: split, trim, trim-end, gain, fade, fade-out, music, mute, duplicate, check, inspect. Respond with a JSON array of strings only. User: {words}"
-            );
             let input = dir.join("prompt.txt");
+            let managed = access.runtimes[runtime::LANGUAGE].is_some();
+            let prompt = if managed && llm.ends_with("qwen2.5-0.5b-instruct-q4_k_m.gguf") {
+                format!(
+                    "<|im_start|>system\nMap the user's editing request to a short JSON array of tool IDs. Use only requested actions, in order. IDs: split = chia clip, trim = cắt đầu, trim-end = cắt cuối, gain = chỉnh âm lượng, fade = fade in, fade-out = fade out, music = hạ nhạc nền, mute = tắt tiếng, duplicate = nhân đôi, check = kiểm tra dự án, inspect = xem thông tin clip.<|im_end|>\n<|im_start|>user\n{words}<|im_end|>\n<|im_start|>assistant\n"
+                )
+            } else {
+                format!(
+                    "Choose only editing tool IDs from: split, trim, trim-end, gain, fade, fade-out, music, mute, duplicate, check, inspect. Respond with a JSON array of strings only. User: {words}"
+                )
+            };
             std::fs::write(&input, prompt).map_err(io)?;
-            w.call(
-                "llama-cli",
-                &[
-                    "-m".as_ref(),
-                    llm.as_os_str(),
-                    "-f".as_ref(),
-                    input.as_os_str(),
-                    "-n".as_ref(),
-                    "96".as_ref(),
-                    "--no-display-prompt".as_ref(),
-                    "--no-conversation".as_ref(),
-                    "-st".as_ref(),
-                ],
-                Some(&path),
-            )?;
+            let mut args: Vec<&OsStr> = vec![
+                "-m".as_ref(),
+                llm.as_os_str(),
+                "-f".as_ref(),
+                input.as_os_str(),
+                "-n".as_ref(),
+                "96".as_ref(),
+                "--no-display-prompt".as_ref(),
+                "--no-conversation".as_ref(),
+                "-st".as_ref(),
+            ];
+            if managed {
+                args.extend(
+                    [
+                        "-c",
+                        "2048",
+                        "-ngl",
+                        "0",
+                        "--grammar",
+                        include_str!("models/runtime/edits.gbnf"),
+                        "--temp",
+                        "0",
+                    ]
+                    .map(OsStr::new),
+                );
+            }
+            w.call("llama-cli", &args, Some(&path))?;
             let reply = std::fs::read_to_string(path).map_err(io)?;
             out.proposal = parse_proposal(&reply)?;
             out.report = format!(
@@ -718,6 +757,7 @@ mod tests {
         };
         j.stop();
         let w = Worker {
+            runtimes: &[None, None],
             stop: &stop,
             dir: Path::new("."),
         };
