@@ -136,6 +136,7 @@ impl Project {
             ],
             clips,
             assets: Vec::new(),
+            folders: Default::default(),
         }
     }
 }

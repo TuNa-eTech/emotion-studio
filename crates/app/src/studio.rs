@@ -153,6 +153,7 @@ impl Studio {
                 }
             }
         });
+        media.browser.used = prefs.get("catalog-usage").unwrap_or_default();
         let mut studio = Self {
             panels: prefs.get(PANELS).unwrap_or_default(),
             timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
@@ -202,6 +203,7 @@ impl Studio {
         self.pictures.set_waker(waker.clone());
         self.exporter.set_waker(waker.clone());
         self.media.importer.set_waker(waker.clone());
+        let _ = self.media.posters.waker.set(waker.clone());
         self.pages.finder.set_waker(waker.clone());
         let _ = self.waker.set(waker.clone());
         self.projects.saver.set_waker(waker);
@@ -229,6 +231,25 @@ impl Studio {
         }
         let mut redraw = self.projects.poll();
         redraw |= self.pictures.poll();
+        redraw |= self.media.posters.poll();
+        if self.media.viewer.is_some() {
+            tx.wake_after(Duration::from_millis(50));
+            redraw = true;
+        }
+        if self.panels.media_open && self.pages.now == crate::pages::Page::Editor {
+            match self.media.browser.tick(
+                self.projects.library(),
+                &self.projects.open,
+                self.history.project(),
+                tx,
+            ) {
+                Ok(news) => redraw |= news,
+                Err(e) => {
+                    self.media.complain(e);
+                    redraw = true;
+                }
+            }
+        }
         redraw |= self.take_rendered();
         redraw |= self.exporter.poll();
         redraw |= self.poll_media();
@@ -242,7 +263,10 @@ impl Studio {
         }
         if now - self.looked_at >= LOOK_EVERY {
             self.looked_at = now;
-            redraw |= self.media.look_for(self.history.project());
+            if self.media.look_for(self.history.project()) {
+                self.media.browser.invalidate();
+                redraw = true;
+            }
         }
         if self.exporter.status().is_some() || self.media.importer.is_copying() {
             tx.wake_after(Duration::from_millis(100));
@@ -299,6 +323,9 @@ impl Studio {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if self.media_key(event, tx) {
+            return true;
+        }
         if let Some(done) = self.page_key(event, tx) {
             return done;
         }
@@ -430,6 +457,27 @@ impl Studio {
         self.engine.set_project(project.clone());
         self.media.look_for(project);
         self.pictures.want(project, &self.media.files);
+        if self
+            .media
+            .browser
+            .directory
+            .as_ref()
+            .is_some_and(|d| !project.folders.contains(d))
+        {
+            self.media.browser.directory = None;
+        }
+        self.media
+            .browser
+            .folder_rects
+            .retain(|path, _| project.folders.contains(path));
+        self.media.browser.invalidate();
+        self.media.browser.confirm.clear();
+        if self.media.browser.source == crate::browser::MediaSource::Project {
+            self.media
+                .browser
+                .selected
+                .retain(|id| project.asset(id).is_some());
+        }
         self.timeline.changed(project);
         // The video may have become shorter.
         self.show_playhead(self.engine.frame());
@@ -586,6 +634,7 @@ impl Studio {
         let project = Arc::new(project);
         self.media.importer.stop();
         self.media.open(self.projects.files(), &project);
+        self.media.browser.used = self.prefs.get("catalog-usage").unwrap_or_default();
         self.mixing_draft = None;
         self.engine.open(project.clone(), self.media.files.clone());
         self.pictures.want(&project, &self.media.files);
@@ -629,7 +678,7 @@ fn has_flag(flag: &str) -> bool {
     std::env::args().any(|arg| arg == flag)
 }
 
-fn to_surface(frame: PreviewFrame) -> ByteFrame {
+pub(crate) fn to_surface(frame: PreviewFrame) -> ByteFrame {
     ByteFrame {
         width: frame.width,
         height: frame.height,

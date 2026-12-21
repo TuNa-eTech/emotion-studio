@@ -36,7 +36,8 @@ impl Studio {
         if self.questions_left() {
             return self.answer(words);
         }
-        let request = self.request(words);
+        let mut request = self.request(words);
+        request.attachments = std::mem::take(&mut self.chat.attachments);
         let mut requests = std::mem::take(&mut self.chat.chats.waiting);
         requests.push(request);
         self.send_message(Message(requests));
@@ -69,6 +70,7 @@ impl Studio {
             Some(Pick::new(project.clip(id)?, rect, at))
         });
         Request {
+            attachments: Vec::new(),
             words,
             picks: picks.collect(),
             frame,
@@ -122,6 +124,7 @@ impl Studio {
     pub fn new_chat(&mut self) {
         if !self.locked() {
             self.chat.chats.start();
+            self.chat.attachments.clear();
             self.chat.unfolded.clear();
             self.chat.composer.focused = true;
         }
@@ -130,6 +133,7 @@ impl Studio {
     pub fn open_chat(&mut self, index: usize) {
         if !self.locked() {
             self.chat.chats.open(index);
+            self.chat.attachments.clear();
             self.chat.unfolded.clear();
         }
     }

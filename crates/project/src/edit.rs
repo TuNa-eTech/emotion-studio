@@ -14,6 +14,7 @@ pub struct Placement {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
+    SetFolders(crate::MediaFolders),
     Rename {
         title: String,
     },
@@ -100,6 +101,10 @@ impl Project {
     /// Applies one edit. A refused edit changes nothing.
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
         match edit {
+            Edit::SetFolders(folders) => {
+                folders.check(&self.assets.iter().map(|a| a.id.as_str()).collect())?;
+                self.folders = folders;
+            }
             Edit::Rename { title } => self.title = title,
             Edit::SetSize { size } => {
                 let (old, new) = (self.size.pixels(), size.pixels());
@@ -167,6 +172,7 @@ impl Project {
                 }
                 self.clips.retain(|c| c.content.asset() != Some(&asset));
                 self.assets.retain(|a| a.id != asset);
+                self.folders.members.remove(&asset);
             }
             Edit::SetTrack { track } => {
                 let Some(old) = self.tracks.iter_mut().find(|t| t.id == track.id) else {

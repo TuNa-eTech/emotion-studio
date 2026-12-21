@@ -3,9 +3,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::browser::Browser;
 use emotion_library::Library;
 use emotion_project::{Asset, Files, Media as Kind, Project};
-use rune::TextEdit;
 
 use crate::importer::Importer;
 use crate::timeline::Landing;
@@ -31,7 +31,7 @@ impl Filter {
         }
     }
 
-    fn takes(self, media: Kind) -> bool {
+    pub fn takes(self, media: Kind) -> bool {
         match self {
             Self::All => true,
             Self::Video => matches!(media, Kind::Video { .. }),
@@ -52,9 +52,9 @@ pub struct Held {
 pub struct Media {
     pub importer: Importer,
     pub files: Arc<Files>,
-    pub search: TextEdit,
-    pub filter: Filter,
-    pub selected: Option<String>,
+    pub browser: Browser,
+    pub viewer: Option<crate::viewer::Viewer>,
+    pub posters: crate::viewer::Posters,
     pub held: Option<Held>,
     /// Files from another app are over the window.
     pub dropping: bool,
@@ -73,9 +73,9 @@ impl Media {
         Self {
             importer: Importer::spawn(library),
             files: Arc::new(files),
-            search: TextEdit::default(),
-            filter: Filter::All,
-            selected: None,
+            browser: Browser::default(),
+            viewer: None,
+            posters: crate::viewer::Posters::new(),
             held: None,
             dropping: false,
             landing: None,
@@ -89,8 +89,9 @@ impl Media {
     /// Starts over with the files of another project.
     pub fn open(&mut self, files: Files, project: &Project) {
         self.files = Arc::new(files);
-        self.search = TextEdit::default();
-        (self.filter, self.selected, self.held) = (Filter::All, None, None);
+        self.browser = Browser::default();
+        self.viewer = None;
+        self.held = None;
         (self.problem, self.mixing, self.landing) = (None, false, None);
         self.peaks.clear();
         self.look_for(project);
@@ -132,14 +133,6 @@ impl Media {
 
     pub fn peaks(&self, asset: &str) -> Option<&[u8]> {
         self.peaks.get(asset).map(|p| p.as_slice())
-    }
-
-    /// Assets that match the search and the filter, the last imported first.
-    pub fn found<'a>(&self, project: &'a Project) -> Vec<&'a Asset> {
-        let wanted = self.search.text.trim().to_lowercase();
-        let fits =
-            |a: &&Asset| self.filter.takes(a.media) && a.name.to_lowercase().contains(&wanted);
-        project.assets.iter().rev().filter(fits).collect()
     }
 }
 

@@ -334,6 +334,7 @@ pub struct Asking {
 pub struct Chat {
     pub chats: Chats,
     pub composer: TextEdit,
+    pub attachments: Vec<crate::request::Attachment>,
     /// Messages that wait for the turn to end.
     pub queue: VecDeque<Message>,
     pub working: Option<Working>,
@@ -363,6 +364,7 @@ impl Chat {
         Self {
             chats: Chats::default(),
             composer: TextEdit::default(),
+            attachments: Vec::new(),
             queue: VecDeque::new(),
             working: None,
             asking: None,
@@ -382,6 +384,7 @@ impl Chat {
     /// Starts over with another project's conversations.
     pub fn show(&mut self, chats: Chats) {
         self.chats = chats;
+        self.attachments.clear();
         self.queue.clear();
         self.unfolded.clear();
         self.asking = None;

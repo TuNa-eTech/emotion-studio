@@ -95,9 +95,63 @@ impl Pick {
     }
 }
 
+/// Sent with the request, even when a different template is selected later.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Attachment {
+    Asset {
+        id: String,
+        name: String,
+    },
+    Preset {
+        id: String,
+        name: String,
+        layers: Vec<Clip>,
+        background: bool,
+    },
+}
+impl Attachment {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Asset { name, .. } | Self::Preset { name, .. } => name,
+        }
+    }
+    fn describe(&self, p: &Project) -> String {
+        match self {
+            Self::Asset { id, name } => format!(
+                "Attached asset {} (id {}){}.",
+                quoted(name),
+                quoted(id),
+                if p.asset(id).is_none() {
+                    " is no longer available"
+                } else {
+                    ""
+                }
+            ),
+            Self::Preset {
+                id,
+                name,
+                layers,
+                background,
+            } => format!(
+                "Attached editable template {} ({}). These layers are ordered back to front, {}. Times are relative to the requested start. Use fresh track and clip ids. {}",
+                quoted(name),
+                quoted(id),
+                if *background {
+                    "below existing tracks"
+                } else {
+                    "above existing tracks"
+                },
+                serde_json::to_string(layers).unwrap_or_default()
+            ),
+        }
+    }
+}
+
 /// One thing that is asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Attachment>,
     pub words: String,
     /// In the order they were selected. The words can name them by their number.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -129,13 +183,20 @@ impl Request {
                 }
             }
         }
+        lines.extend(self.attachments.iter().map(|a| a.describe(project)));
         lines.extend(mentioned(&self.words, project));
         format!("<context>\n{}\n</context>", lines.join("\n"))
     }
 
     /// For an agent that was not there.
     fn told(&self) -> String {
-        let picks: Vec<_> = self.picks.iter().take(DESCRIBED).map(Pick::named).collect();
+        let picks: Vec<_> = self
+            .picks
+            .iter()
+            .take(DESCRIBED)
+            .map(Pick::named)
+            .chain(self.attachments.iter().map(|a| quoted(a.name())))
+            .collect();
         match picks.is_empty() {
             true => format!("Person: {}", self.words),
             false => format!("Person, about {}: {}", picks.join(", "), self.words),
@@ -168,7 +229,9 @@ impl From<Saved> for Message {
 impl From<Message> for Saved {
     fn from(Message(mut requests): Message) -> Self {
         match requests.as_mut_slice() {
-            [one] if one.picks.is_empty() => Self::Words(std::mem::take(&mut one.words)),
+            [one] if one.picks.is_empty() && one.attachments.is_empty() => {
+                Self::Words(std::mem::take(&mut one.words))
+            }
             _ => Self::Requests(requests),
         }
     }
@@ -177,6 +240,7 @@ impl From<Message> for Saved {
 impl From<String> for Message {
     fn from(words: String) -> Self {
         Self(vec![Request {
+            attachments: Vec::new(),
             words,
             picks: Vec::new(),
             frame: 0,
@@ -333,9 +397,50 @@ mod tests {
 
     fn request(words: &str, picks: Vec<Pick>) -> Request {
         Request {
+            attachments: Vec::new(),
             words: words.into(),
             picks,
             frame: 60,
+        }
+    }
+
+    #[test]
+    fn attached_files_and_template_survive_a_queue_round_trip_without_picks() {
+        let p = Project::demo();
+        let mut r = request("Use this with the photo", vec![]);
+        let v = crate::catalog::Variant {
+            preset: crate::catalog::PRESETS[2],
+            warm: true,
+        };
+        r.attachments = vec![
+            Attachment::Asset {
+                id: "asset-a".into(),
+                name: "photo.png".into(),
+            },
+            Attachment::Asset {
+                id: "asset-b".into(),
+                name: "photo.png".into(),
+            },
+            Attachment::Preset {
+                id: v.key(),
+                name: v.name(),
+                layers: v.clips(p.size, p.fps),
+                background: false,
+            },
+        ];
+        let msg = Message(vec![r]);
+        let json = serde_json::to_string(&msg).unwrap();
+        let copy: Message = serde_json::from_str(&json).unwrap();
+        assert_eq!(msg, copy);
+        let prompt = copy.prompt(&p, None);
+        for name in [
+            "asset-a",
+            "asset-b",
+            "v1-speaker-warm",
+            "Speaker name",
+            "frame 60",
+        ] {
+            assert!(prompt.contains(name), "{prompt}");
         }
     }
 

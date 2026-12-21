@@ -62,13 +62,31 @@ pub fn selected(s: &Studio, width: f32, k: &Kit) -> Option<El> {
 
 /// What a message that was sent is about. A press shows the element.
 pub fn sent(request: &Request, width: f32, k: &Kit) -> Option<El> {
-    lines(&request.picks, width, k, |chip, pick| {
+    let clips = lines(&request.picks, width, k, |chip, pick| {
         let (clip, frame) = (pick.clip.clone(), request.frame);
         k.interactive(chip)
             .role("button")
             .label(format!("Show {}", pick.label))
             .on_press(move |s: &mut Studio| s.show_pick(&clip, frame))
-    })
+    });
+    if request.attachments.is_empty() {
+        return clips;
+    }
+    let names = request
+        .attachments
+        .iter()
+        .map(|a| a.name())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    Some(
+        col().w(width).children(clips).child(
+            text(names)
+                .w(width)
+                .wrap()
+                .font(k.ty.small)
+                .color(k.c.text_muted),
+        ),
+    )
 }
 
 /// Two to a line, so that names stay readable in a narrow chat.
@@ -128,6 +146,9 @@ fn lines(picks: &[Pick], width: f32, k: &Kit, finish: impl Fn(El, &Pick) -> El) 
 
 /// The names of the elements, for where there is one line.
 pub fn names(request: &Request) -> Option<String> {
+    if let Some(a) = request.attachments.first() {
+        return Some(a.name().to_string());
+    }
     let first = request.picks.first()?;
     Some(match request.picks.len() {
         1 => first.label.clone(),

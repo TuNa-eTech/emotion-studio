@@ -9,6 +9,7 @@ pub mod icons;
 mod later;
 mod library;
 mod media;
+mod media_tools;
 mod mix;
 mod page;
 mod palette;
@@ -19,8 +20,9 @@ mod sidebar;
 mod stage;
 mod timeline;
 mod toolbar;
+mod viewer;
 
-use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, icon, row, text};
+use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 use crate::importer::can_import;
@@ -64,6 +66,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .set_place([left + l.chat.size + GAP, HEADER, l.preview, l.top]);
     let origin = [left, HEADER + l.top + GAP];
     mix::view(s, &k, &mut over);
+    viewer::view(s, window, &k, &mut over);
     let top = row()
         .key("top")
         .h(l.top)
@@ -246,25 +249,4 @@ fn handle(panel: Panel, zone: Zone, k: &Kit) -> El {
             }
         })
         .child(grip.radius(2.0).group_fill(k.c.border_strong))
-}
-
-/// What an empty panel says: what is missing, and why.
-fn empty(glyph: &'static Icon, title: &'static str, hint: &'static str, k: &Kit) -> El {
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .px(24.0)
-        .pb(PANEL_HEAD)
-        .gap(6.0)
-        .center()
-        .child(icon(glyph, 24.0).color(k.c.icon_faint).a11y_hidden())
-        .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-        .child(
-            text(hint)
-                .wrap()
-                .align(rune::Align::Center)
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        )
 }

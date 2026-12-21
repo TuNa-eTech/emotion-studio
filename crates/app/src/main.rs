@@ -2,9 +2,11 @@
 
 mod actions;
 mod bench;
+mod browser;
 mod calendar;
 mod canvas;
 mod canvas_actions;
+mod catalog;
 mod chat;
 mod chat_actions;
 mod export;
@@ -26,6 +28,7 @@ mod theme;
 mod timeline;
 mod tools;
 mod ui;
+mod viewer;
 mod watch;
 
 use std::process::ExitCode;

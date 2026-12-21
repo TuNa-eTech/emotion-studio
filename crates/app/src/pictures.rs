@@ -18,10 +18,7 @@ struct Job {
     files: Arc<Files>,
 }
 
-/// Pixels down, for both screens twice as dense as they are drawn.
 const CLIP: u32 = 72;
-const TILE: u32 = 160;
-
 pub struct Pictures {
     /// What to draw on each clip. It stays until the picture of a new look is ready.
     shown: HashMap<String, Pixels>,
@@ -73,11 +70,6 @@ impl Pictures {
         self.shown.get(clip)
     }
 
-    /// The picture of a file in the media panel.
-    pub fn tile(&self, asset: &str) -> Option<&Pixels> {
-        self.shown.get(&tile(asset))
-    }
-
     /// Draws what shows an asset again, because its file is back.
     pub fn forget(&mut self, asset: &str) {
         self.ready.retain(|look, _| !look.contains(asset));
@@ -93,14 +85,7 @@ impl Pictures {
                 (look, c.clone())
             })
             .collect();
-        let tiles = project.assets.iter().filter_map(of_asset);
-        let tiles: Vec<(String, Clip)> = tiles
-            .map(|c| {
-                let look = emotion_render::look(&c, Size::Landscape, BLACK);
-                (format!("tile {look}"), c)
-            })
-            .collect();
-        let all = clips.iter().chain(&tiles);
+        let all = clips.iter();
         self.looks = all.map(|(look, c)| (c.id.clone(), look.clone())).collect();
         let used: HashSet<&String> = self.looks.values().collect();
         self.ready.retain(|look, _| used.contains(look));
@@ -115,7 +100,7 @@ impl Pictures {
             CLIP,
             clips,
         );
-        self.ask(project, files, Size::Landscape, BLACK, TILE, tiles);
+
         self.show();
     }
 
@@ -166,28 +151,6 @@ impl Pictures {
             }
         }
     }
-}
-
-const BLACK: &str = "#000000";
-
-fn tile(asset: &str) -> String {
-    format!("tile:{asset}")
-}
-
-/// A clip that shows an asset a quarter of the way in, as the first frame is often empty.
-fn of_asset(asset: &Asset) -> Option<Clip> {
-    let content = asset.content(Size::Landscape.pixels());
-    let frames = asset.media.frames().unwrap_or(1);
-    content.is_drawn().then(|| Clip {
-        id: tile(&asset.id),
-        track: String::new(),
-        label: String::new(),
-        start: 0,
-        duration: (frames / 2).max(1),
-        content,
-        motion: [[0.0; 2]; 2],
-        fade: [0, 0],
-    })
 }
 
 fn draw(job: Job) -> Vec<(String, Pixels)> {

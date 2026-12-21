@@ -6,6 +6,11 @@ features = []
 patch = [
     "src/actions.rs",
     "src/calendar.rs",
+    "src/browser.rs",
+    "src/catalog.rs",
+    "src/viewer.rs",
+    "src/ui/media_tools.rs",
+    "src/ui/viewer.rs",
     "src/canvas.rs",
     "src/canvas_actions.rs",
     "src/chat.rs",

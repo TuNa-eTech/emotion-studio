@@ -239,7 +239,38 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
         let space = space.px(10.0).pt(10.0).scroll(ScrollSpec::default());
         space.child(picks)
     });
-    let field = boxed(k).key("field").radius(16.0).children(about);
+    let attachments = (!answers && !chat.attachments.is_empty()).then(|| {
+        let rows = chat.attachments.iter().enumerate().map(|(i, a)| {
+            row()
+                .key(format!("attachment-{i}"))
+                .w_full()
+                .h(26.)
+                .center_y()
+                .pl(10.)
+                .child(small(a.name(), k).grow(1.).min_w(0.).truncate_middle())
+                .child(
+                    remove()
+                        .on_press(move |s: &mut Studio| {
+                            s.chat.attachments.remove(i);
+                        })
+                        .build(k)
+                        .key(format!("detach-{i}")),
+                )
+        });
+        col()
+            .key("attachments")
+            .w_full()
+            .max_h(78.)
+            .shrink()
+            .min_h(0.)
+            .scroll(ScrollSpec::default())
+            .children(rows)
+    });
+    let field = boxed(k)
+        .key("field")
+        .radius(16.0)
+        .children(about)
+        .children(attachments);
     let field = field.min_h(FIELD_HEIGHT).shrink();
     field.child(input).child(
         row()

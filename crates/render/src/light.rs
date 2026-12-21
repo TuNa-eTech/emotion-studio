@@ -82,6 +82,9 @@ pub fn make_light(
     let metadata = None;
     let media = DynamicMediaProvider::default().with_video(NAME, VideoMedia { metadata, path });
     let frames = frames.max(1);
+    files
+        .ensure_cache()
+        .map_err(|e| Error::Internal(format!("Cannot create proxy cache: {e}")))?;
     let to: &Path = &files.light(asset);
     if width >= height {
         let video = Light::<LONG, SHORT> { frames, turn };

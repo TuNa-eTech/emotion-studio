@@ -6,8 +6,11 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 ## Làm được gì
 
-- Nhập video, ảnh (cả HEIC) và âm thanh: bấm `+` trong panel Media hoặc thả file từ Finder vào cửa sổ. File được chép vào dự án. Tìm và lọc theo loại ngay trong panel.
-- Thêm media vào video: bấm đúp để thêm tại vạch phát, hoặc kéo vào timeline. Thả file từ Finder thẳng lên timeline cũng được.
+- **Media → Project** nhập video, ảnh (cả HEIC) và âm thanh. Bấm `+` để chọn file, bấm hình thư mục để nhập cả cây thư mục hoặc thả từ Finder. Dùng `Folders` để sắp xếp theo thư mục và `All media` để tìm trên toàn dự án.
+- **Media → Library** tìm và dùng lại file từ các dự án trên máy. Khi bạn thêm file vào dự án, timeline hoặc Chat, app chép file còn thiếu vào dự án hiện tại. Các bản trùng nội dung hiện chung một ô.
+- **Media → Catalog** có 8 mẫu, mỗi mẫu có hai biến thể Mint và Coral. Bấm mũi tên để đổi biến thể, bấm `+` để chèn các lớp chữ và hình có thể sửa riêng. `⌘Z` hoàn tác cả lần chèn.
+- Chọn một ô rồi nhấn `Space` để xem riêng. Dùng `←` và `→` để đổi mục, `Space` để phát hoặc tạm dừng, `Esc` để đóng. Bấm đúp để thêm tại vạch phát, kéo vào Preview hoặc thả vào vị trí trên timeline. Nút Chat đưa mục đã chọn vào tin nhắn nháp.
+- Với file, giữ `⌘` để chọn thêm, `Shift` để chọn một dải hoặc `⌘A` để chọn tất cả kết quả. Xóa file đang dùng cần xác nhận số clip bị ảnh hưởng. Có thể hoàn tác bằng `⌘Z`.
 - Nghe tiếng khi phát. Chỉnh âm lượng, hiện dần và tắt dần của clip bằng nút loa trên timeline; clip có sóng âm.
 - Xem trước ngay trong cửa sổ hoặc toàn màn hình, phát lặp. Kéo trên thước thời gian hay thanh tua để tua.
 - Đổi tỉ lệ khung: 16:9, 9:16, 1:1, 4:5. Phần tử giữ nguyên khoảng cách tới tâm khung.
@@ -23,7 +26,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Nhờ agent sửa video trong panel Chat: Claude, Codex hoặc Antigravity, dùng CLI và tài khoản có sẵn trên máy bạn. Gõ `@` để nhắc tới clip hay media, `+` để thêm file. Timeline khóa trong lúc agent sửa, và một lần `⌘Z` trả lại cả lượt.
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Chưa có nút thêm chữ hay hình khối mới, nhưng nhờ agent thêm được. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
+Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 

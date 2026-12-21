@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread::JoinHandle;
 
 use emotion_library::{Imported, Library};
-use emotion_project::{Asset, Files, Media};
+use emotion_project::{Asset, Files, Media, MediaFolders};
 use emotion_render::{Probe, Progress};
 use rune::Waker;
 
@@ -18,6 +18,9 @@ pub const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "heic", "hei
 pub const SOUNDS: [&str; 6] = ["mp3", "wav", "m4a", "aac", "flac", "ogg"];
 
 pub fn can_import(path: &Path) -> bool {
+    if path.is_dir() {
+        return true;
+    }
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
     let mut known = VIDEOS.iter().chain(&IMAGES).chain(&SOUNDS);
     known.any(|e| extension.eq_ignore_ascii_case(e))
@@ -39,6 +42,8 @@ enum Job {
         project: String,
         fps: u32,
         paths: Vec<PathBuf>,
+        base: String,
+        expected: std::collections::HashMap<PathBuf, Asset>,
         then: Then,
     },
     /// Looks whether a file is the one an asset lost, and puts it back.
@@ -64,6 +69,7 @@ pub enum Done {
     Imported {
         project: String,
         assets: Vec<Asset>,
+        folders: MediaFolders,
         /// What could not be read, with the reason.
         failed: Vec<(String, String)>,
         then: Then,
@@ -148,7 +154,15 @@ impl Importer {
         let _ = self.shared.waker.set(waker);
     }
 
-    pub fn import(&mut self, project: &str, fps: u32, paths: Vec<PathBuf>, then: Then) {
+    pub fn import(
+        &mut self,
+        project: &str,
+        fps: u32,
+        paths: Vec<PathBuf>,
+        then: Then,
+        base: String,
+        expected: std::collections::HashMap<PathBuf, Asset>,
+    ) {
         self.waiting += 1;
         let project = project.to_owned();
         self.send(
@@ -157,6 +171,8 @@ impl Importer {
                 project,
                 fps,
                 paths,
+                base,
+                expected,
                 then,
             },
         );
@@ -247,18 +263,63 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
             project,
             fps,
             paths,
+            base,
+            expected,
             then,
         } => {
-            let (mut assets, mut failed) = (Vec::new(), Vec::new());
-            for path in paths {
-                match import(library, &project, fps, &path) {
-                    Ok(asset) => assets.push(asset),
-                    Err(error) => failed.push((name(&path), error)),
+            let (mut assets, mut failed, mut folders) =
+                (Vec::new(), Vec::new(), MediaFolders::default());
+            let mut todo: Vec<_> = paths.into_iter().rev().map(|p| (p, base.clone())).collect();
+            while let Some((path, folder)) = todo.pop() {
+                if dropped() {
+                    break;
+                }
+                if path.is_symlink() {
+                    failed.push((name(&path), "symbolic link skipped".into()));
+                    continue;
+                }
+                if path.is_dir() {
+                    let label = name(&path);
+                    if label.trim().is_empty()
+                        || label.contains('\\')
+                        || label.chars().any(char::is_control)
+                    {
+                        failed.push((label, "invalid folder name".into()));
+                        continue;
+                    }
+                    let directory = MediaFolders::path(&folder, &label);
+                    match std::fs::read_dir(&path) {
+                        Ok(entries) => {
+                            folders.paths.insert(directory.clone());
+                            let mut children: Vec<_> = entries
+                                .flatten()
+                                .map(|e| e.path())
+                                .filter(|p| {
+                                    !name(p).starts_with('.') && !p.is_symlink() && can_import(p)
+                                })
+                                .collect();
+                            children.sort();
+                            todo.extend(children.into_iter().rev().map(|p| (p, directory.clone())));
+                        }
+                        Err(err) => failed.push((label, err.to_string())),
+                    }
+                    continue;
+                }
+                let reference = expected.get(&path);
+                match import(library, &project, fps, &path, reference) {
+                    Ok(asset) => {
+                        if !folder.is_empty() {
+                            folders.members.entry(asset.id.clone()).or_insert(folder);
+                        }
+                        assets.push(asset);
+                    }
+                    Err(why) => failed.push((name(&path), why)),
                 }
             }
             tell(Done::Imported {
                 project,
                 assets,
+                folders,
                 failed,
                 then,
             });
@@ -333,14 +394,25 @@ fn peaks(asset: &Asset, files: &Files) -> Vec<u8> {
             return Vec::new();
         }
     };
-    if let Err(error) = std::fs::write(&cached, &peaks) {
+    if let Err(error) = files
+        .ensure_cache()
+        .and_then(|()| std::fs::write(&cached, &peaks))
+    {
         tracing::warn!(%error, "waveform not kept");
     }
     peaks
 }
 
-fn import(library: &Library, project: &str, fps: u32, path: &Path) -> Result<Asset, String> {
-    readable(path, |source| read(library, project, fps, path, source))
+fn import(
+    library: &Library,
+    project: &str,
+    fps: u32,
+    path: &Path,
+    expected: Option<&Asset>,
+) -> Result<Asset, String> {
+    readable(path, |source| {
+        read(library, project, fps, path, source, expected)
+    })
 }
 
 /// Hands over the file itself, or a copy in a format the app reads.
@@ -363,6 +435,7 @@ fn read(
     fps: u32,
     path: &Path,
     source: &Path,
+    expected: Option<&Asset>,
 ) -> Result<Asset, String> {
     // Before copying, so that nothing is left of what cannot be used.
     let found = emotion_render::probe(source).map_err(|e| reason(&e))?;
@@ -387,10 +460,26 @@ fn read(
             frames: frames(seconds),
         },
     };
-    let file = library.import(project, source).map_err(|e| e.to_string())?;
+    // A library item may have changed since indexing. Verify the content before writing
+    // it, preserving the project filename even if another copy used a different extension.
+    let file = if let Some(a) = expected {
+        let file = Imported {
+            id: a.id.clone(),
+            file: a.file.clone(),
+        };
+        if !library
+            .restore(project, &file, source)
+            .map_err(|e| e.to_string())?
+        {
+            return Err("source changed, refresh the library".into());
+        }
+        file
+    } else {
+        library.import(project, source).map_err(|e| e.to_string())?
+    };
     Ok(Asset {
         id: file.id,
-        name: name(path),
+        name: expected.map_or_else(|| name(path), |a| a.name.clone()),
         file: file.file,
         media,
     })
@@ -468,9 +557,66 @@ mod tests {
     }
 
     fn imported(importer: &mut Importer, project: &str, files: Vec<PathBuf>) -> Vec<Done> {
-        importer.import(project, 30, files, Then::Nothing);
+        importer.import(
+            project,
+            30,
+            files,
+            Then::Nothing,
+            String::new(),
+            Default::default(),
+        );
         importer.flush();
         importer.done().collect()
+    }
+
+    #[test]
+    fn library_reuse_checks_the_file_before_copying_and_uses_destination_fps() {
+        let (folder, library, id, video) = library("reuse", 1);
+        let original = import(&library, &id, 30, &video, None).unwrap();
+        let dest = library.create(&Project::new("other")).unwrap();
+        let path = library.files(&id).asset(&original);
+        let mut wrong = original.clone();
+        wrong.id = "stale".into();
+        assert!(import(&library, &dest, 25, &path, Some(&wrong)).is_err());
+        assert!(!library.files(&dest).asset(&original).exists());
+        let copy = import(&library, &dest, 25, &path, Some(&original)).unwrap();
+        assert_eq!(copy.name, "video.mp4");
+        assert_eq!(copy.media.frames(), Some(25));
+        assert!(library.files(&dest).asset(&copy).is_file());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn directory_import_preserves_nested_and_empty_folders_and_skips_links() {
+        let (folder, library, id, video) = library("nested", 1);
+        let tree = folder.join("Rushes");
+        let shot = tree.join("Day 1");
+        std::fs::create_dir_all(shot.join("Empty")).unwrap();
+        std::fs::rename(video, shot.join("Take 1.mp4")).unwrap();
+        std::fs::write(shot.join("notes.txt"), "ignored").unwrap();
+        std::fs::write(shot.join(".hidden.mov"), "ignored").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&tree, shot.join("Loop")).unwrap();
+        let mut importer = Importer::spawn(&library);
+        let done = imported(&mut importer, &id, vec![tree]);
+        let [
+            Done::Imported {
+                assets,
+                failed,
+                folders,
+                ..
+            },
+        ] = &done[..]
+        else {
+            panic!("one report");
+        };
+        assert!(failed.is_empty());
+        assert_eq!(assets.len(), 1);
+        assert_eq!(assets[0].name, "Take 1.mp4");
+        assert_eq!(folders.paths.len(), 3);
+        assert!(folders.contains("Rushes/Day 1/Empty"));
+        assert_eq!(folders.location(&assets[0].id), "Rushes/Day 1");
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -492,6 +638,8 @@ mod tests {
         // Nothing is kept of what could not be read.
         assert_eq!(std::fs::read_dir(&files.assets).unwrap().count(), 1);
 
+        // A migrated project can be missing its entire cache.
+        std::fs::remove_dir(&files.cache).unwrap();
         importer.prepare(asset, &files, 30);
         importer.flush();
         assert!(files.light(asset).is_file());

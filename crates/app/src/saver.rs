@@ -120,11 +120,12 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
         let Ok(project) = library.load(&id) else {
             return;
         };
-        match emotion_render::poster(
-            Arc::new(project),
-            &Arc::new(library.files(&id)),
-            &library.thumbnail(&id),
-        ) {
+        let files = library.files(&id);
+        if let Err(error) = files.ensure_cache() {
+            tracing::warn!(%error, id, "no thumbnail cache");
+            return;
+        }
+        match emotion_render::poster(Arc::new(project), &Arc::new(files), &library.thumbnail(&id)) {
             Ok(()) => tell(Done::Thumbnail(id)),
             Err(error) => tracing::warn!(%error, id, "no thumbnail"),
         }

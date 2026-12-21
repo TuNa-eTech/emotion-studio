@@ -184,11 +184,17 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 ## Giai đoạn 5: Media và âm thanh (phần 4) (đã xong)
 
 **Panel**
-- Nút `+`, thả file từ Finder, tìm kiếm, lọc theo loại, lưới 2 cột.
+- Media ở bên phải Preview, cùng vị trí với Export. Dưới 360 px, ba nguồn nằm trên một hàng. Từ 360 px, thanh chọn nguồn rộng 88 px nằm dọc cạnh lưới. Mỗi nguồn giữ riêng tìm kiếm, bộ lọc và vị trí cuộn.
+- **Project** nhập file hoặc thư mục từ Finder, hỗ trợ chọn nhiều file, sắp xếp theo tên, lần nhập hoặc số lượt dùng. Thư mục là nhãn trong dự án. Kéo để di chuyển file hoặc thư mục, xóa thư mục để đưa nội dung lên cấp cha. Xóa file đang dùng cần xác nhận, track khóa chặn thao tác này.
+- **Library** tổng hợp file còn tồn tại trên máy theo mã nội dung, ưu tiên bản của dự án đang mở. Có thể lọc theo dự án nguồn. Khi dùng, file được nhập vào dự án đích và tính lại thời lượng theo fps của dự án đó.
+- **Catalog** gồm 8 mẫu ngoại tuyến thuộc Titles, Lower Thirds, Backgrounds và Overlays. Mỗi mẫu có bản Mint và Coral. Mẫu dùng nhiều được xếp trước. Nền được chèn dưới các track hiện tại, các mẫu khác được chèn phía trên. Một lần hoàn tác gỡ toàn bộ lớp vừa chèn.
+- Chọn ô rồi nhấn `Space` hoặc bấm nút mắt để mở trình xem riêng. Hai phím mũi tên đổi mục, `Esc` để đóng. Thêm vào Chat giữ mã file hoặc bản chụp các lớp của mẫu trong tin nhắn nháp. Người dùng tự gửi tin nhắn.
 - Ô media có ảnh thu nhỏ, tên cắt giữa (`google-ai-foru...403.png`), thời lượng, và nhãn "Trong video" tính từ các clip đang dùng.
 - Kéo vào timeline hoặc bấm đúp để thêm tại playhead. File bị mất hiện "Không tìm thấy" kèm nút tìm lại.
 
 **Phần dưới**
+- Dự án v3 lưu cây thư mục trong `folders.paths` và vị trí theo mã file trong `folders.members`. Dự án v1 và v2 mở với cây rỗng. Thay đổi thư mục đi qua lịch sử chỉnh sửa và giữ nguyên đường dẫn vật lý.
+- Lưới dùng `virtual_rows`. Các ô trong vùng nhìn thấy yêu cầu ảnh thu nhỏ từ luồng nền, giữ tối đa 128 ảnh. Trình xem dùng `PreviewEngine` riêng. Mẫu dùng chung hàm tạo lớp cho ảnh thu nhỏ, trình xem và timeline.
 - `Project` thêm `assets`. `Content` thêm `Image`, `Video`, `Audio` với điểm bắt đầu trong file gốc và âm lượng. `library` chép file vào `assets/`, tránh trùng bằng mã băm.
 - Khi có âm thanh, `PreviewEngine` lấy đồng hồ từ `AudioOutput` thay cho `Instant`, để hình theo tiếng.
 - Tắt tiếng, âm lượng, fade; sóng âm bằng `WaveformBuilder`.

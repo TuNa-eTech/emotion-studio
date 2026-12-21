@@ -6,11 +6,14 @@ use emotion_project::{Asset, Clip, Content, Edit, Media, Project, Spot, Track};
 use rune::{FileDialogOptions, Tx};
 
 use crate::actions::free_track_name;
+use crate::browser::MediaSource;
 use crate::importer::{Done, IMAGES, SOUNDS, Then, VIDEOS};
 use crate::media::Held;
 use crate::projects::count;
+use crate::request::Attachment;
 use crate::studio::Studio;
 use crate::timeline::Landing;
+use emotion_project::MediaFolders;
 
 /// How long a picture stays, in seconds.
 const STILL: u32 = 5;
@@ -41,7 +44,14 @@ impl Studio {
         self.media.problem = None;
         let fps = self.history.project().fps;
         let project = self.projects.open.clone();
-        self.media.importer.import(&project, fps, files, then);
+        let base = if self.media.browser.source == MediaSource::Project && then == Then::Nothing {
+            self.media.browser.directory.clone().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.media
+            .importer
+            .import(&project, fps, files, then, base, Default::default());
         self.finish_if_headless();
     }
 
@@ -64,13 +74,14 @@ impl Studio {
                 Done::Imported {
                     project,
                     assets,
+                    folders,
                     failed,
                     then,
                 } => {
                     self.media.importer.waiting -= 1;
                     // The user may have gone to another project meanwhile.
                     if project == self.projects.open {
-                        self.take_in(assets, &failed, then);
+                        self.take_in(assets, &failed, then, folders);
                     }
                 }
                 Done::Restored {
@@ -95,7 +106,13 @@ impl Studio {
         news || self.media.importer.is_copying()
     }
 
-    fn take_in(&mut self, assets: Vec<Asset>, failed: &[(String, String)], then: Then) {
+    fn take_in(
+        &mut self,
+        assets: Vec<Asset>,
+        failed: &[(String, String)],
+        then: Then,
+        imported: MediaFolders,
+    ) {
         match failed {
             [] => {}
             [(name, why)] => self
@@ -106,24 +123,50 @@ impl Studio {
                 count(rest.len() as u64, "other file")
             )),
         }
-        let project = self.history.project();
-        let mut new: Vec<Asset> = Vec::new();
-        for asset in &assets {
-            let known = project.asset(&asset.id).is_some();
-            if !known && new.iter().all(|a| a.id != asset.id) {
-                new.push(asset.clone());
-            }
+        let restored: Vec<_> = assets
+            .iter()
+            .filter(|a| self.media.is_missing(&a.id))
+            .filter_map(|a| self.history.project().asset(&a.id))
+            .filter(|a| self.media.files.asset(a).is_file())
+            .cloned()
+            .collect();
+        if !restored.is_empty() {
+            self.refresh_restored(&restored);
         }
+        let project = self.history.project();
+        let mut known: std::collections::HashSet<_> =
+            project.assets.iter().map(|a| a.id.as_str()).collect();
+        let new: Vec<_> = assets
+            .iter()
+            .filter(|a| known.insert(&a.id))
+            .cloned()
+            .collect();
         for asset in &new {
             let fps = project.fps;
             self.media.importer.prepare(asset, &self.media.files, fps);
         }
         let ids: Vec<String> = assets.into_iter().map(|a| a.id).collect();
-        self.media.selected = ids.last().cloned();
+        let mut folders = project.folders.clone();
+        for path in imported.paths {
+            if folders.contains(MediaFolders::parent(&path)) {
+                folders.paths.insert(path);
+            }
+        }
+        for a in &new {
+            if let Some(f) = imported.members.get(&a.id)
+                && folders.contains(f)
+            {
+                folders.assign(&a.id, f);
+            }
+        }
+
         let mut edits: Vec<Edit> = new
             .into_iter()
             .map(|asset| Edit::AddAsset { asset })
             .collect();
+        if folders != project.folders {
+            edits.push(Edit::SetFolders(folders));
+        }
         let mut clips = Vec::new();
         let mentions = then == Then::Mention;
         if let Then::Add { track, at } = then {
@@ -141,7 +184,17 @@ impl Studio {
             let kinds: Vec<usize> = ids.iter().map(|id| usize::from(sounds(id))).collect();
             let mut next = [at; 2];
             for (id, kind) in ids.iter().zip(&kinds) {
-                let track = track.as_deref().filter(|_| *kind == kinds[0]);
+                let track = track.as_deref().filter(|track| {
+                    *kind == kinds[0]
+                        && draft.asset(id).is_some_and(|a| {
+                            let end = next[*kind].saturating_add(length(a, &draft));
+                            !draft.is_locked(track)
+                                && draft.track_index(track).is_some()
+                                && !draft.clips.iter().any(|c| {
+                                    c.track == *track && c.start < end && c.end() > next[*kind]
+                                })
+                        })
+                });
                 let Some((clip, more)) = adding(&draft, id, track, next[*kind]) else {
                     continue;
                 };
@@ -156,12 +209,16 @@ impl Studio {
         if !edits.is_empty() {
             self.edit("Import media", edits);
         }
+        if self.media.browser.source != MediaSource::Catalog && !ids.is_empty() {
+            let visible: std::collections::HashSet<_> = self.media_ids().into_iter().collect();
+            self.media.browser.reset_selection();
+            self.media
+                .browser
+                .selected
+                .extend(ids.iter().filter(|id| visible.contains(*id)).cloned());
+        }
         if mentions {
-            let project = self.history.project();
-            let names = ids.iter().filter_map(|id| project.asset(id));
-            let names: Vec<_> = names.map(|a| format!("@{} ", a.name)).collect();
-            self.chat.composer.insert_user(&names.concat());
-            self.chat.composer.focused = true;
+            self.attach_assets(&ids);
         }
         if !clips.is_empty() {
             self.timeline.selected = clips.into_iter().collect();
@@ -187,9 +244,41 @@ impl Studio {
         self.add_media(asset, None, self.timeline.playhead());
     }
 
-    pub fn remove_media(&mut self, asset: &str) {
-        let asset = asset.to_owned();
-        self.edit("Delete media", [Edit::RemoveAsset { asset }]);
+    pub fn request_delete(&mut self) {
+        self.delete_selected_media(false);
+    }
+
+    pub fn confirm_delete(&mut self) {
+        self.delete_selected_media(true);
+    }
+
+    fn delete_selected_media(&mut self, confirmed: bool) {
+        let ids: Vec<_> = self.media.browser.selected.iter().cloned().collect();
+        if ids.is_empty() || self.locked() || self.media.browser.source != MediaSource::Project {
+            return;
+        }
+        let p = self.history.project();
+        if p.clips.iter().any(|c| {
+            c.content
+                .asset()
+                .is_some_and(|a| self.media.browser.selected.contains(a))
+                && p.is_locked(&c.track)
+        }) {
+            self.media
+                .complain("Unlock the tracks that use this media first.".into());
+            return;
+        }
+        if ids.iter().any(|id| p.uses(id).next().is_some())
+            && (!confirmed || ids != self.media.browser.confirm)
+        {
+            self.media.browser.confirm = ids;
+            return;
+        }
+        self.edit(
+            "Delete media",
+            ids.into_iter().map(|asset| Edit::RemoveAsset { asset }),
+        );
+        self.media.browser.reset_selection();
     }
 
     /// Asks for the file of an asset that is gone.
@@ -232,11 +321,18 @@ impl Studio {
             }
             Ok(true) => {}
         }
+        self.refresh_restored(std::slice::from_ref(asset));
+    }
+    fn refresh_restored(&mut self, assets: &[Asset]) {
         let project = self.history.project().clone();
-        let importer = &self.media.importer;
-        importer.prepare(asset, &self.media.files, project.fps);
+        for asset in assets {
+            self.media
+                .importer
+                .prepare(asset, &self.media.files, project.fps);
+            self.pictures.forget(&asset.id);
+        }
         self.media.look_for(&project);
-        self.pictures.forget(&asset.id);
+        self.media.browser.invalidate();
         self.pictures.want(&project, &self.media.files);
         self.engine.reload();
     }
@@ -245,13 +341,27 @@ impl Studio {
 
     pub fn drag_media(&mut self, asset: &str, at: [f32; 2], free: bool) {
         let project = self.history.project();
-        let Some(found) = project.asset(asset) else {
+        let (length, content) = if let Some(a) = self.browsing_asset(asset) {
+            let fps = self
+                .media
+                .browser
+                .index
+                .items
+                .get(asset)
+                .filter(|_| self.media.browser.source == MediaSource::Library)
+                .map_or(project.fps, |i| i.fps);
+            let len = a.media.frames().map_or(STILL * project.fps, |n| {
+                (n as f64 * project.fps as f64 / fps as f64).round() as u32
+            });
+            (len, Some(a.content(project.size.pixels())))
+        } else if let Some(v) = self.media.browser.variant(asset) {
+            (v.duration(project.fps), None)
+        } else {
             return;
         };
-        let (length, content) = (length(found, project), found.content(project.size.pixels()));
         self.media.landing = self
             .timeline
-            .land(at, length, free, Some(&content), project);
+            .land(at, length, free, content.as_ref(), project);
         self.media.held = Some(Held {
             asset: asset.into(),
             at,
@@ -265,12 +375,31 @@ impl Studio {
             return false;
         };
         if let Some(landing) = self.media.landing.take() {
-            self.add_media(&held.asset, on(&landing), landing.start);
+            self.use_media(
+                self.dragged_ids(&held.asset),
+                Then::Add {
+                    track: on(&landing).map(str::to_owned),
+                    at: landing.start,
+                },
+            );
             return true;
         }
         let over = self.canvas.is_over(held.at);
         if over {
-            self.add_media_at_playhead(&held.asset);
+            self.use_media(
+                self.dragged_ids(&held.asset),
+                Then::Add {
+                    track: None,
+                    at: self.timeline.playhead(),
+                },
+            );
+        }
+        if !over
+            && self.media.browser.source == MediaSource::Project
+            && let Some(target) = self.media.browser.folder_at(held.at)
+        {
+            self.move_files(&self.dragged_ids(&held.asset), &target);
+            return true;
         }
         over
     }
@@ -414,6 +543,144 @@ fn adding(
         },
     });
     Some((id, edits))
+}
+
+impl Studio {
+    fn attach(&mut self, a: Attachment) {
+        if !self.chat.attachments.contains(&a) {
+            self.chat.attachments.push(a);
+        }
+        self.set_open(crate::layout::Panel::Chat, true);
+        self.chat.composer.focused = true;
+    }
+    fn attach_assets(&mut self, ids: &[String]) {
+        for id in ids {
+            if let Some(a) = self.history.project().asset(id) {
+                self.attach(Attachment::Asset {
+                    id: id.clone(),
+                    name: a.name.clone(),
+                });
+            }
+        }
+    }
+    fn dragged_ids(&self, id: &str) -> Vec<String> {
+        if self.media.browser.selected.contains(id) {
+            self.media_ids()
+                .into_iter()
+                .filter(|id| self.media.browser.selected.contains(id))
+                .collect()
+        } else {
+            vec![id.into()]
+        }
+    }
+    pub fn use_selection(&mut self, then: Then) {
+        let ids = self
+            .media_ids()
+            .into_iter()
+            .filter(|id| self.media.browser.selected.contains(id))
+            .collect();
+        self.use_media(ids, then);
+    }
+    pub fn use_media(&mut self, ids: Vec<String>, then: Then) {
+        if ids.is_empty() {
+            return;
+        }
+        let p = self.history.project();
+        match self.media.browser.source {
+            MediaSource::Catalog => {
+                let Some(v) = self.media.browser.variant(&ids[0]) else {
+                    return;
+                };
+                if then == Then::Mention {
+                    self.attach(Attachment::Preset {
+                        id: v.key(),
+                        name: v.name(),
+                        layers: v.clips(p.size, p.fps),
+                        background: v.background(),
+                    });
+                } else if let Then::Add { at, .. } = then {
+                    if self.chat.is_working() {
+                        self.locked();
+                        return;
+                    }
+                    let (edits, clips) = v.insert(p, at);
+                    self.edit("Insert template", edits);
+                    self.timeline.selected = clips.into_iter().collect();
+                    self.timeline.show_selected(self.history.project());
+                } else {
+                    return;
+                }
+                *self
+                    .media
+                    .browser
+                    .used
+                    .entry(v.preset.id.into())
+                    .or_default() += 1;
+                self.remember("catalog-usage", &self.media.browser.used.clone());
+            }
+            MediaSource::Library => {
+                if self.chat.is_working() {
+                    self.locked();
+                    return;
+                }
+                // Reusing local media should never hash and probe the original again.
+                if ids
+                    .iter()
+                    .all(|id| p.asset(id).is_some() && !self.media.is_missing(id))
+                {
+                    let assets = ids.iter().filter_map(|id| p.asset(id).cloned()).collect();
+                    return self.take_in(assets, &[], then, MediaFolders::default());
+                }
+                let mut paths = Vec::new();
+                let mut expected = std::collections::HashMap::new();
+                for id in ids {
+                    let Some(item) = self.media.browser.index.items.get(&id) else {
+                        continue;
+                    };
+                    let path = self
+                        .projects
+                        .library()
+                        .files(&item.sources[0].0)
+                        .asset(&item.asset);
+                    expected.insert(path.clone(), p.asset(&id).unwrap_or(&item.asset).clone());
+                    paths.push(path);
+                }
+                self.media.importer.import(
+                    &self.projects.open,
+                    p.fps,
+                    paths,
+                    then,
+                    String::new(),
+                    expected,
+                );
+                self.finish_if_headless();
+            }
+            MediaSource::Project => {
+                if ids.iter().any(|id| self.media.is_missing(id)) {
+                    self.media
+                        .complain("Locate missing files before using them.".into());
+                    return;
+                }
+                if then == Then::Mention {
+                    return self.attach_assets(&ids);
+                }
+                if self.locked() {
+                    return;
+                }
+                if ids.len() == 1
+                    && matches!(then,Then::Add{track:None,at} if at==self.timeline.playhead())
+                {
+                    self.add_media_at_playhead(&ids[0]);
+                    return;
+                }
+                let assets = ids
+                    .iter()
+                    .filter_map(|id| self.history.project().asset(id).cloned())
+                    .collect();
+                self.take_in(assets, &[], then, MediaFolders::default());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ mod asset;
 mod content;
 mod demo;
 mod edit;
+mod folders;
+pub use folders::MediaFolders;
 mod history;
 mod review;
 
@@ -21,8 +23,8 @@ pub use history::{Author, History};
 pub use review::ReviewError;
 
 /// The document version this code writes. Raise it when older code would misread the file.
-/// 2 added assets.
-pub const VERSION: u32 = 2;
+/// 2 added assets, 3 adds logical media folders.
+pub const VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -38,6 +40,8 @@ pub struct Project {
     pub clips: Vec<Clip>,
     #[serde(default)]
     pub assets: Vec<Asset>,
+    #[serde(default)]
+    pub folders: MediaFolders,
 }
 
 /// The frame's aspect ratio. A closed list, because fframes needs each size at compile time.
@@ -153,6 +157,8 @@ pub enum DocumentError {
     MissingAsset { clip: String, asset: String },
     #[error("{0:?} is not the name of a file in the project's folder")]
     BadFile(String),
+    #[error("Invalid media folder or membership: {0}")]
+    Folder(String),
     #[error("clip {0:?} has no duration or ends too late")]
     ClipTimes(String),
 }
@@ -174,6 +180,7 @@ impl Project {
             }],
             clips: Vec::new(),
             assets: Vec::new(),
+            folders: MediaFolders::default(),
         }
     }
 
@@ -203,6 +210,7 @@ impl Project {
                 }
             }
         }
+        self.folders.check(&assets)?;
         let mut clips = HashSet::new();
         for clip in &self.clips {
             if !clips.insert(clip.id.as_str()) {

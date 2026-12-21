@@ -157,6 +157,16 @@ impl Files {
         self.assets.join(&asset.file)
     }
 
+    /// Cache data is disposable. Recreate only this directory, never a deleted project.
+    pub fn ensure_cache(&self) -> std::io::Result<()> {
+        match std::fs::create_dir(&self.cache) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && self.cache.is_dir() => {
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
     /// The small copy of a video that the preview plays.
     pub fn light(&self, asset: &Asset) -> PathBuf {
         self.cache.join(format!("{}.light.mp4", asset.id))

@@ -52,6 +52,9 @@ impl Project {
         if self.version != before.version {
             wrong.push(ReviewError::Fixed("version"));
         }
+        if self.folders != before.folders {
+            wrong.push(ReviewError::Fixed("folders"));
+        }
         if self.fps != before.fps {
             wrong.push(ReviewError::Fixed("fps"));
         }

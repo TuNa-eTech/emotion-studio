@@ -18,7 +18,9 @@ use emotion_project::{DocumentError, Files, Project, VERSION};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+mod index;
 mod review;
+pub use index::{LibraryIndex, LibraryItem};
 
 pub use review::{Problem, keep_before, review};
 
@@ -496,16 +498,21 @@ mod tests {
     }
 
     #[test]
-    fn a_document_from_the_first_version_still_opens() {
+    fn v1_and_v2_documents_open_with_empty_folders() {
         let (_dir, library) = library();
         let id = library.create(&Project::demo()).unwrap();
         let path = library.folder(&id).join(DOCUMENT);
         let mut json: serde_json::Value =
             serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        json["version"] = 1.into();
-        json.as_object_mut().unwrap().remove("assets");
-        fs::write(&path, json.to_string()).unwrap();
-        assert_eq!(library.load(&id).unwrap(), Project::demo());
+        json.as_object_mut().unwrap().remove("folders");
+        for version in [2, 1] {
+            json["version"] = version.into();
+            if version == 1 {
+                json.as_object_mut().unwrap().remove("assets");
+            }
+            fs::write(&path, json.to_string()).unwrap();
+            assert_eq!(library.load(&id).unwrap(), Project::demo());
+        }
     }
 
     #[test]
