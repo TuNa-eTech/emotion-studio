@@ -15,6 +15,7 @@ mod page;
 mod palette;
 mod picks;
 mod preview;
+mod review;
 mod settings;
 mod sidebar;
 mod stage;
@@ -61,6 +62,29 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         return body(s, cx, sidebar, page, &k).children(over);
     }
 
+    if s.review.focus && s.exporter.open.is_none() {
+        let w = (window.0 * 0.24).clamp(280., 460.);
+        let h = window.1 - HEADER - GAP;
+        let pw = window.0 - w - 3. * GAP;
+        s.canvas.set_place([w + 2. * GAP, HEADER, pw, h]);
+        viewer::view(s, window, &k, &mut over);
+        return body(
+            s,
+            cx,
+            chat::view(
+                s,
+                Zone {
+                    open: true,
+                    size: w,
+                    limits: (w, w),
+                },
+                &k,
+            ),
+            preview::view(s, [pw, h], &k),
+            &k,
+        )
+        .children(over);
+    }
     let left = 2.0 * GAP + l.sidebar.size;
     s.canvas
         .set_place([left + l.chat.size + GAP, HEADER, l.preview, l.top]);

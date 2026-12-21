@@ -62,6 +62,10 @@ impl Studio {
 
     /// J and L: plays in a direction, and twice as fast with every press.
     pub fn shuttle(&mut self, direction: f64) {
+        if self.hold_review(crate::review::Leave::Shuttle(direction)) {
+            return;
+        }
+        self.review.active = None;
         let now = self.engine.rate() * direction;
         let faster = if now > 0.0 { now * 2.0 } else { 1.0 };
         self.engine.play_at(faster.min(FASTEST) * direction);

@@ -61,7 +61,7 @@ pub fn selected(s: &Studio, width: f32, k: &Kit) -> Option<El> {
 }
 
 /// What a message that was sent is about. A press shows the element.
-pub fn sent(request: &Request, width: f32, k: &Kit) -> Option<El> {
+pub fn sent(s: &Studio, request: &Request, width: f32, k: &Kit) -> Option<El> {
     let clips = lines(&request.picks, width, k, |chip, pick| {
         let (clip, frame) = (pick.clip.clone(), request.frame);
         k.interactive(chip)
@@ -72,20 +72,30 @@ pub fn sent(request: &Request, width: f32, k: &Kit) -> Option<El> {
     if request.attachments.is_empty() {
         return clips;
     }
+    let marks = request.attachments.iter().filter_map(|a| match a {
+        crate::request::Attachment::Mark(mark) => Some(super::review::chip(s, mark, None, k)),
+        _ => None,
+    });
     let names = request
         .attachments
         .iter()
+        .filter(|a| !matches!(a, crate::request::Attachment::Mark(_)))
         .map(|a| a.name())
         .collect::<Vec<_>>()
         .join(" · ");
     Some(
-        col().w(width).children(clips).child(
-            text(names)
-                .w(width)
-                .wrap()
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        ),
+        col()
+            .w(width)
+            .gap(3.)
+            .children(clips)
+            .children(marks)
+            .children((!names.is_empty()).then(|| {
+                text(names)
+                    .w(width)
+                    .wrap()
+                    .font(k.ty.small)
+                    .color(k.c.text_muted)
+            })),
     )
 }
 

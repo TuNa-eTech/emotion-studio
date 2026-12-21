@@ -80,7 +80,7 @@ impl Pick {
         format!("the {kind} {label} (clip {clip})")
     }
 
-    fn described(&self, project: &Project) -> String {
+    pub fn described(&self, project: &Project) -> String {
         let Some(clip) = project.clip(&self.clip) else {
             return format!("{}, which has been deleted since", self.named());
         };
@@ -98,6 +98,7 @@ impl Pick {
 /// Sent with the request, even when a different template is selected later.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Attachment {
+    Mark(Box<crate::annotation::Annotation>),
     Asset {
         id: String,
         name: String,
@@ -113,10 +114,12 @@ impl Attachment {
     pub fn name(&self) -> &str {
         match self {
             Self::Asset { name, .. } | Self::Preset { name, .. } => name,
+            Self::Mark(mark) => &mark.label,
         }
     }
     fn describe(&self, p: &Project) -> String {
         match self {
+            Self::Mark(mark) => mark.describe(p),
             Self::Asset { id, name } => format!(
                 "Attached asset {} (id {}){}.",
                 quoted(name),

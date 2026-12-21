@@ -60,6 +60,8 @@ pub struct Studio {
     pub pictures: Pictures,
     pub picture: NativeSurface,
     pub engine: PreviewEngine,
+    pub monitor: speaker::Monitor,
+    pub review: crate::review::Review,
     /// What the transport bar shows, refreshed a few times a second.
     pub stats: PreviewStats,
     pub error: Option<String>,
@@ -127,7 +129,9 @@ impl Studio {
         let mut media = Media::new(projects.library(), projects.files());
         media.open(projects.files(), &project);
         let files = media.files.clone();
-        let speaker = Box::new(speaker::open);
+        let monitor = speaker::Monitor::default();
+        let volume = monitor.clone();
+        let speaker = Box::new(move || speaker::monitored(volume.clone()));
         let scale = look.detail.scale();
         let engine = PreviewEngine::spawn(project.clone(), files, scale, speaker, {
             let (picture, waker) = (picture.clone(), waker.clone());
@@ -173,6 +177,8 @@ impl Studio {
             save_at: None,
             picture,
             engine,
+            monitor,
+            review: Default::default(),
             stats: PreviewStats::default(),
             error: None,
             stats_at: 0.0,
@@ -187,6 +193,7 @@ impl Studio {
             studio.bench = Some(Bench::default());
         }
         studio.chat.show(studio.read_chats());
+        studio.load_review_draft();
         studio
             .pictures
             .want(studio.history.project(), &studio.media.files);
@@ -232,6 +239,10 @@ impl Studio {
         let mut redraw = self.projects.poll();
         redraw |= self.pictures.poll();
         redraw |= self.media.posters.poll();
+        redraw |= self.review.photos.poll(&mut self.review.notice);
+        if self.review.photos.waiting > 0 {
+            tx.wake_after(Duration::from_millis(45));
+        }
         if self.media.viewer.is_some() {
             tx.wake_after(Duration::from_millis(50));
             redraw = true;
@@ -329,7 +340,7 @@ impl Studio {
         if let Some(done) = self.page_key(event, tx) {
             return done;
         }
-        if self.canvas_key(event, tx) {
+        if self.review_key(event, tx) || self.canvas_key(event, tx) {
             return true;
         }
         match event.is_command('z') {
@@ -341,10 +352,14 @@ impl Studio {
     }
 
     pub fn toggle(&mut self) {
+        if self.hold_review(crate::review::Leave::Play) {
+            return;
+        }
+        self.review.active = None;
         if self.engine.is_playing() {
             self.pause();
         } else {
-            self.engine.play();
+            self.engine.play_at(self.review.rate());
         }
     }
 
@@ -361,6 +376,12 @@ impl Studio {
     }
 
     pub fn seek(&mut self, frame: i64) {
+        if frame != i64::from(self.engine.frame())
+            && self.hold_review(crate::review::Leave::Go(frame))
+        {
+            return;
+        }
+        self.review.active = None;
         let frame = frame.clamp(0, i64::from(self.history.project().duration) - 1) as u32;
         self.show_playhead(frame);
         let moves = frame != self.engine.frame();
@@ -384,7 +405,20 @@ impl Studio {
 
     /// Takes in where the clips are. Returns whether that is news.
     fn take_rendered(&mut self) -> bool {
-        let boxes = self.rendered.try_iter().filter_map(|r| r.boxes).last();
+        let current = (self.engine.revision(), self.engine.frame());
+        let boxes = self
+            .rendered
+            .try_iter()
+            .filter_map(|r| {
+                if (r.revision, r.frame) != current {
+                    return None;
+                }
+                if r.sharp {
+                    self.review.ready = Some(current);
+                }
+                r.boxes
+            })
+            .last();
         let news = boxes.is_some_and(|boxes| {
             let news = boxes != self.canvas.boxes;
             self.canvas.boxes = boxes;
@@ -396,6 +430,9 @@ impl Studio {
 
     /// Folds or opens a panel.
     pub fn set_open(&mut self, panel: Panel, open: bool) {
+        if self.review.focus && panel == Panel::Chat && !open {
+            self.review.focus = false;
+        }
         self.panels.set_open(panel, open);
         self.save_panels();
     }
@@ -496,6 +533,7 @@ impl Studio {
 
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
+        self.save_review_draft();
         self.close_chat();
         self.exporter.finish();
         self.media.importer.finish();
@@ -528,6 +566,7 @@ impl Studio {
         if id == self.projects.open || self.locked() {
             return;
         }
+        self.save_review_draft();
         // Files still on their way in belong to this project.
         self.media.importer.stop();
         self.poll_media();
@@ -642,6 +681,10 @@ impl Studio {
         self.canvas.leave();
         self.history = History::new(project);
         self.chat.show(self.read_chats());
+        self.review.ready = None;
+        self.review.focus = false;
+        self.review.photos.cache.clear();
+        self.load_review_draft();
         self.show_playhead(0);
         (self.unsaved, self.save_at) = (false, None);
         self.remember(OPEN, &self.projects.open.clone());
@@ -667,6 +710,9 @@ impl Studio {
             && let Ok(rendered) = self.rendered.recv_timeout(Duration::from_secs(30))
         {
             self.canvas.boxes = rendered.boxes.unwrap_or_default();
+            if rendered.sharp {
+                self.review.ready = Some((rendered.revision, rendered.frame));
+            }
             if rendered.sharp && (rendered.frame, rendered.revision) == (frame, revision) {
                 break;
             }

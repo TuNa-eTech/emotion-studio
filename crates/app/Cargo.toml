@@ -13,6 +13,7 @@ emotion-library.workspace = true
 emotion-project.workspace = true
 emotion-render.workspace = true
 indexmap.workspace = true
+tiny-skia = "0.12"
 rune.workspace = true
 rune-kit.workspace = true
 serde.workspace = true

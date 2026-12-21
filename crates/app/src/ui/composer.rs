@@ -110,7 +110,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
 
 /// The requests that are gathered to go together.
 fn waiting(s: &Studio, k: &Kit) -> Option<El> {
-    let requests = &s.chat.chats.waiting;
+    let requests = &s.chat.chats.now().waiting;
     if requests.is_empty() {
         return None;
     }
@@ -241,6 +241,9 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
     });
     let attachments = (!answers && !chat.attachments.is_empty()).then(|| {
         let rows = chat.attachments.iter().enumerate().map(|(i, a)| {
+            if let crate::request::Attachment::Mark(mark) = a {
+                return super::review::chip(s, mark, Some(i), k);
+            }
             row()
                 .key(format!("attachment-{i}"))
                 .w_full()
@@ -252,6 +255,7 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
                     remove()
                         .on_press(move |s: &mut Studio| {
                             s.chat.attachments.remove(i);
+                            s.save_chats();
                         })
                         .build(k)
                         .key(format!("detach-{i}")),
@@ -260,7 +264,10 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
         col()
             .key("attachments")
             .w_full()
-            .max_h(78.)
+            .max_h(146.)
+            .gap(3.)
+            .px(3.)
+            .pt(4.)
             .shrink()
             .min_h(0.)
             .scroll(ScrollSpec::default())
@@ -335,7 +342,7 @@ fn key(s: &mut Studio, event: &KeyEvent) -> bool {
 
 /// Sends, or stops the agent while there is nothing to send.
 fn send(s: &Studio, k: &Kit) -> El {
-    let empty = s.chat.composer.text.trim().is_empty();
+    let empty = s.chat.composer.text.trim().is_empty() && !s.has_note_text();
     let button = |glyph, help| {
         IconButton::new(glyph)
             .variant(IconButtonVariant::Submit)
@@ -350,7 +357,7 @@ fn send(s: &Studio, k: &Kit) -> El {
             .radius(14.0);
     }
     let missing = !s.chat.takes_messages();
-    let waiting = !s.chat.chats.waiting.is_empty() && !s.questions_left();
+    let waiting = !s.chat.chats.now().waiting.is_empty() && !s.questions_left();
     let help = match (missing, empty) {
         (true, _) => "This agent isn't ready yet",
         (false, true) => "Type a message first",

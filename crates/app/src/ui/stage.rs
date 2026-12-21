@@ -21,7 +21,7 @@ const HANDLE: f32 = 9.0;
 /// The side of a number on an element.
 const NUMBER: f32 = 16.0;
 
-const BAR: f32 = 264.0;
+const BAR: f32 = 370.0;
 /// Its width with the field for the agent.
 const ASKING: f32 = 340.0;
 const BAR_ROW: f32 = 36.0;
@@ -44,33 +44,116 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
         .size(size[0], size[1])
         .clip_soft(0.0)
         .fill(STAGE);
-    if let Some(error) = &s.error {
-        return stage.padding(16.0).child(
-            text(format!("The preview stopped: {error}"))
-                .wrap()
-                .font(k.ty.ui)
-                .color(k.c.white),
-        );
-    }
     let project = s.history.project();
-    let fit = s.canvas.measure(size, project.size);
+    let space = if s.review.can_draw() && !s.engine.is_playing() {
+        super::review::paint_height(size[0]) + 8.
+    } else {
+        0.
+    };
+    let fit = s.canvas.measure_below(size, project.size, space);
+    if let Some(error) = &s.error {
+        // The original still belongs to Chat and is usable even when media is offline.
+        return stage
+            .padding(16.)
+            .child(
+                text(format!("The preview stopped: {error}"))
+                    .wrap()
+                    .font(k.ty.ui)
+                    .color(k.c.white),
+            )
+            .children(
+                s.review
+                    .active
+                    .as_ref()
+                    .map(|mark| super::review::detail(s, mark, fit, size, k)),
+            );
+    }
+    let local = Fit {
+        left: 0.,
+        top: 0.,
+        ..fit
+    };
     let [left, top, width, height] = fit.rect([0.0, 0.0, fit.size[0], fit.size[1]]);
     let still = !s.engine.is_playing();
     // Nothing can be dragged while an agent changes the project.
-    let free = still && !s.chat.is_working();
-    let bar = (still && s.canvas.drag.is_none()).then(|| bar(s, fit, size, free, k));
+    let selecting = still
+        && s.review.mode == crate::review::Mode::Select
+        && s.review.active.is_none()
+        && s.review.sketch.is_none();
+    let free = selecting && !s.chat.is_working();
+    let bar = (selecting && s.canvas.drag.is_none() && s.review.gesture.is_none())
+        .then(|| bar(s, fit, size, free, k));
     stage
         .role("image")
         .label("Preview frame")
-        .on_drag(match s.chat.is_working() {
-            true => |s: &mut Studio, drag: &mut Drag, _: &mut Tx| {
-                // Things can still be pointed at, to say what comes next.
-                if drag.phase == Phase::Down {
-                    let mods = drag.press_mods();
-                    s.pick_canvas(drag.x, drag.y, mods.cmd || mods.shift);
+        .focusable(true)
+        .on_key_preview(|s: &mut Studio, event, tx: &mut Tx| {
+            tx.focused() == Some("stage") && s.review_key(event, tx)
+        })
+        .on_wheel(|s: &mut Studio, e, tx: &mut Tx| {
+            if e.mods.shift {
+                s.canvas.slide([e.dx, e.dy]);
+            } else {
+                s.canvas
+                    .zoom_at(s.canvas.zoom * (e.dy * 0.004).exp(), Some([e.x, e.y]));
+            }
+            tx.instant();
+            true
+        })
+        .on_magnify(|s: &mut Studio, e, tx: &mut Tx| {
+            s.canvas
+                .zoom_at(s.canvas.zoom * (1. + e.delta), Some([e.x, e.y]));
+            tx.instant();
+            true
+        })
+        .on_secondary_press_local(|s: &mut Studio, p, tx: &mut Tx| {
+            let fit = s.canvas.fit();
+            let [a, b] = fit.pixel(p.x, p.y);
+            let inside = (0.0..=fit.size[0]).contains(&a) && (0.0..=fit.size[1]).contains(&b);
+            let doc = s.history.project();
+            let layers = s
+                .canvas
+                .boxes
+                .iter()
+                .rev()
+                .filter(|c| {
+                    let [x, y, w, h] = c.rect;
+                    inside && a >= x && a <= x + w && b >= y && b <= y + h
+                })
+                .filter_map(|v| doc.clip(&v.clip))
+                .map(|c| {
+                    rune::PopupItem::new(format!("layer-{}", c.id), c.label.clone())
+                        .enabled(!doc.is_locked(&c.track))
+                });
+            let menu = rune::PopupMenu::new()
+                .items(layers)
+                .separator()
+                .item(rune::PopupItem::new("in", "Zoom in here"))
+                .item(rune::PopupItem::new("reset", "Fit"));
+            tx.popup_menu(menu, p.window(), move |s: &mut Studio, key, _| {
+                if let Some(id) = key.and_then(|k| k.strip_prefix("layer-")) {
+                    s.choose_tool(crate::review::Mode::Select);
+                    s.timeline.selected = [id.to_owned()].into();
+                } else if key == Some("in") {
+                    s.canvas.zoom_at(s.canvas.zoom * 1.5, Some([p.x, p.y]));
+                } else if key == Some("reset") {
+                    s.canvas.reset_view();
                 }
-            },
-            false => on_drag,
+            });
+        })
+        .on_drag(|s: &mut Studio, drag: &mut Drag, tx: &mut Tx| {
+            tx.instant();
+            if s.stage_drag(drag, tx) {
+                return;
+            }
+            if s.chat.is_working() {
+                if drag.phase == Phase::Down {
+                    let m = drag.press_mods();
+                    s.pick_canvas(drag.x, drag.y, m.cmd || m.shift);
+                }
+            } else {
+                on_drag(s, drag, tx);
+            }
         })
         .child(
             el().key("picture")
@@ -80,18 +163,25 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
         )
         .child(
             el().key("guides")
-                .absolute(0.0, 0.0)
-                .size(size[0], size[1])
-                .shape(guides(s, fit, still)),
+                .absolute(left, top)
+                .size(width, height)
+                .clip_soft(0.)
+                .shape(guides(s, local, selecting))
+                .children(free.then(|| handles(s, local)).into_iter().flatten())
+                .children(
+                    selecting
+                        .then(|| numbers(s, local, [width, height], k))
+                        .into_iter()
+                        .flatten(),
+                ),
         )
-        .children(free.then(|| handles(s, fit)).into_iter().flatten())
+        .children(bar.flatten())
         .children(
             still
-                .then(|| numbers(s, fit, size, k))
+                .then(|| super::review::overlay(s, fit, size, k))
                 .into_iter()
                 .flatten(),
         )
-        .children(bar.flatten())
 }
 
 /// The grid, the safe zone, what a drag snapped to, and the outlines of what is selected.
@@ -270,7 +360,7 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
         .border(1.0, k.c.border_base)
         // Presses beside the buttons are not meant for the picture below.
         .on_background_press(|_: &mut Studio| {})
-        .child(main_row(s, content, k))
+        .child(main_row(s, content, width, k))
         .children(asking.map(|edit| ask_row(edit, k)));
     let bar = bar.children(writing.map(|(_, edit, _)| {
         line().key("words-row").child(
@@ -364,7 +454,7 @@ fn line() -> El {
     row().w_full().h(BAR_ROW).px(8.0).gap(4.0).center_y()
 }
 
-fn main_row(s: &Studio, content: Option<&Content>, k: &Kit) -> El {
+fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
     let size = content.and_then(Content::font_size).map(|size| {
         row()
             .key("font-size")
@@ -412,7 +502,7 @@ fn main_row(s: &Studio, content: Option<&Content>, k: &Kit) -> El {
     line()
         .key("element-row")
         .child(
-            text(name)
+            text(if width < 217. { String::new() } else { name })
                 .pl(4.0)
                 .grow(1.0)
                 .min_w(0.0)
@@ -420,7 +510,7 @@ fn main_row(s: &Studio, content: Option<&Content>, k: &Kit) -> El {
                 .font(k.ty.small)
                 .color(k.c.text_muted),
         )
-        .children(size)
+        .children(size.filter(|_| width >= 254.))
         .children(write)
         .children(content.and_then(Content::color).map(|color| {
             swatch(color, 20.0, k)
@@ -429,6 +519,58 @@ fn main_row(s: &Studio, content: Option<&Content>, k: &Kit) -> El {
                 .label("Color")
                 .on_press(|s: &mut Studio| s.toggle_palette())
         }))
+        .child(super::media_tools::action(
+            "layer-options",
+            "Arrange layers",
+            &icons::MORE,
+            k,
+            |s, tx| {
+                let mut menu = rune::PopupMenu::new();
+                for (key, title) in [
+                    ("horizontal", "Center horizontally"),
+                    ("vertical", "Center vertically"),
+                    ("front", "Bring to front"),
+                    ("back", "Send to back"),
+                    ("bigger", "Larger text"),
+                    ("smaller", "Smaller text"),
+                ] {
+                    let single = s.timeline.selected.len() == 1;
+                    let enabled = match key {
+                        "front" | "back" => single,
+                        "bigger" | "smaller" => s
+                            .selected_content()
+                            .and_then(|(_, c)| c.font_size())
+                            .is_some(),
+                        _ => true,
+                    };
+                    menu = menu.item(
+                        rune::PopupItem::new(key, title).enabled(enabled && !s.chat.is_working()),
+                    );
+                }
+                tx.popup_menu(menu, "layer-options", |s: &mut Studio, p, _| match p {
+                    Some("bigger") => s.grow_font(4.),
+                    Some("smaller") => s.grow_font(-4.),
+                    Some(key) => s.arrange_selected(key),
+                    _ => {}
+                });
+            },
+        ))
+        .child(if width >= 344. {
+            Button::new("Add to chat")
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .on_press(Studio::capture_selection)
+                .build(k)
+                .key("attach-selection")
+        } else {
+            super::media_tools::action(
+                "attach-selection",
+                "Add selection to chat",
+                &icons::CHAT,
+                k,
+                Studio::capture_selection,
+            )
+        })
         .children(s.canvas.asking.is_none().then(|| {
             Button::new("Ask")
                 .variant(ButtonVariant::Ghost)

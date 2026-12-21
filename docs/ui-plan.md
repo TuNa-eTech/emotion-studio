@@ -90,12 +90,12 @@ Ngưỡng là rớt không quá 1% khung hình. Bản nhẹ là H.264 960 × 540
 
 | Vùng | Mặc định | Tối thiểu | Tối đa | Khi gập |
 | --- | --- | --- | --- | --- |
-| Chat | 34% cửa sổ | 280 | 720 | dải 44 |
+| Chat | 24% cửa sổ | 280 | 720 | dải 44 |
 | Media | 20% cửa sổ | 268 | 620 | dải 44 |
 | Preview | phần còn lại | 200 | – | không gập |
-| Timeline | khoảng 40% chiều cao | 160 | chừa chỗ cho preview | gập còn thanh công cụ |
+| Timeline | 34% chiều cao phần thân | 160 | chừa chỗ cho preview | gập còn thanh công cụ |
 
-Thiếu chỗ thì thu hẹp trước, sau đó gập media, rồi đến chat. Nếu người dùng vừa mở media thì chat nhường chỗ, nên bấm mở panel nào panel đó luôn hiện. Cửa sổ nhỏ nhất là 860 × 560 để luật này luôn đúng.
+Ở bố cục mặc định, giữ Preview rộng tối thiểu 360, tự thu sidebar rồi mới gập panel ít được ưu tiên. Khi kéo thủ công có thể thu Preview còn 200. Nếu người dùng vừa mở media thì chat nhường chỗ, nên bấm mở panel nào panel đó luôn hiện. Cửa sổ nhỏ nhất là 860 × 560 để luật này luôn đúng.
 
 Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đặt ở giai đoạn 2.
 
@@ -277,7 +277,14 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 
 **Kết quả:** Claude làm đúng ba lượt thử trong cửa sổ thật: hai element theo số, một tin xếp hàng sau khi đã chọn element khác, và ba yêu cầu gửi chung. Mỗi lượt hoàn tác bằng một lần ⌘Z. Chưa thử tính năng này với Codex và Antigravity.
 
-**Chưa làm:** mũi tên "dời tới đây", vẽ tay lên khung hình, ghim khoảng thời gian, chỉnh hướng lượt đang chạy.
+## Giai đoạn 9 · Preview và góp ý bằng hình ảnh
+
+- Thanh công cụ 44 px gồm Select, Comment, Draw, tỷ lệ hiển thị, ẩn góp ý và Focus. Thanh tua và cụm điều khiển có tổng chiều cao 58 px. Tại 1440 × 900, Preview mặc định rộng 516 px. Khi khung thấp, Draw dành một dải riêng cho thanh bút.
+- `Canvas` dùng chung phép chiếu `Fit` cho lớp, khung chọn, thao tác thu phóng và nét. Tọa độ nét và ghim nằm trong khoảng 0–1 theo kích thước video. Mỗi bản vẽ giữ tối đa 64 nét, mỗi nét tối đa 2.048 điểm. Lịch sử nét độc lập với lịch sử chỉnh video.
+- Mỗi cuộc trò chuyện giữ riêng ghi chú, thẻ nháp, chữ đang nhập và yêu cầu chờ. Khi đọc Chat cũ, các yêu cầu chờ thuộc cuộc đang mở. Mỗi tin đã gửi giữ bản sao tại thời điểm gửi. Sau lỗi, các yêu cầu có góp ý trở lại danh sách chờ người dùng gửi lại.
+- Khi dừng, chỉ nhận tọa độ khi hình và khung bao khớp phiên bản dự án và số khung. Chụp PNG trên luồng nền khi tạo thẻ. `studio annotation ID` trả đường dẫn ảnh có đánh dấu. Nếu ảnh thiếu, mô tả gửi đi vẫn có khung, fps, lớp, tọa độ và hướng mũi tên. Khi nội dung đổi, kiểm tra ảnh cũ qua hình thu nhỏ trong ghi chú.
+- Khi phát, các dấu trên video tạm ẩn. Phần nghe thử chỉ chỉnh tín hiệu ra loa. Các dấu, tốc độ và âm lượng nghe thử đều nằm ngoài `project.json`.
+- Xem [hướng dẫn thao tác](../README.md#góp-ý-trực-tiếp-trên-preview). Trong lúc agent chạy, người dựng có thể thêm thẻ vào tin tiếp theo. Chỉnh hướng một lượt đã bắt đầu vẫn là việc riêng.
 
 ## Thứ tự và phụ thuộc
 

@@ -22,9 +22,9 @@ const PREVIEW_MIN: f32 = 200.0;
 /// The least height left for the panels above the timeline.
 const TOP_MIN: f32 = 240.0;
 
-const CHAT: Rule = Rule::new(0.34, 280.0, 720.0);
+const CHAT: Rule = Rule::new(0.24, 280.0, 720.0);
 const MEDIA: Rule = Rule::new(0.20, 268.0, 620.0);
-const TIMELINE: Rule = Rule::new(0.40, 160.0, f32::INFINITY);
+const TIMELINE: Rule = Rule::new(0.34, 160.0, f32::INFINITY);
 
 /// A panel's default share of the space, and its bounds in points.
 struct Rule {
@@ -58,6 +58,8 @@ pub enum Panel {
 #[serde(default)]
 pub struct Panels {
     pub sidebar_open: bool,
+    /// A deliberate request to expand the sidebar overrides automatic folding.
+    pub sidebar_pinned: bool,
     pub chat_open: bool,
     pub media_open: bool,
     pub timeline_open: bool,
@@ -74,6 +76,7 @@ impl Default for Panels {
     fn default() -> Self {
         Self {
             sidebar_open: true,
+            sidebar_pinned: false,
             chat_open: true,
             media_open: true,
             timeline_open: true,
@@ -88,7 +91,10 @@ impl Default for Panels {
 impl Panels {
     pub fn set_open(&mut self, panel: Panel, open: bool) {
         match panel {
-            Panel::Sidebar => self.sidebar_open = open,
+            Panel::Sidebar => {
+                self.sidebar_open = open;
+                self.sidebar_pinned = open;
+            }
             Panel::Chat => self.chat_open = open,
             Panel::Media => self.media_open = open,
             Panel::Timeline => self.timeline_open = open,
@@ -134,11 +140,31 @@ pub struct Layout {
 }
 
 pub fn layout((width, height): (f32, f32), panels: &Panels) -> Layout {
-    let sidebar = if panels.sidebar_open { SIDEBAR } else { STRIP };
+    let automatic = panels.chat_width.is_none() && panels.media_width.is_none();
+    let chat_want = if panels.chat_open {
+        CHAT.size(panels.chat_width, width).min(480.)
+    } else {
+        STRIP
+    };
+    let media_want = if panels.media_open {
+        MEDIA.size(panels.media_width, width).min(384.)
+    } else {
+        STRIP
+    };
+    let expanded = panels.sidebar_open
+        && (panels.sidebar_pinned
+            || width - SIDEBAR - 5. * GAP - chat_want - media_want
+                >= if automatic { 360. } else { PREVIEW_MIN });
+    let sidebar = if expanded { SIDEBAR } else { STRIP };
     let content = (width - sidebar - 3.0 * GAP).max(0.0);
 
     // What chat and media may share.
-    let room = content - 2.0 * GAP - PREVIEW_MIN;
+    let minimum = if automatic && !panels.sidebar_pinned {
+        360.
+    } else {
+        PREVIEW_MIN
+    };
+    let room = content - 2.0 * GAP - minimum;
     let fits = |chat: bool, media: bool| {
         let chat = if chat { CHAT.min } else { STRIP };
         let media = if media { MEDIA.min } else { STRIP };
@@ -152,12 +178,20 @@ pub fn layout((width, height): (f32, f32), panels: &Panels) -> Layout {
         media_open = media_open && !keeps_chat && fits(false, true);
     }
     let mut chat = if chat_open {
-        CHAT.size(panels.chat_width, width)
+        if automatic {
+            chat_want
+        } else {
+            CHAT.size(panels.chat_width, width)
+        }
     } else {
         STRIP
     };
     let mut media = if media_open {
-        MEDIA.size(panels.media_width, width)
+        if automatic {
+            media_want
+        } else {
+            MEDIA.size(panels.media_width, width)
+        }
     } else {
         STRIP
     };
@@ -168,6 +202,8 @@ pub fn layout((width, height): (f32, f32), panels: &Panels) -> Layout {
         chat = chat.min(room - media).max(CHAT.min);
     }
 
+    // Manual sizes can use the full range without persisting automatic changes.
+    let room = content - 2.0 * GAP - PREVIEW_MIN;
     let body = (height - HEADER - GAP).max(0.0);
     let tallest = (body - GAP - TOP_MIN).max(TIMELINE.min);
     let timeline = if panels.timeline_open {
@@ -179,7 +215,7 @@ pub fn layout((width, height): (f32, f32), panels: &Panels) -> Layout {
     Layout {
         sidebar: Zone {
             size: sidebar,
-            open: panels.sidebar_open,
+            open: expanded,
             limits: (sidebar, sidebar),
         },
         chat: Zone {
@@ -218,15 +254,18 @@ mod tests {
             assert!(l.chat.open && l.media.open, "{width}: {l:?}");
         }
         let l = at(1920.0, &Panels::default());
-        assert!((l.chat.size - 1920.0 * 0.34).abs() < 0.01);
+        assert!((l.chat.size - 1920.0 * 0.24).abs() < 0.01);
         assert!((l.media.size - 1920.0 * 0.20).abs() < 0.01);
     }
 
     #[test]
     fn folds_media_first_and_then_chat() {
         let l = at(1024.0, &Panels::default());
+        assert!(l.chat.open && l.media.open && !l.sidebar.open);
+        assert_eq!(l.preview, 362.);
+        let l = at(860.0, &Panels::default());
         assert!(l.chat.open && !l.media.open, "{l:?}");
-        let l = at(760.0, &Panels::default());
+        let l = at(730.0, &Panels::default());
         assert!(!l.chat.open && !l.media.open, "{l:?}");
     }
 
@@ -252,6 +291,7 @@ mod tests {
                     for size in sizes {
                         let panels = Panels {
                             sidebar_open: on(0),
+                            sidebar_pinned: false,
                             chat_open: on(1),
                             media_open: on(2),
                             timeline_open: on(3),

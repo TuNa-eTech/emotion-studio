@@ -258,6 +258,27 @@ mod tests {
         }
     }
 
+    #[test]
+    fn each_adapter_keeps_the_preview_coordinates_and_reference() {
+        let prompt = "Frame 75 · Arrow from [480, 540] to [1440, 540]\nDời chữ\n`studio annotation 00000000000000000000000000000001`";
+        for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {
+            let mut turn = turn(agent);
+            turn.prompt = prompt.into();
+            let input = start(&turn).input;
+            let payload = || serde_json::from_str::<serde_json::Value>(&input).unwrap();
+            match agent {
+                Agent::Claude => assert_eq!(payload()["message"]["content"][0]["text"], prompt),
+                Agent::Codex => assert_eq!(input, prompt),
+                Agent::Antigravity => assert!(
+                    payload()["message"]["content"]
+                        .as_str()
+                        .unwrap()
+                        .ends_with(prompt)
+                ),
+            }
+        }
+    }
+
     /// What a recorded turn says, steps and words only, with neighbouring words joined.
     fn told(agent: Agent, lines: &str) -> (Vec<Event>, String) {
         let mut reader = start(&turn(agent)).reader;

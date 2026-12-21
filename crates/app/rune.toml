@@ -5,6 +5,10 @@ features = []
 # Edits to function bodies in these files patch the running app; any other edit rebuilds and restarts.
 patch = [
     "src/actions.rs",
+    "src/review.rs",
+    "src/review_actions.rs",
+    "src/annotation.rs",
+    "src/ui/review.rs",
     "src/calendar.rs",
     "src/browser.rs",
     "src/catalog.rs",

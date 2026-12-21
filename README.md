@@ -12,7 +12,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Chọn một ô rồi nhấn `Space` để xem riêng. Dùng `←` và `→` để đổi mục, `Space` để phát hoặc tạm dừng, `Esc` để đóng. Bấm đúp để thêm tại vạch phát, kéo vào Preview hoặc thả vào vị trí trên timeline. Nút Chat đưa mục đã chọn vào tin nhắn nháp.
 - Với file, giữ `⌘` để chọn thêm, `Shift` để chọn một dải hoặc `⌘A` để chọn tất cả kết quả. Xóa file đang dùng cần xác nhận số clip bị ảnh hưởng. Có thể hoàn tác bằng `⌘Z`.
 - Nghe tiếng khi phát. Chỉnh âm lượng, hiện dần và tắt dần của clip bằng nút loa trên timeline; clip có sóng âm.
-- Xem trước ngay trong cửa sổ hoặc toàn màn hình, phát lặp. Kéo trên thước thời gian hay thanh tua để tua.
+- Xem trước trong cửa sổ hoặc toàn màn hình (`F`). Focus giữ Chat và Preview cạnh nhau. Cuộn hoặc chụm hai ngón để phóng to, giữ `Alt` và kéo để di chuyển khung, nhấn `0` để vừa khung. Nút `⋯` cho phép đổi tốc độ, âm lượng nghe thử và đặt lại bố cục.
 - Đổi tỉ lệ khung: 16:9, 9:16, 1:1, 4:5. Phần tử giữ nguyên khoảng cách tới tâm khung.
 - Sửa ngay trên hình khi đang dừng: bấm để chọn, kéo để di chuyển, kéo góc để đổi cỡ, bấm đúp vào chữ để sửa. Thanh nhỏ cạnh phần tử đổi màu và cỡ chữ. Phần tử trên track đã khóa thì bấm xuyên qua.
 - Lưới và vùng an toàn của TikTok, Reels, Shorts, trong nút `⋯`.
@@ -29,6 +29,17 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
+
+## Góp ý trực tiếp trên Preview
+
+Dừng video, dùng `,` và `.` để đi từng khung. Đồng hồ hiển thị phút, giây và số khung trong giây. Ở 30 fps, `00:02:15` là khung 75.
+
+- **Select** (`V`) chọn một lớp. Giữ `⌘` hoặc `Shift` để chọn nhiều lớp, kéo từ chỗ trống để khoanh vùng, bấm chuột phải để chọn lớp bị che. Bấm **Add to chat** để giữ nguyên vùng chọn khi tua tiếp. Trên thanh hẹp, dùng biểu tượng bong bóng thoại. Phím `A` mở Ask nhanh, `Enter` gửi ngay và `⌘Enter` gom yêu cầu để gửi sau.
+- **Comment** (`C`) ghim vào hình. `Shift+Enter` xuống dòng, `Enter` thêm bình luận vào bản nháp. Nếu đã đặt đầu và cuối đoạn bằng `I` và `O`, bật **I/O** trong ô bình luận để gắn cho cả đoạn.
+- **Draw** (`D`) vẽ bút tự do, mũi tên, chữ nhật hoặc ellipse. Bấm chấm màu hoặc số cạnh nó để đổi màu và độ dày. Dùng tẩy để bỏ từng nét, `⌘Z` và `⇧⌘Z` để hoàn tác hoặc làm lại. Bấm **Add to chat** để gom các nét vào một thẻ.
+- Bấm ghim, dấu trên thanh tua hoặc thẻ trong Chat để xem lại. **Notes** liệt kê góp ý theo thời gian và lọc những việc chưa xử lý. Có thể sửa nội dung, đánh dấu đã xử lý, mở lại hoặc xóa. Nút × ở thẻ nháp chỉ gỡ thẻ khỏi tin sắp gửi.
+
+Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Viết yêu cầu rồi **Send** trong Chat. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
 
 ## Cài đặt
 

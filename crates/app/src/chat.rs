@@ -24,9 +24,9 @@ const OUTPUT: usize = 2_000;
 pub struct Chats {
     all: Vec<Conversation>,
     open: usize,
-    /// What the person gathers to send together.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub waiting: Vec<Request>,
+    /// Previous saves kept this at project level. Move it into the open chat on read.
+    #[serde(default, skip_serializing)]
+    waiting: Vec<Request>,
 }
 
 impl Default for Chats {
@@ -49,9 +49,12 @@ impl Chats {
                 None
             }
         });
-        saved
+        let mut chats = saved
             .filter(|chats| chats.open < chats.all.len())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        let old = std::mem::take(&mut chats.waiting);
+        chats.now_mut().waiting.extend(old);
+        chats
     }
 
     pub fn now(&self) -> &Conversation {
@@ -82,7 +85,13 @@ impl Chats {
 
     /// Starts an empty conversation, or goes to the one there is.
     pub fn start(&mut self) {
-        let empty = self.all.iter().position(|chat| chat.items.is_empty());
+        let empty = self.all.iter().position(|chat| {
+            chat.items.is_empty()
+                && chat.waiting.is_empty()
+                && chat.marks.is_empty()
+                && chat.typed.is_empty()
+                && chat.draft.is_empty()
+        });
         self.open = empty.unwrap_or(self.all.len());
         if empty.is_none() {
             self.all.push(Conversation::default());
@@ -92,6 +101,16 @@ impl Chats {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Request>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub marks: Vec<crate::annotation::Annotation>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub draft: Vec<crate::request::Attachment>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub typed: String,
+    #[serde(default)]
+    pub next_number: u32,
     pub items: Vec<Item>,
     /// How each agent that took part goes on.
     sessions: BTreeMap<Agent, Session>,
@@ -144,10 +163,32 @@ pub struct Session {
 impl Conversation {
     /// The first thing that was asked.
     fn title(&self) -> Option<String> {
-        let first = self.items.iter().find_map(|item| match item {
-            Item::You(message) => Some(message.line()),
-            _ => None,
-        })?;
+        let first = self
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Item::You(message) => Some(message.line()),
+                _ => None,
+            })
+            .or_else(|| {
+                (!self.waiting.is_empty()
+                    || !self.marks.is_empty()
+                    || !self.draft.is_empty()
+                    || !self.typed.is_empty())
+                .then(|| {
+                    format!(
+                        "Draft · {}",
+                        if self.typed.is_empty() {
+                            self.marks
+                                .first()
+                                .map(|m| m.title())
+                                .unwrap_or_else(|| "Attachments".into())
+                        } else {
+                            self.typed.clone()
+                        }
+                    )
+                })
+            })?;
         let line = first.as_str();
         let short: String = line.chars().take(48).collect();
         Some(match short.len() < line.len() {

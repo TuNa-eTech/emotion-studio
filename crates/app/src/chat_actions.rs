@@ -28,7 +28,10 @@ impl Studio {
     /// Sends what is typed: as an answer if the agent waits for one, else as a message, together
     /// with the requests that wait.
     pub fn send(&mut self) {
-        let words = self.chat.composer.text.trim().to_owned();
+        let mut words = self.chat.composer.text.trim().to_owned();
+        if words.is_empty() && self.has_note_text() {
+            words = "Apply the attached preview comments.".into();
+        }
         if words.is_empty() || !self.chat.takes_messages() {
             return;
         }
@@ -38,15 +41,15 @@ impl Studio {
         }
         let mut request = self.request(words);
         request.attachments = std::mem::take(&mut self.chat.attachments);
-        let mut requests = std::mem::take(&mut self.chat.chats.waiting);
+        let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
         requests.push(request);
         self.send_message(Message(requests));
     }
 
     /// Sends the requests that wait. What is being typed stays.
     pub fn send_waiting(&mut self) {
-        if self.chat.takes_messages() && !self.chat.chats.waiting.is_empty() {
-            let requests = std::mem::take(&mut self.chat.chats.waiting);
+        if self.chat.takes_messages() && !self.chat.chats.now().waiting.is_empty() {
+            let requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
             self.send_message(Message(requests));
         }
     }
@@ -79,12 +82,12 @@ impl Studio {
 
     /// Keeps a request until the person sends all of them.
     pub fn add_waiting(&mut self, request: Request) {
-        self.chat.chats.waiting.push(request);
+        self.chat.chats.now_mut().waiting.push(request);
         self.save_chats();
     }
 
     pub fn remove_waiting(&mut self, index: usize) {
-        self.chat.chats.waiting.remove(index);
+        self.chat.chats.now_mut().waiting.remove(index);
         self.save_chats();
     }
 
@@ -119,12 +122,15 @@ impl Studio {
     /// Takes a message out of the queue.
     pub fn unqueue(&mut self, index: usize) {
         self.chat.queue.remove(index);
+        self.save_chats();
     }
 
     pub fn new_chat(&mut self) {
         if !self.locked() {
+            self.save_review_draft();
             self.chat.chats.start();
-            self.chat.attachments.clear();
+            self.load_review_draft();
+            self.save_chats();
             self.chat.unfolded.clear();
             self.chat.composer.focused = true;
         }
@@ -132,8 +138,10 @@ impl Studio {
 
     pub fn open_chat(&mut self, index: usize) {
         if !self.locked() {
+            self.save_review_draft();
             self.chat.chats.open(index);
-            self.chat.attachments.clear();
+            self.load_review_draft();
+            self.save_chats();
             self.chat.unfolded.clear();
         }
     }
@@ -231,7 +239,9 @@ impl Studio {
     fn start_next(&mut self) {
         // Files on their way in still have to get into the project, and the models of an agent
         // have to be known.
-        let waits = self.media.importer.waiting > 0 || self.chat.is_looking();
+        let waits = self.media.importer.waiting > 0
+            || self.review.photos.saving > 0
+            || self.chat.is_looking();
         if waits || self.chat.is_working() || self.chat.missing().is_some() {
             return;
         }
@@ -429,10 +439,21 @@ impl Studio {
             self.projects.problem = None;
         }
         let chat = self.chat.chats.now_mut();
+        let went_well = how.is_ok() && wrong.is_none();
         if let Some(wrong) = wrong {
             chat.items.push(Item::Note(Note::Broken(wrong)));
         }
-        let went_well = how.is_ok();
+        // Retain a failed review request for explicit retry alongside later queued messages.
+        if !went_well
+            && let Some(Item::You(message)) = chat.items.get(asked)
+            && message.0.iter().any(|r| {
+                r.attachments
+                    .iter()
+                    .any(|a| matches!(a, crate::request::Attachment::Mark(_)))
+            })
+        {
+            self.chat.queue.push_front(message.clone());
+        }
         if let Err(failure) = how {
             if failure == Failure::SignedOut {
                 let missing = Found::Missing(Missing::SignedOut);
@@ -476,22 +497,22 @@ impl Studio {
     }
 
     /// After a turn that did not go well the person decides about the messages behind it.
-    fn give_back_queue(&mut self) {
+    pub fn give_back_queue(&mut self) {
         if self.chat.queue.is_empty() {
             return;
         }
         let queued = self.chat.queue.drain(..).flat_map(|message| message.0);
         let mut requests: Vec<_> = queued.collect();
-        requests.append(&mut self.chat.chats.waiting);
-        self.chat.chats.waiting = requests;
+        requests.append(&mut self.chat.chats.now_mut().waiting);
+        self.chat.chats.now_mut().waiting = requests;
         self.save_chats();
     }
 
     /// Ends a turn as the window closes. What the agent changed so far stays.
     pub fn close_chat(&mut self) {
+        self.give_back_queue();
         if let Some(working) = &self.chat.working {
             working.run.finish();
-            self.give_back_queue();
             self.poll_chat();
         }
     }
@@ -503,8 +524,24 @@ impl Studio {
         Chats::read(std::fs::read(folder.join(FILE)).ok())
     }
 
-    fn save_chats(&mut self) {
-        match serde_json::to_vec(&self.chat.chats) {
+    pub fn save_chats(&mut self) {
+        let now = self.chat.chats.now_mut();
+        now.draft.clone_from(&self.chat.attachments);
+        now.typed.clone_from(&self.chat.composer.text);
+        // A queued turn can be waiting for images or for another turn. If the app exits,
+        // restore those requests for review, never resume a send without user input.
+        let queued = self
+            .chat
+            .queue
+            .iter()
+            .flat_map(|m| m.0.iter())
+            .cloned()
+            .collect::<Vec<_>>();
+        let n = queued.len();
+        now.waiting.splice(..0, queued);
+        let serialized = serde_json::to_vec(&self.chat.chats);
+        self.chat.chats.now_mut().waiting.drain(..n);
+        match serialized {
             Ok(json) => self.projects.save_beside(FILE, json),
             Err(error) => tracing::warn!(%error, "the conversation was not saved"),
         }

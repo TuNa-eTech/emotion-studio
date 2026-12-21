@@ -5,7 +5,7 @@ use rune::{Cursor, Drag, El, Icon, PopupItem, PopupMenu, Tx, col, el, row, text}
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
 use super::{card, icons, stage};
-use crate::canvas::{Detail, Safe, minutes};
+use crate::canvas::{Detail, Safe, timecode};
 use crate::studio::Studio;
 use crate::theme;
 
@@ -33,10 +33,11 @@ pub fn full_screen(s: &Studio, size: [f32; 2]) -> El {
 }
 
 fn content(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> El {
-    let stage = (height - SEEK - TRANSPORT).max(1.0);
+    let stage = (height - SEEK - TRANSPORT - 44.).max(1.0);
     col()
         .w_full()
         .h_full()
+        .child(super::review::tools(s, width, k))
         .child(stage::view(s, [width, stage], k))
         .child(seek_bar(s, width, k))
         .child(transport(s, width, k))
@@ -77,6 +78,7 @@ fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
                 .child(passed),
         )
         .child(thumb)
+        .children(super::review::ticks(s, width, k))
 }
 
 fn transport(s: &Studio, width: f32, k: &Kit) -> El {
@@ -90,7 +92,7 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
         false => (&icons::EXPAND, "Full screen (F)"),
     };
     let project = s.history.project();
-    let time = |frame| minutes(frame, project.fps);
+    let time = |frame| timecode(frame, project.fps);
     let ratio = Button::new(project.size.name())
         .variant(ButtonVariant::Ghost)
         .control_size(ControlSize::Small)
@@ -102,8 +104,8 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
         .key("transport")
         .w_full()
         .h(TRANSPORT)
-        .px(8.0)
-        .gap(2.0)
+        .px(if width < 218. { 4. } else { 8. })
+        .gap(if width < 218. { 1. } else { 2. })
         .center_y()
         .children(wide.then(|| {
             button(
@@ -129,22 +131,23 @@ fn transport(s: &Studio, width: f32, k: &Kit) -> El {
         .child(
             text(time(s.timeline.playhead()))
                 .key("time")
-                .w(36.0)
+                .w(62.0)
                 .pl(4.0)
                 .font(k.ty.small)
                 .color(k.c.text_base)
                 .live_text(&s.canvas.clock),
         )
-        .child(
+        .children((width >= 390.).then(|| {
             text(format!("/ {}", time(project.duration)))
                 .font(k.ty.small)
-                .color(k.c.text_muted),
-        )
+                .color(k.c.text_muted)
+        }))
         .child(match s.canvas.look.numbers {
             true => numbers(s, k),
             false => el().grow(1.0),
         })
-        .child(ratio)
+        .child(super::review::notes(s, width, k))
+        .children((width >= 450.).then_some(ratio))
         .child(button("more", (&icons::MORE, "View options"), k, options))
         .child(button("full", full, k, Studio::toggle_full_screen))
 }
@@ -205,7 +208,34 @@ fn options(s: &mut Studio, tx: &mut Tx) {
     let zones = PopupMenu::new().item(none).items(
         Safe::ALL.map(|(safe, name)| PopupItem::new(name, name).checked(look.safe == Some(safe))),
     );
+    let speed = PopupMenu::new().items(
+        ["1×", "0.25×", "0.5×", "0.75×", "1.25×", "1.5×", "2×"]
+            .iter()
+            .enumerate()
+            .map(|(i, name)| {
+                PopupItem::new(format!("speed-{i}"), *name).checked(s.review.speed == i)
+            }),
+    );
+    let volume = PopupMenu::new().items([0, 25, 50, 75, 100].map(|n| {
+        PopupItem::new(format!("volume-{n}"), format!("{n}%")).checked(s.monitor.level() == n)
+    }));
+    let ratios =
+        PopupMenu::new()
+            .items(Size::ALL.map(|v| {
+                PopupItem::new(v.name(), v.name()).checked(v == s.history.project().size)
+            }));
     let menu = PopupMenu::new()
+        .submenu("Playback speed", speed)
+        .submenu("Monitor volume", volume)
+        .item(PopupItem::new("mark-in", "Loop start · I"))
+        .item(PopupItem::new("mark-out", "Loop end · O"))
+        .item(PopupItem::new("loop-off", "Clear loop").enabled(s.timeline.region.is_some()))
+        .separator()
+        .submenu("Aspect ratio", ratios)
+        .item(PopupItem::new("zoom-in", "Zoom in"))
+        .item(PopupItem::new("zoom-out", "Zoom out"))
+        .item(PopupItem::new("fit", "Fit preview · 0"))
+        .item(PopupItem::new("reset-layout", "Reset layout"))
         .submenu("Preview quality", details)
         .separator()
         .item(PopupItem::new("grid", "Grid").checked(look.grid));
@@ -220,6 +250,42 @@ fn options(s: &mut Studio, tx: &mut Tx) {
         "more",
         |s: &mut Studio, picked, _| {
             let Some(picked) = picked else { return };
+            if let Some(i) = picked
+                .strip_prefix("speed-")
+                .and_then(|s| s.parse::<usize>().ok())
+            {
+                s.review.speed = i;
+                if s.engine.is_playing() {
+                    s.engine.play_at(s.review.rate());
+                }
+                return;
+            }
+            if let Some(n) = picked
+                .strip_prefix("volume-")
+                .and_then(|s| s.parse::<u32>().ok())
+            {
+                s.monitor.set(n);
+                return;
+            }
+            if let Some(size) = Size::ALL.into_iter().find(|v| v.name() == picked) {
+                s.set_size(size);
+                return;
+            }
+            match picked {
+                "zoom-in" => return s.canvas.zoom_at(s.canvas.zoom * 1.25, None),
+                "zoom-out" => return s.canvas.zoom_at(s.canvas.zoom / 1.25, None),
+                "fit" => return s.canvas.reset_view(),
+                "reset-layout" => {
+                    s.panels = Default::default();
+                    s.review.focus = false;
+                    s.save_panels();
+                    return;
+                }
+                "mark-in" => return s.mark_in(),
+                "mark-out" => return s.mark_out(),
+                "loop-off" => return s.set_region(None),
+                _ => {}
+            }
             s.set_look(|look| match picked {
                 "grid" => look.grid ^= true,
                 "numbers" => look.numbers ^= true,

@@ -195,6 +195,9 @@ pub struct Canvas {
     pub color: TextEdit,
     /// In a cell because only drawing knows the size.
     fit: Cell<Fit>,
+    pub zoom: f32,
+    pub pan: [f32; 2],
+    stage: Cell<[f32; 2]>,
     screen: Cell<Screen>,
     /// Where the stage is in the window, as `[x, y, width, height]`.
     place: Cell<[f32; 4]>,
@@ -217,26 +220,80 @@ impl Canvas {
             palette: false,
             color: TextEdit::default(),
             fit: Cell::default(),
+            zoom: 1.,
+            pan: [0.; 2],
+            stage: Cell::default(),
             screen: Cell::default(),
             place: Cell::default(),
             along: Cell::default(),
             thumb: Live::new([0.0, 0.0]),
-            clock: LiveText::new(minutes(0, 1)),
+            clock: LiveText::new(timecode(0, 1)),
         }
     }
 
     /// Forgets what belongs to the document that was open.
     pub fn leave(&mut self) {
+        self.reset_view();
         self.boxes.clear();
         (self.drag, self.writing, self.palette) = (None, None, false);
         (self.pointed, self.asking) = (None, None);
     }
 
     /// Called as the stage is drawn, with the size it has.
-    pub fn measure(&self, stage: [f32; 2], size: Size) -> Fit {
+    pub fn measure_below(&self, stage: [f32; 2], size: Size, tools: f32) -> Fit {
         let margin = if self.is_full() { 0.0 } else { MARGIN };
-        self.fit.set(Fit::new(stage, size, margin));
+        let mut fit = Fit::new(stage, size, margin);
+        let inset = if fit.top < tools { tools } else { 0. };
+        self.stage.set([stage[0], stage[1] - inset]);
+        if inset > 0. {
+            fit = Fit::new([stage[0], stage[1] - inset], size, margin);
+        }
+        fit.zoom *= self.zoom;
+        let offset = self.clamp_pan(self.pan, fit);
+        fit.left = (stage[0] - fit.size[0] * fit.zoom) / 2. + offset[0];
+        fit.top = (stage[1] + inset - fit.size[1] * fit.zoom) / 2. + offset[1];
+        self.fit.set(fit);
+        fit
+    }
+
+    pub fn fit(&self) -> Fit {
         self.fit.get()
+    }
+    pub fn reset_view(&mut self) {
+        self.zoom = 1.;
+        self.pan = [0.; 2];
+    }
+    fn clamp_pan(&self, pan: [f32; 2], fit: Fit) -> [f32; 2] {
+        let stage = self.stage.get();
+        std::array::from_fn(|i| {
+            let limit = ((fit.size[i] * fit.zoom - stage[i]) * 0.5 + MARGIN).max(0.);
+            pan[i].clamp(-limit, limit)
+        })
+    }
+    pub fn slide(&mut self, delta: [f32; 2]) {
+        let fit = self.fit();
+        let old = self.clamp_pan(self.pan, fit);
+        self.pan = self.clamp_pan([old[0] + delta[0], old[1] + delta[1]], fit);
+    }
+    pub fn zoom_at(&mut self, zoom: f32, anchor: Option<[f32; 2]>) {
+        let mut fit = self.fit();
+        let old = self.clamp_pan(self.pan, fit);
+        // Draw can reserve a strip above the image. Zoom around its actual centre.
+        let center = [
+            fit.left + fit.zoom * fit.size[0] * 0.5 - old[0],
+            fit.top + fit.zoom * fit.size[1] * 0.5 - old[1],
+        ];
+        let at = anchor.unwrap_or(center);
+        let scale = zoom.clamp(1., 8.) / self.zoom;
+        self.zoom *= scale;
+        fit.zoom *= scale;
+        self.pan = self.clamp_pan(
+            std::array::from_fn(|i| old[i] * scale + (at[i] - center[i]) * (1. - scale)),
+            fit,
+        );
+        if self.zoom <= 1.001 {
+            self.reset_view();
+        }
     }
 
     /// Called as the window is drawn.
@@ -264,7 +321,7 @@ impl Canvas {
         let at = frame as f32 / last as f32;
         self.along.set([at, width]);
         self.thumb.snap([at * width, 0.0]);
-        self.clock.set(minutes(frame, project.fps));
+        self.clock.set(timecode(frame, project.fps));
     }
 
     /// The frame at a point of the bar.
@@ -387,6 +444,11 @@ impl Canvas {
         let id = selected.first().filter(|_| selected.len() == 1)?;
         let free = !project.is_locked(&project.clip(id)?.track);
         self.boxes.iter().find(|b| free && b.clip == *id)
+    }
+
+    pub fn on_handle(&self, x: f32, y: f32, selected: &Selection, project: &Project) -> bool {
+        self.stretchable(selected, project)
+            .is_some_and(|b| corner_at(self.fit().rect(b.rect), x, y).is_some())
     }
 
     /// Takes hold of what is at a point of the stage. `add` keeps what was selected before.
@@ -547,6 +609,10 @@ impl Canvas {
             Grip::Corner(_) => "Resize element",
         }
     }
+}
+
+pub fn timecode(frame: u32, fps: u32) -> String {
+    format!("{}:{:02}", minutes(frame, fps), frame % fps.max(1))
 }
 
 /// `mm:ss`.
@@ -847,5 +913,43 @@ mod tests {
         );
         let outline = canvas.outlines(&selected).next().unwrap().1;
         assert_eq!(outline, [390.0, 280.0, 200.0, 100.0]);
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    #[test]
+    fn zoom_anchor_and_pixel_round_trip_at_all_ratios() {
+        let mut canvas = Canvas::new(Look::default());
+        for size in Size::ALL {
+            for stage in [[200., 138.], [422., 212.], [516., 437.], [785., 566.]] {
+                canvas.reset_view();
+                let fit = canvas.measure_below(stage, size, 0.);
+                let at = stage.map(|v| v * 0.5 + 3.);
+                let pixel = fit.pixel(at[0], at[1]);
+                canvas.zoom_at(4., Some(at));
+                let zoomed = canvas.measure_below(stage, size, 0.);
+                let [x, y] = zoomed.pixel(at[0], at[1]);
+                assert!((pixel[0] - x).abs() < 1. && (pixel[1] - y).abs() < 1.);
+                canvas.slide([120., -75.]);
+                let fit = canvas.measure_below(stage, size, 0.);
+                let [x, y, ..] = fit.rect([pixel[0], pixel[1], 20., 30.]);
+                let [u, v] = fit.pixel(x, y);
+                assert!((pixel[0] - u).abs() < 1. && (pixel[1] - v).abs() < 1.);
+                canvas.reset_view();
+                let fit = canvas.measure_below(stage, size, 44.);
+                assert!(fit.top >= 43.99);
+                let at = [
+                    fit.left + fit.size[0] * fit.zoom * 0.5,
+                    fit.top + fit.size[1] * fit.zoom * 0.5,
+                ];
+                canvas.zoom_at(2., Some(at));
+                let zoom = canvas.measure_below(stage, size, 44.);
+                let [px, py] = zoom.pixel(at[0], at[1]);
+                assert!((px - fit.size[0] * 0.5).abs() < 1. && (py - fit.size[1] * 0.5).abs() < 1.);
+            }
+        }
+        assert_eq!(timecode(75, 30), "00:02:15");
     }
 }

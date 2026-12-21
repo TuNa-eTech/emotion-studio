@@ -75,7 +75,14 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     let chat = s.chat.chats.now();
     let area = col().key("conversation").w_full().grow(1.0).min_h(0.0);
     if chat.items.is_empty() {
-        return area.child(start(s, k));
+        // Keep the start screen out of the composer on short windows.
+        let area = area.clip_soft(0.);
+        if !s.chat.attachments.is_empty() || !chat.waiting.is_empty() {
+            return area
+                .center()
+                .child(small("Review your references before sending", k));
+        }
+        return area.scroll(ScrollSpec::default()).child(start(s, k));
     }
     // Reading the style from the kit is not free, and most rebuilds change one message.
     let style = MarkdownStyle::from_kit(k);
@@ -83,7 +90,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     let groups = chat.groups().into_iter().map(|group| {
         let first = group.start;
         match &chat.items[first] {
-            Item::You(message) => you(first, message, width, k),
+            Item::You(message) => you(s, first, message, width, k),
             Item::Agent(agent, words) => {
                 // Names matter once there are two of them.
                 let other = by.replace(*agent).is_some_and(|by| by != *agent);
@@ -161,7 +168,7 @@ fn start(s: &Studio, k: &Kit) -> El {
     col()
         .w_full()
         .grow(1.0)
-        .min_h(0.0)
+        .min_h(223.0)
         .px(16.0)
         .gap(6.0)
         .center()
@@ -181,7 +188,7 @@ fn start(s: &Studio, k: &Kit) -> El {
         .child(col().w_full().pt(10.0).gap(8.0).children(ideas))
 }
 
-fn you(index: usize, message: &Message, width: f32, k: &Kit) -> El {
+fn you(s: &Studio, index: usize, message: &Message, width: f32, k: &Kit) -> El {
     let widest = width - 2.0 * SIDE - 32.0;
     let several = message.0.len() > 1;
     let requests = message.0.iter().enumerate().map(|(number, request)| {
@@ -193,7 +200,7 @@ fn you(index: usize, message: &Message, width: f32, k: &Kit) -> El {
             .key(format!("request-{number}"))
             .items_start()
             .gap(6.0)
-            .children(picks::sent(request, widest - 24.0, k))
+            .children(picks::sent(s, request, widest - 24.0, k))
             .child(
                 text(words)
                     .wrap()

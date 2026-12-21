@@ -12,6 +12,7 @@ use emotion_project::{Content, Files, Project};
 pub const NAME: &str = "studio";
 
 const HELP: &str = "\
+studio annotation ID   shows the path of a marked frame from chat\n\
 studio check           checks project.json and lists all that is wrong with it
 studio still FRAME...  draws frames of the video as PNG files and prints their paths
 studio still FRAME... --around CLIP
@@ -60,6 +61,15 @@ pub fn run() -> Option<ExitCode> {
 
 fn command(args: &[&str], folder: &Path) -> Result<String, String> {
     match args {
+        ["annotation", id] => {
+            let file = crate::annotation::reference(folder, id)
+                .filter(|p| {
+                    std::fs::metadata(p)
+                        .is_ok_and(|m| m.is_file() && (24..=8_000_000).contains(&m.len()))
+                })
+                .ok_or("No saved image for this annotation")?;
+            Ok(file.display().to_string())
+        }
         ["check"] => {
             let project = load(folder)?;
             let (clips, frames) = (project.clips.len(), project.duration);

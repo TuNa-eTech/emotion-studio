@@ -31,6 +31,11 @@ phosphor! {
     NEXT = "skip-forward";
     EXPAND = "arrows-out-simple";
     SHRINK = "arrows-in-simple";
+    ARROW = "arrow-up-right";
+    RECTANGLE = "rectangle";
+    ELLIPSE = "circle";
+    ERASER = "eraser";
+    REDO = "arrow-u-up-right";
     EDIT_TEXT = "cursor-text";
 
     // The timeline
