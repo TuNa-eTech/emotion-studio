@@ -6,7 +6,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 ## Làm được gì
 
-- **Media → Project** nhập video, ảnh (cả HEIC) và âm thanh. Bấm `+` để chọn file, bấm hình thư mục để nhập cả cây thư mục hoặc thả từ Finder. Dùng `Folders` để sắp xếp theo thư mục và `All media` để tìm trên toàn dự án.
+- **Media → Project** nhập video, ảnh (cả HEIC) và âm thanh. Bấm `+` trên thanh Media rồi chọn **Import files…** để nhập tệp, **Import folder…** để nhập cả cây thư mục hoặc **New folder** để tạo thư mục trong dự án. Bạn cũng có thể kéo thả từ Finder. Dùng `Folders` để sắp xếp theo thư mục và `All media` để tìm trên toàn dự án.
 - **Media → Library** tìm và dùng lại file từ các dự án trên máy. Khi bạn thêm file vào dự án, timeline hoặc Chat, app chép file còn thiếu vào dự án hiện tại. Các bản trùng nội dung hiện chung một ô.
 - **Media → Catalog** có 8 mẫu, mỗi mẫu có hai biến thể Mint và Coral. Bấm mũi tên để đổi biến thể, bấm `+` để chèn các lớp chữ và hình có thể sửa riêng. `⌘Z` hoàn tác cả lần chèn.
 - Chọn một ô rồi nhấn `Space` để xem riêng. Dùng `←` và `→` để đổi mục, `Space` để phát hoặc tạm dừng, `Esc` để đóng. Bấm đúp để thêm tại vạch phát, kéo vào Preview hoặc thả vào vị trí trên timeline. Nút Chat đưa mục đã chọn vào tin nhắn nháp.
@@ -23,7 +23,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
 - Sắp xếp dự án ở sidebar: ghim, thư mục, lưu trữ, kéo để đổi thứ tự. `⌘K` để tìm dự án hoặc chạy lệnh. Trang Home tạo video mới từ một câu mô tả; Import projects chép dự án từ thư mục khác vào.
-- Nhờ agent sửa video trong panel Chat: Claude, Codex hoặc Antigravity, dùng CLI và tài khoản có sẵn trên máy bạn. Gõ `@` để nhắc tới clip hay media, `+` để thêm file. Timeline khóa trong lúc agent sửa, và một lần `⌘Z` trả lại cả lượt.
+- **Chat** dùng được khi ngắt mạng. Gõ @ để ghim, # để chọn công cụ và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
 Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
@@ -39,7 +39,40 @@ Dừng video, dùng `,` và `.` để đi từng khung. Đồng hồ hiển th�
 - **Draw** (`D`) vẽ bút tự do, mũi tên, chữ nhật hoặc ellipse. Bấm chấm màu hoặc số cạnh nó để đổi màu và độ dày. Dùng tẩy để bỏ từng nét, `⌘Z` và `⇧⌘Z` để hoàn tác hoặc làm lại. Bấm **Add to chat** để gom các nét vào một thẻ.
 - Bấm ghim, dấu trên thanh tua hoặc thẻ trong Chat để xem lại. **Notes** liệt kê góp ý theo thời gian và lọc những việc chưa xử lý. Có thể sửa nội dung, đánh dấu đã xử lý, mở lại hoặc xóa. Nút × ở thẻ nháp chỉ gỡ thẻ khỏi tin sắp gửi.
 
-Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Viết yêu cầu rồi **Send** trong Chat. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
+Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Để giữ góp ý trên máy, lưu trong **Notes**. Để nhờ agent xử lý, gửi tin kèm góp ý và xác nhận **Allow once**. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
+
+## Chat
+
+Chọn **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **+** trong ô nhập. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. Mỗi tin nhắn cần một agent. Xem lại nội dung rồi chọn **Allow once** để gửi. CLI có thể liên hệ nhà cung cấp và sửa tệp dự án. Timeline khóa trong lúc agent chỉnh sửa.
+
+Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
+
+Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chưa cài agent. Chọn **# Plan an edit** nếu muốn nhờ model local đề xuất các bước.
+
+1. Nhấn **+** để mở bảng chọn ngay phía trên ô nhập. Nhấn lại, nhấp ra ngoài hoặc dùng Esc để đóng. Gõ **@** cùng một phần tên để tìm trên mọi nhóm, ví dụ **@doi** tìm được “Đồi thông”. Dùng Tab hoặc Shift + Tab để chuyển nhóm, ↑ ↓ để duyệt, Enter để chọn, Shift + Enter để xuống dòng. Thẻ thời gian giữ ID và mốc cũ. Khi thấy **Changed** hoặc **Missing**, mở lại thẻ và cập nhật hoặc chọn lại.
+2. Đặt vạch phát trong clip. Thêm `#split` rồi `#lower`. Bước thứ hai mặc định đặt âm lượng các clip trên track Music duy nhất về 35%. Nếu track có tên khác, chọn track và dùng **Gain**. Các thẻ công cụ nằm phía trên ô nhập, hàng chọn agent và model vẫn ở dưới. Bấm vào thẻ công cụ để đổi tham số, ghim đích, nhân bản hoặc chọn phạm vi. Dùng mũi tên trên thẻ để xếp thứ tự.
+3. Chọn **Review**. **Back** trả về nháp, **Later** giữ yêu cầu để duyệt sau. **Apply** áp dụng các bước chỉnh sửa cùng lúc. Một lần ⌘Z hoàn tác cả lượt. Nếu tài liệu thay đổi sau khi duyệt, mở Review lại. Kết quả xuất ra đĩa và chi phí ngoài không thuộc lịch sử hoàn tác.
+4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
+5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
+
+### Thêm ngữ cảnh với dấu +
+
+- **Media** hiển thị tệp dự án. Chọn **Upload files** để nhập và ghim hoặc **Browse Library** để dùng lại tư liệu đã lưu trên máy.
+- **Scenes & brand kit** tập hợp nhóm clip, lớp chữ và ảnh trong dự án. **Inspirations** hiển thị mẫu Catalog trên máy. **Projects** ghim thông tin của dự án khác ở chế độ chỉ đọc.
+- **Captions** có ba kiểu cho SRT/VTT. Chọn kiểu để thêm hoặc cập nhật bước Import captions. Dán phụ đề vào ô nhập hoặc bấm thẻ công cụ để chọn tệp. **Voices** liệt kê giọng có sẵn trên macOS. Chọn giọng để tạo bước Voiceover, nhập lời và duyệt trước khi chạy. ElevenLabs cần bật riêng trong Settings.
+- **Timeline** ghim clip, track, nhóm, vùng I/O hoặc phần đang chọn. **Preview** cho phép ghim frame, chuyển sang Comment hoặc Draw, lấy ảnh hoặc so sánh frame. **Notes** mở lại các ghi chú và bản vẽ của cuộc hội thoại để ghim vào tin nhắn.
+- **Tools** dùng cùng danh mục với dấu **#**. Dấu **/** vẫn mở lệnh và workflow.
+
+### Hội thoại và workflow
+
+- `/clear` mở hội thoại trống. `/fork` tạo nhánh riêng từ hội thoại hiện tại. **Các nhánh cùng chỉnh một Timeline**. `/compact` rút gọn lịch sử, **Show originals** xem lại tin gốc. Dùng `/help` hoặc `/settings` để mở trợ giúp hoặc cấu hình.
+- Thêm các bước vào bản nháp, nhập tên trên dòng đầu và chọn `/save`. Workflow giữ thứ tự và tham số. Khi nạp, chọn lại file, clip và thời gian cho lượt mới. Mở `/workflows` để xem các bước, bật tắt theo dự án, nạp hoặc xuất JSON. `/import` nhập ở trạng thái tắt. Ví dụ một tệp workflow hợp lệ là `{"version":1,"name":"Mix","steps":[{"id":"music","value":35},{"id":"fade","value":12}]}`. Chỉ các ID trong danh mục mới được chấp nhận.
+
+### Công cụ tùy chọn
+
+- Trên macOS, **Voiceover** dùng giọng hệ thống qua `say`. Xử lý tiếng và đồng bộ cần `ffmpeg`. Các worker dùng tệp tạm và chạy trong sandbox chặn mạng. App tìm chương trình trong `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`.
+- Trong **Local models**, chọn tệp có sẵn trên máy. **Transcribe** dùng `whisper-cli` cùng model ggml `.bin`. **Plan an edit** dùng `llama-cli` cùng `.gguf`. **Remove background** cho ảnh tĩnh dùng U²-Net `.onnx` đầu vào 320×320, Python 3 với NumPy, Pillow và ONNX Runtime khả dụng ở chế độ `-I`. Studio không tải model. **Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án. **Forget** gỡ liên kết và giữ nguyên tệp.
+- Để dùng giọng ElevenLabs, bật dịch vụ trong **Settings → Voice service**, chọn model, đặt Voice ID và lưu key trong Keychain của macOS. **Test connection** gửi một yêu cầu kiểm tra tài khoản. **# ElevenLabs voice** chỉ gửi văn bản đã duyệt trực tiếp tới ElevenLabs sau **Allow once**. Nếu dừng hoặc bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần. Chọn **Disable service** để tắt riêng ElevenLabs. **Remove key** xóa key ngay cả khi offline.
 
 ## Cài đặt
 

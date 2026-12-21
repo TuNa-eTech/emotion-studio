@@ -24,16 +24,16 @@ struct Scene {
     files: Arc<Files>,
 }
 impl Studio {
-    fn scene(&self, id: &str) -> Option<Scene> {
+    fn scene(&self, id: &str, source: MediaSource) -> Option<Scene> {
         let p = self.history.project();
         let b = &self.media.browser;
-        if b.source == MediaSource::Catalog {
+        if source == MediaSource::Catalog {
             return Some(Scene {
                 project: b.variant(id)?.preview(p.size, p.fps).into(),
                 files: Arc::default(),
             });
         }
-        let (files, fps) = if b.source == MediaSource::Library {
+        let (files, fps) = if source == MediaSource::Library {
             let item = b.index.items.get(id)?;
             (
                 Arc::new(self.projects.library().files(&item.sources.first()?.0)),
@@ -42,7 +42,11 @@ impl Studio {
         } else {
             (self.media.files.clone(), p.fps)
         };
-        let a = self.browsing_asset(id)?;
+        let a = match source {
+            MediaSource::Project => p.asset(id)?,
+            MediaSource::Library => &b.index.items.get(id)?.asset,
+            MediaSource::Catalog => return None,
+        };
         let size = match a.media.size() {
             Some([w, h]) if w < h => Size::Portrait,
             Some([w, h]) if w == h => Size::Square,
@@ -72,7 +76,9 @@ impl Studio {
         })
     }
     pub fn open_viewer(&mut self, id: &str) {
-        let Some(scene) = self.scene(id) else { return };
+        let Some(scene) = self.scene(id, self.media.browser.source) else {
+            return;
+        };
         let doc = scene.project;
         let asset = doc.assets.first();
         if asset.is_some_and(|a| !scene.files.asset(a).is_file()) {
@@ -177,7 +183,7 @@ impl Studio {
         }
         true
     }
-    pub fn poster_visible(&mut self, id: &str, key: String, visible: bool) {
+    pub fn poster_visible(&mut self, id: &str, source: MediaSource, key: String, visible: bool) {
         if !visible {
             self.media.posters.cancel(&key);
             return;
@@ -185,7 +191,7 @@ impl Studio {
         if self.media.posters.cache.contains_key(&key) {
             return;
         }
-        if let Some(scene) = self.scene(id) {
+        if let Some(scene) = self.scene(id, source) {
             self.media.posters.enqueue(key, scene);
         }
     }

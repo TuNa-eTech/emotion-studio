@@ -106,8 +106,6 @@ phosphor! {
     SMALL_RIGHT = "caret-right-bold";
     DOWN_FULL = "caret-down-fill";
     RIGHT_FULL = "caret-right-fill";
-    FAR_LEFT = "caret-double-left";
-    FAR_RIGHT = "caret-double-right";
 }
 
 /// The same icons for what the kit draws inside its own controls.

@@ -1,6 +1,7 @@
 //! The window: a header over five zones. Each zone has its own file; this one places them.
 
 mod chat;
+mod chat_tools;
 mod composer;
 mod export;
 mod header;
@@ -15,6 +16,7 @@ mod page;
 mod palette;
 mod picks;
 mod preview;
+mod references;
 mod review;
 mod settings;
 mod sidebar;
@@ -24,6 +26,7 @@ mod timeline_ink;
 mod toolbar;
 mod viewer;
 
+pub(crate) use composer::poll_models;
 use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
@@ -80,6 +83,8 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
                     limits: (w, w),
                 },
                 &k,
+                window,
+                &mut over,
             ),
             preview::view(s, [pw, h], &k),
             &k,
@@ -95,7 +100,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let top = row()
         .key("top")
         .h(l.top)
-        .child(chat::view(s, l.chat, &k))
+        .child(chat::view(s, l.chat, &k, window, &mut over))
         .child(handle(Panel::Chat, l.chat, &k))
         .child(preview::view(s, [l.preview, l.top], &k))
         .child(handle(Panel::Media, l.media, &k))
@@ -200,11 +205,11 @@ fn side_panel(
 /// A panel's title and its fold button.
 fn panel_head(panel: Panel, title: &'static str, open: bool, buttons: Vec<El>, k: &Kit) -> El {
     let glyph = match (panel, open) {
-        (Panel::Media, _) => &icons::FAR_RIGHT,
         (Panel::Timeline, true) => &icons::DOWN,
         (Panel::Timeline, false) => &icons::UP,
-        _ => &icons::FAR_LEFT,
+        _ => &icons::SIDEBAR,
     };
+    let fold = fold_button(panel, title, glyph, open, k);
     row()
         .w_full()
         .h(PANEL_HEAD)
@@ -220,7 +225,11 @@ fn panel_head(panel: Panel, title: &'static str, open: bool, buttons: Vec<El>, k
                 .color(k.c.text_base),
         )
         .children(buttons)
-        .child(fold_button(panel, title, glyph, open, k))
+        .child(if panel == Panel::Media {
+            fold.scale_xy(-1., 1.)
+        } else {
+            fold
+        })
 }
 
 fn fold_button(panel: Panel, title: &'static str, glyph: &'static Icon, open: bool, k: &Kit) -> El {

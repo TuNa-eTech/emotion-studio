@@ -102,6 +102,9 @@ impl Reference {
             clips,
         }
     }
+    pub fn ids(&self) -> impl Iterator<Item = &str> {
+        self.clips.iter().map(|clip| clip.id.as_str())
+    }
     pub fn status(&self, p: &Project) -> Option<&'static str> {
         if self.clips.iter().any(|s| s.find(p).is_none()) {
             return Some("Missing clip");

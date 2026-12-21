@@ -13,6 +13,9 @@ emotion-library.workspace = true
 emotion-project.workspace = true
 emotion-render.workspace = true
 indexmap.workspace = true
+unicode-normalization = "0.1"
+ureq = { version = "3.4", default-features = false, features = ["rustls", "json"] }
+tempfile.workspace = true
 tiny-skia = "0.12"
 rune.workspace = true
 rune-kit.workspace = true
@@ -23,6 +26,7 @@ tracing-subscriber.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation.workspace = true
+security-framework = "3"
 
 [features]
 # Rune's headless flags (`--snap`, `--script`, `--tree`) in release builds. Debug builds have them.
@@ -37,6 +41,3 @@ id = "io.github.tuna-etech.emotion-studio"
 category = "public.app-category.video"
 min_macos = "13.0"
 formats = ["app-zip", "dmg"]
-
-[dev-dependencies]
-tempfile.workspace = true

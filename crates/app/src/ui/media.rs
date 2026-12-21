@@ -12,7 +12,7 @@ use super::{card, fold_button, icons};
 use crate::browser::MediaSource::*;
 use crate::canvas::minutes;
 use crate::importer::Then;
-use crate::layout::{PANEL_HEAD, Panel, STRIP, Zone};
+use crate::layout::{PANEL_HEAD, Panel, Zone};
 use crate::media::loudest;
 use crate::studio::Studio;
 use crate::theme::STAGE;
@@ -36,43 +36,8 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
                 k,
             )));
     }
-    let head = row()
-        .key("media-header")
-        .w_full()
-        .h(PANEL_HEAD)
-        .pl(16.0)
-        .pr((STRIP - 28.0) / 2.0)
-        .gap(2.0)
-        .center_y()
-        .child(
-            text("Media")
-                .grow(1.0)
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(tools::action(
-            "import-folder",
-            "Import folder",
-            &icons::FOLDER_OPEN,
-            k,
-            tools::import_folder,
-        ))
-        .child(
-            IconButton::new(&icons::PLUS)
-                .variant(IconButtonVariant::Ghost)
-                .side(28.0)
-                .help("Import files")
-                .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Nothing, tx))
-                .build(k)
-                .key("import"),
-        )
-        .child(fold_button(
-            Panel::Media,
-            "Media",
-            &icons::FAR_RIGHT,
-            true,
-            k,
-        ));
+    let head = super::panel_head(Panel::Media, "Media", true, vec![tools::add_button(k)], k)
+        .key("media-header");
     let card = match s.media.dropping {
         true => card.border(2.0, k.c.icon_accent),
         false => card,
@@ -259,7 +224,7 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
         pic = pic
             .key(format!("poster-{cache}"))
             .on_visible(move |s: &mut Studio, visible, _| {
-                s.poster_visible(&id, cache.clone(), visible)
+                s.poster_visible(&id, s.media.browser.source, cache.clone(), visible)
             })
             .children(pixels.map(|px| {
                 el().absolute(0., 0.)
@@ -396,7 +361,7 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
     tile
 }
 
-fn tag(words: impl Into<String>, _: &Kit) -> El {
+pub(super) fn tag(words: impl Into<String>, _: &Kit) -> El {
     row()
         .h(17.0)
         .px(5.0)
@@ -433,7 +398,7 @@ fn gone(id: &str, width: f32, height: f32, k: &Kit) -> El {
 }
 
 /// The whole waveform of a sound.
-fn wave(s: &Studio, asset: &Asset, width: f32, height: f32) -> El {
+pub(super) fn wave(s: &Studio, asset: &Asset, width: f32, height: f32) -> El {
     let Some(peaks) = s.media.peaks(&asset.id) else {
         let glyph = icon(&icons::SOUND, 22.0).color(Color::WHITE.alpha(0.6));
         return el().w_full().h_full().center().child(glyph);

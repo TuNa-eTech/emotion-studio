@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Instant;
 
+use crate::chat_local::{Local, Options};
 use emotion_agent::{Agent, Ask, Missing, Model, Ready, Run, Step, Tools};
 use emotion_project::Project;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 
-use crate::request::{Mention, Message, Request, mentions, typed_mention};
+use crate::request::{Message, Request};
 use crate::watch::Watcher;
 
 /// Where to look for agents instead of where the person's terminal does, for tests.
@@ -22,6 +23,8 @@ const OUTPUT: usize = 2_000;
 /// The conversations of a project, as they are saved. Never empty.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Chats {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workflows: Vec<crate::workflow::Workflow>,
     all: Vec<Conversation>,
     open: usize,
     /// Previous saves kept this at project level. Move it into the open chat on read.
@@ -33,6 +36,7 @@ impl Default for Chats {
     fn default() -> Self {
         Self {
             all: vec![Conversation::default()],
+            workflows: vec![],
             open: 0,
             waiting: Vec::new(),
         }
@@ -83,10 +87,22 @@ impl Chats {
         }
     }
 
+    pub fn fork(&mut self) {
+        let mut next = self.now().clone();
+        next.sessions.clear();
+        next.pending.clear();
+        next.waiting.clear();
+        next.branch = true;
+        self.open = self.all.len();
+        self.all.push(next);
+    }
+
     /// Starts an empty conversation, or goes to the one there is.
     pub fn start(&mut self) {
         let empty = self.all.iter().position(|chat| {
             chat.items.is_empty()
+                && chat.steps.is_empty()
+                && chat.pending.is_empty()
                 && chat.waiting.is_empty()
                 && chat.marks.is_empty()
                 && chat.typed.is_empty()
@@ -101,6 +117,14 @@ impl Chats {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<crate::local_tools::Step>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<crate::chat_local::Draft>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub compact: Option<(usize, String)>,
+    #[serde(default)]
+    pub branch: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub waiting: Vec<Request>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -119,6 +143,8 @@ pub struct Conversation {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Item {
     You(Message),
+    /// Kept on this device, never included in an agent's catch-up.
+    Local(Message, String),
     /// Markdown.
     Agent(Agent, String),
     Thought(String),
@@ -167,11 +193,13 @@ impl Conversation {
             .items
             .iter()
             .find_map(|item| match item {
-                Item::You(message) => Some(message.line()),
+                Item::You(message) | Item::Local(message, _) => Some(message.line()),
                 _ => None,
             })
             .or_else(|| {
-                (!self.waiting.is_empty()
+                (!self.steps.is_empty()
+                    || !self.pending.is_empty()
+                    || !self.waiting.is_empty()
                     || !self.marks.is_empty()
                     || !self.draft.is_empty()
                     || !self.typed.is_empty())
@@ -191,6 +219,9 @@ impl Conversation {
             })?;
         let line = first.as_str();
         let short: String = line.chars().take(48).collect();
+        if self.branch {
+            return Some(format!("Branch · {short}"));
+        }
         Some(match short.len() < line.len() {
             true => format!("{}…", short.trim_end()),
             false => short,
@@ -217,10 +248,58 @@ impl Conversation {
         }
     }
 
-    /// What was said before the item `until` that the agent does not know, if anything.
+    /// A local summary is never inserted into an agent's context.
+    pub fn digest(&self, until: usize) -> String {
+        let mut lines = self
+            .items
+            .iter()
+            .take(until)
+            .rev()
+            .filter_map(|item| match item {
+                Item::Local(m, r) => Some(format!("{} · {}", m.told(), r)),
+                Item::You(m) => Some(m.told()),
+                Item::Agent(_, s) => Some(s.clone()),
+                _ => None,
+            })
+            .take(6)
+            .map(|s| s.chars().take(320).collect::<String>())
+            .collect::<Vec<_>>();
+        lines.reverse();
+        let notes = self.marks.iter().filter(|m| !m.resolved).count();
+        format!(
+            "{until} messages · {notes} open notes · {} waiting\n\n{}",
+            self.pending.len() + self.waiting.len(),
+            lines.join("\n\n")
+        )
+    }
+
+    pub fn compact(&mut self) {
+        let mut lines = self
+            .items
+            .iter()
+            .rev()
+            .filter_map(|item| match item {
+                Item::You(m) => Some(format!("Request: {}", m.told())),
+                Item::Agent(_, s) => Some(format!("Result: {s}")),
+                // Private notes and local tool results stay private.
+                _ => None,
+            })
+            .take(6)
+            .map(|s| s.chars().take(320).collect::<String>())
+            .collect::<Vec<_>>();
+        lines.reverse();
+        self.compact = Some((self.items.len(), lines.join("\n")));
+        self.sessions.clear();
+    }
+
     pub fn catch_up(&self, agent: Agent, until: usize) -> Option<String> {
         let seen = self.session(agent).map_or(0, |session| session.seen);
-        let items = self.items[..until].get(seen..)?.iter();
+        let (offset, summary) = self
+            .compact
+            .as_ref()
+            .filter(|(i, _)| *i > seen && *i <= until)
+            .map_or((seen, ""), |(i, s)| (*i, s.as_str()));
+        let items = self.items[..until].get(offset..)?.iter();
         let said: Vec<String> = items
             .filter_map(|item| match item {
                 Item::You(message) => Some(message.told()),
@@ -228,7 +307,11 @@ impl Conversation {
                 _ => None,
             })
             .collect();
-        let said = said.join("\n\n");
+        let said = std::iter::once(summary)
+            .chain(said.iter().map(String::as_str))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n");
         let mut from = said.len().saturating_sub(CATCH_UP);
         while !said.is_char_boundary(from) {
             from += 1;
@@ -309,15 +392,40 @@ impl Conversation {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Choice {
+    #[serde(deserialize_with = "read_access")]
+    pub access: Options,
     pub agent: Agent,
     models: BTreeMap<Agent, (Option<String>, Option<String>)>,
 }
 
+// Older versions also had a global connection switch. Respect a previous
+// opt-out for the optional voice service without carrying the switch forward.
+fn read_access<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Options, D::Error> {
+    #[derive(Deserialize)]
+    struct Stored {
+        connections: Option<bool>,
+        #[serde(flatten)]
+        options: Options,
+    }
+    let Stored {
+        connections,
+        mut options,
+    } = Stored::deserialize(d)?;
+    if connections == Some(false) {
+        options.eleven = false;
+    }
+    Ok(options)
+}
+
 impl Choice {
+    pub fn saved_model(&self) -> Option<&str> {
+        self.models.get(&self.agent)?.0.as_deref()
+    }
+
     /// The chosen model, as far as the agent still has it. `None` as a name is its own choice.
     pub fn model<'a>(&self, ready: &'a Ready) -> Option<&'a Model> {
-        let chosen = self.models.get(&self.agent).and_then(|(m, _)| m.as_ref());
-        let found = ready.models.iter().find(|m| m.id.as_ref() == chosen);
+        let chosen = self.saved_model();
+        let found = ready.models.iter().find(|m| m.id.as_deref() == chosen);
         found.or(ready.models.first())
     }
 
@@ -373,6 +481,7 @@ pub struct Asking {
 
 /// State of the chat panel.
 pub struct Chat {
+    pub local: Local,
     pub chats: Chats,
     pub composer: TextEdit,
     pub attachments: Vec<crate::request::Attachment>,
@@ -382,6 +491,7 @@ pub struct Chat {
     pub asking: Option<Asking>,
     pub choice: Choice,
     found: BTreeMap<Agent, Found>,
+    pub pending_models: Option<Agent>,
     /// Groups of steps that are unfolded, by their first item.
     pub unfolded: BTreeSet<usize>,
     /// Which of the things that fit the typed `@` is marked, and whether the list was closed.
@@ -403,6 +513,11 @@ impl Chat {
             let _ = tools.set(Tools::at(path));
         }
         Self {
+            local: Local {
+                key: rune::TextEdit::default().secure(),
+                voice: rune::TextEdit::new(choice.access.voice.clone()),
+                ..Default::default()
+            },
             chats: Chats::default(),
             composer: TextEdit::default(),
             attachments: Vec::new(),
@@ -411,6 +526,7 @@ impl Chat {
             asking: None,
             choice,
             found: BTreeMap::new(),
+            pending_models: None,
             unfolded: BTreeSet::new(),
             marked: 0,
             unlisted: None,
@@ -424,7 +540,9 @@ impl Chat {
 
     /// Starts over with another project's conversations.
     pub fn show(&mut self, chats: Chats) {
+        self.local.reset();
         self.chats = chats;
+        self.pending_models = None;
         self.attachments.clear();
         self.queue.clear();
         self.unfolded.clear();
@@ -449,10 +567,6 @@ impl Chat {
         self.found.insert(agent, found);
     }
 
-    pub fn is_looking(&self) -> bool {
-        matches!(self.found(self.choice.agent), Some(Found::Looking))
-    }
-
     /// Why the chosen agent cannot work, as far as is known.
     pub fn missing(&self) -> Option<&Missing> {
         match self.found(self.choice.agent)? {
@@ -470,16 +584,18 @@ impl Chat {
         (model, model.and_then(|model| self.choice.effort(model)))
     }
 
-    /// Looks for agents that nobody looked for yet, in the background.
-    pub fn look_for(&mut self, agents: &[Agent]) {
-        for agent in agents {
-            if !self.found.contains_key(agent) {
-                self.look_again(*agent);
-            }
+    /// Only probe a CLI on explicit selection, manual check or turn approval.
+    pub fn check_selected_agent(&mut self) {
+        let agent = self.choice.agent;
+        if self.found(agent).is_none() {
+            self.look_again(agent);
         }
     }
 
     pub fn look_again(&mut self, agent: Agent) {
+        if matches!(self.found(agent), Some(Found::Looking)) {
+            return;
+        }
         // Snapshots do not depend on what this computer has.
         if rune::is_headless() && self.tools.get().is_none() {
             return;
@@ -520,22 +636,6 @@ impl Chat {
 
     pub fn waker(&self) -> Option<Waker> {
         self.waker.get().cloned()
-    }
-
-    /// What fits the `@` being typed, and where that is. `None` if the list is not wanted.
-    pub fn suggestions(&self, project: &Project) -> Option<(usize, Vec<Mention>)> {
-        let (at, word) = typed_mention(&self.composer.text, self.composer.focus)?;
-        if !self.composer.focused || self.unlisted == Some(at) {
-            return None;
-        }
-        let word = word.to_lowercase();
-        let mut found = mentions(project);
-        found.retain(|m| m.name.to_lowercase().contains(&word));
-        // Clips made by cutting one share its name, and one of them is enough to choose from.
-        let mut names = BTreeSet::new();
-        found.retain(|m| names.insert((m.kind, m.name.clone())));
-        found.truncate(6);
-        (!found.is_empty()).then_some((at, found))
     }
 }
 
@@ -634,5 +734,104 @@ mod tests {
         ] {
             assert!(rules.contains(&format!("- `{name}`:")), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::*;
+    #[test]
+    fn old_preferences_keep_the_agent_and_respect_voice_opt_out() {
+        let choice: Choice = serde_json::from_str(
+            r#"{"agent":"codex","access":{"connections":false,"agents":false,"eleven":true,"voice":"old_voice"}}"#,
+        ).unwrap();
+        assert_eq!(choice.agent, Agent::Codex);
+        assert!(!choice.access.eleven);
+        assert_eq!(choice.access.voice, "old_voice");
+        let saved = serde_json::to_value(&choice).unwrap();
+        assert!(saved["access"].get("agents").is_none());
+        assert!(saved["access"].get("connections").is_none());
+        let mut chat = Chat::new(choice, Arc::new(OnceLock::new()));
+        assert!(chat.takes_messages());
+        assert!(chat.found.is_empty());
+        chat.set_found(Agent::Codex, Found::Missing(Missing::NotInstalled));
+        assert!(!chat.takes_messages());
+        chat.choice.agent = Agent::Claude;
+        assert!(chat.takes_messages());
+    }
+
+    #[test]
+    fn agent_and_model_survive_voice_settings_changes() {
+        use crate::chat_actions::CHAT;
+        let mut prefs = rune::prefs::Prefs::memory();
+        let mut choice: Choice = serde_json::from_str(
+            r#"{"agent":"antigravity","access":{"connections":true,"agents":false,"eleven":true}}"#,
+        )
+        .unwrap();
+        assert!(choice.access.eleven);
+        choice.set_model(Some("editor".into()));
+        choice.set_effort(Some("high".into()));
+        for enabled in [false, true] {
+            choice.access.eleven = enabled;
+            prefs.set(CHAT, &choice).unwrap();
+            let loaded: Choice = prefs.get(CHAT).unwrap();
+            assert_eq!(loaded, choice);
+        }
+    }
+
+    #[test]
+    fn switching_agents_restores_only_supported_models_and_efforts() {
+        let mut chat = Chat::new(Choice::default(), Arc::new(OnceLock::new()));
+        let default = Model::default();
+        let named = Model {
+            id: Some("editor".into()),
+            name: "Editor".into(),
+            efforts: vec!["high".into()],
+        };
+        let ready = |models| Found::Ready(Ready { models });
+        chat.choice.agent = Agent::Claude;
+        chat.choice.set_model(named.id.clone());
+        chat.choice.set_effort(Some("high".into()));
+        assert_eq!(chat.choice.saved_model(), Some("editor"));
+        assert_eq!(chat.model(), (None, None));
+        chat.set_found(Agent::Claude, ready(vec![default.clone(), named.clone()]));
+        assert_eq!(chat.model(), (Some(&named), Some("high")));
+        chat.choice.agent = Agent::Codex;
+        chat.set_found(Agent::Codex, ready(vec![default.clone(), named.clone()]));
+        assert_eq!(chat.choice.saved_model(), None);
+        assert_eq!(chat.model(), (Some(&default), None));
+        chat.choice.agent = Agent::Claude;
+        assert_eq!(chat.model(), (Some(&named), Some("high")));
+        chat.set_found(Agent::Claude, ready(vec![default.clone()]));
+        assert_eq!(chat.model(), (Some(&default), None));
+    }
+
+    #[test]
+    fn old_chats_and_empty_preferences_still_load() {
+        let choice: Choice = serde_json::from_str("{}").unwrap();
+        assert_eq!(choice, Choice::default());
+        let chats = Chats::read(Some(
+            br#"{"all":[{"items":[{"You":"Old message"}],"sessions":{}}],"open":0}"#.to_vec(),
+        ));
+        assert_eq!(chats.titles(), [(0, "Old message".into())]);
+        assert!(chats.now().steps.is_empty());
+    }
+    #[test]
+    fn branching_does_not_leak_local_notes_or_duplicate_work() {
+        let mut c = Chats::default();
+        let now = c.now_mut();
+        now.items
+            .push(Item::Local("private note".into(), "saved".into()));
+        now.waiting.push(Message::from("queued").0.remove(0));
+        now.typed = "draft".into();
+        now.compact();
+        assert!(now.digest(1).contains("private note"));
+        assert!(now.catch_up(Agent::ALL[0], 1).is_none());
+        c.fork();
+        assert!(c.now().waiting.is_empty() && c.now().branch);
+        c.now_mut().typed.clear();
+        c.open(0);
+        assert_eq!(c.now().typed, "draft");
+        assert_eq!(c.now().waiting.len(), 1);
     }
 }

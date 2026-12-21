@@ -99,7 +99,41 @@ pub fn sources(s: &Studio, wide: bool, k: &Kit) -> El {
         .children(entries)
 }
 
-pub fn import_folder(s: &mut Studio, tx: &mut Tx) {
+pub fn add_button(k: &Kit) -> El {
+    const ADD: &str = "import";
+    IconButton::new(&icons::PLUS)
+        .variant(IconButtonVariant::Ghost)
+        .side(28.)
+        .help("Import files or folders, or create a folder")
+        .on_press(|s: &mut Studio, tx: &mut Tx| {
+            let new_folder = if s.media.browser.source == Project {
+                "New folder"
+            } else {
+                "New folder in Project"
+            };
+            let menu = PopupMenu::new()
+                .item(PopupItem::new("import-files", "Import files…"))
+                .item(PopupItem::new("import-folder", "Import folder…"))
+                .separator()
+                .item(PopupItem::new("new-media-folder", new_folder));
+            tx.popup_menu(menu, ADD, |s: &mut Studio, picked, tx| match picked {
+                Some("import-files") => s.choose_media(Then::Nothing, tx),
+                Some("import-folder") => import_folder(s, tx),
+                Some("new-media-folder") => {
+                    if s.media.browser.source != Project {
+                        s.media.browser.switch(Project, tx);
+                    }
+                    s.start_folder(None);
+                }
+                _ => {}
+            });
+        })
+        .build(k)
+        .key(ADD)
+        .label("Add media or create a folder")
+}
+
+fn import_folder(s: &mut Studio, tx: &mut Tx) {
     let project = s.projects.open.clone();
     tx.open_folder(
         FileDialogOptions::default(),
@@ -255,25 +289,17 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
             .truncate(),
     );
     if b.source == Project {
-        sub = sub
-            .child(action(
-                "new-media-folder",
-                "New folder",
-                &icons::FOLDER,
-                k,
-                |s, _| s.start_folder(None),
-            ))
-            .child(
-                SegmentedControl::new(
-                    &["Folders", "All media"],
-                    Some(usize::from(b.directory.is_none())),
-                )
-                .label("Show files as")
-                .key("media-view")
-                .width(Some(168.))
-                .on_pick(|s: &mut Studio, i, _| s.in_folder((i == 0).then(String::new)))
-                .build(k),
-            );
+        sub = sub.child(
+            SegmentedControl::new(
+                &["Folders", "All media"],
+                Some(usize::from(b.directory.is_none())),
+            )
+            .label("Show files as")
+            .key("media-view")
+            .width(Some(168.))
+            .on_pick(|s: &mut Studio, i, _| s.in_folder((i == 0).then(String::new)))
+            .build(k),
+        );
     }
     if b.source == Library {
         sub = sub.child(action(

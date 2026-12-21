@@ -325,7 +325,7 @@ pub fn free_track_name(project: &Project) -> String {
 }
 
 /// Paste atomically, retaining track identity and the relative timing of every clip.
-fn copies(
+pub(crate) fn copies(
     p: &Project,
     clips: &[Clip],
     groups: &[Vec<String>],

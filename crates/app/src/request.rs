@@ -98,6 +98,14 @@ impl Pick {
 /// Sent with the request, even when a different template is selected later.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Attachment {
+    Track {
+        id: String,
+        name: String,
+    },
+    Project {
+        id: String,
+        name: String,
+    },
     Timeline(Box<crate::timeline_refs::Reference>),
     Mark(Box<crate::annotation::Annotation>),
     Asset {
@@ -114,13 +122,24 @@ pub enum Attachment {
 impl Attachment {
     pub fn name(&self) -> &str {
         match self {
-            Self::Asset { name, .. } | Self::Preset { name, .. } => name,
+            Self::Track { name, .. }
+            | Self::Project { name, .. }
+            | Self::Asset { name, .. }
+            | Self::Preset { name, .. } => name,
             Self::Mark(mark) => &mark.label,
             Self::Timeline(t) => &t.label,
         }
     }
     fn describe(&self, p: &Project) -> String {
         match self {
+            Self::Track { id, name } => {
+                format!("Pinned track {} with id {}.", quoted(name), quoted(id))
+            }
+            Self::Project { id, name } => format!(
+                "Read-only project metadata {} with id {}. Do not switch projects.",
+                quoted(name),
+                quoted(id)
+            ),
             Self::Mark(mark) => mark.describe(p),
             Self::Timeline(t) => t.describe(p),
             Self::Asset { id, name } => format!(
@@ -365,6 +384,7 @@ pub fn mentions(project: &Project) -> Vec<Mention> {
 }
 
 /// The word with an `@` that ends at `caret`, without the `@`, and where that is.
+#[cfg(test)]
 pub fn typed_mention(text: &str, caret: usize) -> Option<(usize, &str)> {
     let before = text.get(..caret)?;
     let at = before.rfind('@')?;

@@ -10,6 +10,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Studio {
     pub fn load_review_draft(&mut self) {
+        self.chat.local.reset();
+        self.chat.unlisted = None;
         self.review.reset();
         let chat = self.chat.chats.now();
         self.chat.attachments.clone_from(&chat.draft);
@@ -23,7 +25,9 @@ impl Studio {
             .items
             .iter()
             .filter_map(|item| match item {
-                crate::chat::Item::You(message) => Some(&message.0),
+                crate::chat::Item::You(message) | crate::chat::Item::Local(message, _) => {
+                    Some(&message.0)
+                }
                 _ => None,
             })
             .flatten();

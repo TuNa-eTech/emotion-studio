@@ -1,10 +1,8 @@
 //! Where messages are typed: the questions of the agent, the messages that wait, the field, and
 //! the choice of agent.
 
-use emotion_agent::{About, Agent, Question};
-use rune::{
-    El, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text, text_input,
-};
+use emotion_agent::{About, Agent, Model, Question};
+use rune::{El, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text, text_input};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
@@ -12,7 +10,6 @@ use rune_kit::{
 use super::chat::{mono, says};
 use super::{icons, picks};
 use crate::chat::{Asking, Found};
-use crate::importer::Then;
 use crate::projects::count;
 use crate::studio::Studio;
 
@@ -20,53 +17,14 @@ const FIELD: &str = "composer";
 /// Below this the buttons under the field say less, so that the one that sends has room.
 const NARROW: f32 = 340.0;
 /// The field grows with what is typed up to here, then it scrolls.
-const TALLEST: f32 = 160.0;
+const TALLEST: f32 = 120.0;
 /// And the list of what is not sent yet up to here.
 const UNSENT: f32 = 180.0;
 /// The field without the elements over it.
 const FIELD_HEIGHT: f32 = 90.0;
 
-pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
-    let project = s.history.project();
+pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let asking = s.chat.asking.as_ref().map(|asking| question(asking, k));
-    let suggestions = s.chat.suggestions(project);
-    let suggestions = suggestions.map(|(_, found)| {
-        let marked = s.chat.marked.min(found.len() - 1);
-        let rows = found.into_iter().enumerate().map(|(index, mention)| {
-            let line = k
-                .interactive(row())
-                .key(format!("mention-{index}"))
-                .role("option")
-                .label(mention.name.clone())
-                .w_full()
-                .h(28.0)
-                .px(10.0)
-                .gap(8.0)
-                .radius(8.0)
-                .center_y()
-                .on_press(move |s: &mut Studio| s.take_mention(index))
-                .child(
-                    text(mention.name)
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .truncate_middle()
-                        .font(k.ty.ui_compact)
-                        .color(k.c.text_base),
-                )
-                .child(small(mention.kind, k));
-            match index == marked {
-                true => line.fill(k.c.pressed),
-                false => line,
-            }
-        });
-        boxed(k)
-            .key("mentions")
-            .role("listbox")
-            .label("Mention")
-            .px(4.0)
-            .py(4.0)
-            .children(rows)
-    });
     let queue = s.chat.queue.iter().enumerate().map(|(index, message)| {
         let about = message.0.iter().find_map(picks::names);
         held(about, &message.line(), k)
@@ -80,6 +38,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     });
     let queued = (!s.chat.queue.is_empty()).then(|| small("Up next", k).px(4.0));
     let waiting = waiting(s, k);
+    let show_tools = !s.questions_left() && !s.chat.chats.now().steps.is_empty();
     // In a low window these scroll, because the question and the field have to stay in view.
     let unsent = (queued.is_some() || waiting.is_some()).then(|| {
         col()
@@ -100,12 +59,13 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .min_h(0.0)
         .shrink()
         .px(12.0)
+        .pt(if show_tools { 8. } else { 0. })
         .pb(12.0)
         .gap(8.0)
         .children(asking)
-        .children(unsent)
-        .children(suggestions)
-        .child(field(s, width, k))
+        .children(unsent.filter(|_| !picking))
+        .children(show_tools.then(|| super::chat_tools::belt(s, width, picking, k)))
+        .child(field(s, width, picking, k))
 }
 
 /// The requests that are gathered to go together.
@@ -197,41 +157,50 @@ fn small(words: impl Into<String>, k: &Kit) -> El {
 
 // The field
 
-fn field(s: &Studio, width: f32, k: &Kit) -> El {
+fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let narrow = width < NARROW;
     let chat = &s.chat;
     let answers = s.questions_left();
+    let steps = &chat.chats.now().steps;
+    let tools = !answers && !steps.is_empty();
+    let compact_input = picking || (narrow && steps.len() > 1 && chat.local.expanded_tools);
     let placeholder = match (answers, chat.is_working()) {
         (true, _) => "Or type your answer",
         (false, true) => "Queue a message for later",
-        (false, false) => "Ask for an edit, @ to mention",
+        _ if tools => "Add instructions or context…",
+        _ if !chat.attachments.is_empty() => "Add a comment or instructions…",
+        _ if width < 336. => "Message Studio. @ files, # tools",
+        _ => "Message Studio. Type @ for files, # for tools",
     };
     let input = text_input(&chat.composer, k.ty.ui)
         .key(FIELD)
-        .label("Message to the agent")
-        .placeholder(placeholder, k.c.text_muted)
+        .label("Chat message")
+        .placeholder(
+            placeholder,
+            k.c.text_base.alpha(if k.dark { 0.82 } else { 0.68 }),
+        )
         .w_full()
         .min_h(40.0)
-        .max_h(TALLEST)
-        .px(12.0)
-        .pt(10.0)
-        .pb(4.0)
+        .px(14.0)
+        .pt(2.)
+        .pb(5.)
         .color(k.c.text_base)
         .caret(k.c.text_base, k.selection())
         .on_edit(|s: &mut Studio| &mut s.chat.composer)
         .on_submit(|s: &mut Studio, tx: &mut Tx| submit(s, tx))
-        .on_input_key(|s: &mut Studio, event, _: &mut Tx| key(s, event));
-    let attach = IconButton::new(&icons::PLUS)
+        .on_input_key(|s: &mut Studio, event, tx: &mut Tx| key(s, event, tx));
+    let attach = IconButton::from_el(icon(&icons::PLUS, 16.).color(k.c.text_base))
         .variant(IconButtonVariant::Ghost)
-        .side(28.0)
-        .help(match chat.is_working() {
-            true => "Wait for the agent to finish",
-            false => "Add a file to the project and mention it",
-        })
-        .disabled(chat.is_working())
-        .on_press(|s: &mut Studio, tx: &mut Tx| s.choose_media(Then::Mention, tx))
+        .side(30.0)
+        .help("Add a reference or tool (@)")
+        .disabled(chat.is_working() || chat.asking.is_some())
+        .on_press(Studio::toggle_references)
         .build(k)
-        .key("attach");
+        .key("attach")
+        .preserve_focus_on_press(true)
+        .label("Add")
+        .radius(15.)
+        .fill(k.c.text_base.alpha(if k.dark { 0.075 } else { 0.055 }));
     // An answer is about the question, not about what is selected.
     let about = (!answers && !chat.attachments.iter().any(|a| a.time().is_some()))
         .then(|| picks::selected(s, width - 44.0, k));
@@ -254,7 +223,7 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
                 .h(26.)
                 .center_y()
                 .pl(10.)
-                .child(small(a.name(), k).grow(1.).min_w(0.).truncate_middle())
+                .child(super::chat_tools::pinned(s, a, i, k))
                 .child(
                     remove()
                         .on_press(move |s: &mut Studio| {
@@ -277,36 +246,50 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
             .scroll(ScrollSpec::default())
             .children(rows)
     });
-    let field = boxed(k)
+    // Keep the input and toolbar on a single surface in both themes.
+    let fill = if k.dark {
+        k.c.bg_base.mix(k.c.text_base, 0.01)
+    } else {
+        rune::Color::WHITE
+    };
+    let bar = row()
+        .key("under-field")
+        .w_full()
+        .h(32.)
+        .px(if narrow { 6. } else { 8. })
+        .gap(if narrow { 2. } else { 5. })
+        .center_y()
+        .child(attach)
+        .child(agent(s, narrow, k))
+        .child(model_button(s, narrow, k))
+        .child(row().min_w(0.).grow(1.))
+        .children(memory(s, narrow, k))
+        .child(send(s, k));
+    col()
         .key("field")
-        .radius(16.0)
-        .children(about)
-        .children(attachments);
-    let field = field.min_h(FIELD_HEIGHT).shrink();
-    field.child(input).child(
-        row()
-            .key("under-field")
-            .w_full()
-            .h(40.0)
-            .px(6.0)
-            .gap(2.0)
-            .center_y()
-            .child(
-                // A long model name is cut off rather than the button that sends.
-                row()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .h_full()
-                    .gap(2.0)
-                    .center_y()
-                    .clip_rounded(0.0)
-                    .child(attach)
-                    .child(agent(s, k))
-                    .children(effort(s, narrow, k)),
-            )
-            .children(memory(s, narrow, k))
-            .child(send(s, k)),
-    )
+        .w_full()
+        .min_h(FIELD_HEIGHT)
+        .shrink()
+        .radius(18.)
+        .fill(fill)
+        .border(1., k.c.text_base.alpha(if k.dark { 0.075 } else { 0.08 }))
+        .pb(8.)
+        .children(about.filter(|_| !picking && !tools))
+        .children(attachments.filter(|_| !picking))
+        .child(
+            col().w_full().pt(10.).min_h(50.).shrink().child(
+                col()
+                    .key("composer-scroll")
+                    .w_full()
+                    .min_h(40.)
+                    // Leave room for the picker and expanded steps on short windows.
+                    .max_h(if compact_input { 64. } else { TALLEST })
+                    .shrink()
+                    .scroll(ScrollSpec::default())
+                    .child(input),
+            ),
+        )
+        .child(bar)
 }
 
 fn submit(s: &mut Studio, tx: &mut Tx) {
@@ -315,7 +298,7 @@ fn submit(s: &mut Studio, tx: &mut Tx) {
 }
 
 /// Keys that are not for the text. Returns whether the key was one.
-fn key(s: &mut Studio, event: &KeyEvent) -> bool {
+fn key(s: &mut Studio, event: &KeyEvent, tx: &mut Tx) -> bool {
     // After a message the field is empty and still has the keyboard, and what is to be undone is
     // the agent's work.
     if event.is_command('z') && s.chat.composer.text.is_empty() {
@@ -325,80 +308,154 @@ fn key(s: &mut Studio, event: &KeyEvent) -> bool {
         }
         return true;
     }
-    let Some((at, found)) = s.chat.suggestions(s.history.project()) else {
-        // Another `@`, or the same one typed again, opens the list again.
-        if matches!(&event.key, Key::Text(text) if text == "@") {
-            s.chat.unlisted = None;
-        }
-        return false;
-    };
-    let last = found.len() - 1;
-    let marked = s.chat.marked.min(last);
-    match event.key {
-        Key::Down => s.chat.marked = if marked == last { 0 } else { marked + 1 },
-        Key::Up => s.chat.marked = if marked == 0 { last } else { marked - 1 },
-        Key::Enter | Key::Tab => s.take_mention(marked),
-        Key::Escape => s.chat.unlisted = Some(at),
-        _ => return false,
-    }
-    true
+    s.picker_key(event, tx)
 }
 
-/// Sends, or stops the agent while there is nothing to send.
 fn send(s: &Studio, k: &Kit) -> El {
-    let empty = s.chat.composer.text.trim().is_empty() && !s.has_note_text();
-    let button = |glyph, help| {
-        IconButton::new(glyph)
+    let chat = &s.chat;
+    let answers = s.questions_left();
+    let planned = !answers && !chat.chats.now().steps.is_empty();
+    let empty = !planned && chat.composer.text.trim().is_empty() && !s.has_note_text();
+    let missing = !planned && !chat.takes_messages();
+    if empty && (chat.is_working() || chat.local.job.is_some()) {
+        return IconButton::new(&icons::STOP)
             .variant(IconButtonVariant::Submit)
-            .side(28.0)
-            .help(help)
-    };
-    if s.chat.is_working() && empty {
-        return button(&icons::STOP, "Stop the agent")
-            .on_press(Studio::stop_agent)
+            .side(32.)
+            .help("Stop")
+            .on_press(|s: &mut Studio| {
+                if s.chat.local.job.is_some() {
+                    s.stop_local()
+                } else {
+                    s.stop_agent()
+                }
+            })
             .build(k)
             .key("stop")
-            .radius(14.0);
+            .radius(16.);
     }
-    let missing = !s.chat.takes_messages();
-    let waiting = !s.chat.chats.now().waiting.is_empty() && !s.questions_left();
-    let help = match (missing, empty) {
-        (true, _) => "This agent isn't ready yet",
-        (false, true) => "Type a message first",
-        (false, false) if waiting => "Send all requests (⏎)",
-        (false, false) => "Send (⏎)",
+    let help = if planned {
+        if chat.is_working() || chat.local.job.is_some() {
+            "Queue for review (Enter)"
+        } else {
+            "Review changes (Enter)"
+        }
+    } else if missing {
+        "This agent isn't ready yet"
+    } else if !answers && !chat.chats.now().waiting.is_empty() {
+        "Send all requests (Enter)"
+    } else {
+        "Send (Enter)"
     };
-    button(&icons::SEND, help)
-        .disabled(missing || empty)
+    if empty || missing {
+        return row()
+            .key("send")
+            .role("button")
+            .label(help)
+            .help(help)
+            .disabled(true)
+            .size(32., 32.)
+            .radius(16.)
+            .center()
+            .fill(k.c.text_base.alpha(if k.dark { 0.075 } else { 0.055 }))
+            .child(icon(&icons::SEND, 16.).color(k.c.text_muted));
+    }
+    IconButton::from_el(icon(&icons::SEND, 16.).color(k.c.bg_base))
+        .variant(IconButtonVariant::Submit)
+        .side(32.)
+        .help(help)
         .on_press(submit)
         .build(k)
+        .label(help)
         .key("send")
-        .radius(14.0)
+        .radius(16.)
+        .fill(k.c.text_base)
 }
 
 // The choice
 
-fn agent(s: &Studio, k: &Kit) -> El {
-    let choice = &s.chat.choice;
-    let (model, _) = s.chat.model();
-    let chosen = model.filter(|m| m.id.is_some()).map(|m| m.name.as_str());
-    let label = chosen.unwrap_or(choice.agent.name());
-    Button::new(label)
-        .variant(ButtonVariant::Ghost)
-        .control_size(ControlSize::Small)
-        .help("Choose agent and model")
-        .trailing_with(|ink| icon(&icons::SMALL_DOWN, 10.0).color(ink))
-        .on_press(|s: &mut Studio, tx: &mut Tx| agents(s, tx))
-        .build(k)
-        .key("agent")
+const MODEL: &str = "model";
+
+fn selector(key: &'static str, label: &str, help: &str, busy: bool, narrow: bool, k: &Kit) -> El {
+    let agent = key == "agent";
+    k.interactive(row())
+        .key(key)
+        .role("button")
+        .label(format!("Choose {key} · {label}"))
+        .help(
+            if busy {
+                "Wait for the agent to finish"
+            } else {
+                help
+            }
+            .to_owned(),
+        )
+        .disabled(busy)
+        .h(28.)
+        .min_w(if agent { 52. } else { 56. })
+        .shrink_by(if agent { 1. } else { 4. })
+        .center_y()
+        .radius(8.)
+        .px(if narrow { 3. } else { 5. })
+        .gap(if narrow { 3. } else { 5. })
+        .child(
+            text(label.to_owned())
+                .font(k.ty.ui_compact)
+                .color(if agent { k.c.text_base } else { k.c.text_muted })
+                .min_w(0.)
+                .shrink()
+                .truncate_middle(),
+        )
+        .child(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
+}
+
+fn agent(s: &Studio, narrow: bool, k: &Kit) -> El {
+    selector(
+        "agent",
+        s.chat.choice.agent.name(),
+        "Choose agent",
+        s.chat.is_working(),
+        narrow,
+        k,
+    )
+    .on_press(agents)
+}
+
+fn model_name(model: &Model) -> &str {
+    if model.name.is_empty() {
+        model.id.as_deref().unwrap_or("Default model")
+    } else {
+        &model.name
+    }
+}
+
+fn model_button(s: &Studio, narrow: bool, k: &Kit) -> El {
+    let chat = &s.chat;
+    let (model, effort) = chat.model();
+    let name = match chat.found(chat.choice.agent) {
+        Some(Found::Looking) => "Checking…",
+        Some(Found::Missing(_)) => "Model",
+        Some(Found::Ready(_)) => model.map_or("Default model", model_name),
+        None => chat.choice.saved_model().unwrap_or("Default model"),
+    };
+    let detail = match effort {
+        Some(effort) => format!("{name} · {}", effort_name(effort)),
+        None => name.to_owned(),
+    };
+    let help = if model.is_some() {
+        format!("Choose model · {detail}")
+    } else {
+        "Check models for this agent. Its CLI may contact the provider.".into()
+    };
+    let label = if narrow { name } else { &detail };
+    selector(MODEL, label, &help, chat.is_working(), narrow, k).on_press(open_models)
 }
 
 fn agents(s: &mut Studio, tx: &mut Tx) {
-    s.chat.look_for(&Agent::ALL);
-    let choice = s.chat.choice.clone();
-    let mut menu = PopupMenu::new().items(Agent::ALL.map(|agent| {
+    let choice = &s.chat.choice;
+    let menu = PopupMenu::new().items(Agent::ALL.map(|agent| {
         let name = agent.name();
         let title = match s.chat.found(agent) {
+            Some(Found::Looking) => format!("{name} (checking…)"),
             Some(Found::Missing(emotion_agent::Missing::NotInstalled)) => {
                 format!("{name} (not installed)")
             }
@@ -410,38 +467,112 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
         };
         PopupItem::new(agent.program(), title).checked(agent == choice.agent)
     }));
+    tx.popup_menu(
+        menu.separator()
+            .item(PopupItem::new("settings", "Agent settings…")),
+        "agent",
+        |s: &mut Studio, picked, tx| {
+            if picked == Some("settings") {
+                return s.go(crate::pages::Page::Settings);
+            }
+            tx.focus(FIELD, false);
+            if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.program()) == picked) {
+                s.choose_agent(agent);
+            }
+        },
+    );
+}
+
+fn open_models(s: &mut Studio, tx: &mut Tx) {
+    let agent = s.chat.choice.agent;
+    s.chat.check_selected_agent();
+    if matches!(s.chat.found(agent), Some(Found::Looking)) {
+        s.chat.pending_models = Some(agent);
+        tx.focus(MODEL, false);
+    } else {
+        models(s, tx);
+    }
+}
+
+// Show the result of an explicit click once the CLI responds, unless focus moved on.
+pub(crate) fn poll_models(s: &mut Studio, tx: &mut Tx) {
+    let Some(agent) = s.chat.pending_models else {
+        return;
+    };
+    if !matches!(s.chat.found(agent), Some(Found::Looking)) {
+        s.chat.pending_models = None;
+        if tx.focused() == Some(MODEL) && agent == s.chat.choice.agent && !s.chat.is_working() {
+            models(s, tx);
+        }
+    }
+}
+
+fn models(s: &mut Studio, tx: &mut Tx) {
+    let choice = &s.chat.choice;
+    let mut menu = PopupMenu::new();
     if let Some(Found::Ready(ready)) = s.chat.found(choice.agent) {
-        let now = choice.model(ready).map(|m| &m.id);
-        menu = menu.separator();
+        let now = choice.model(ready);
         for (index, model) in ready.models.iter().enumerate() {
             let title = match (&model.id, model.name.as_str()) {
-                (Some(_), name) => name.into(),
+                (Some(_), _) => model_name(model).to_owned(),
                 (None, "") => "Default model".into(),
                 (None, name) => format!("Default ({name})"),
             };
             let item = PopupItem::new(format!("model-{index}"), title);
-            menu = menu.item(item.checked(now == Some(&model.id)));
+            menu = menu.item(item.checked(now == Some(model)));
         }
-    }
-    tx.popup_menu(menu, "agent", |s: &mut Studio, picked, _| {
-        let Some(picked) = picked else { return };
-        if let Some(agent) = Agent::ALL.into_iter().find(|a| a.program() == picked) {
-            return s.choose_agent(agent);
-        }
-        let index = picked.strip_prefix("model-").and_then(|i| i.parse().ok());
-        let ready = match s.chat.found(s.chat.choice.agent) {
-            Some(Found::Ready(ready)) => ready,
-            _ => return,
+    } else {
+        let status = match s.chat.missing() {
+            Some(emotion_agent::Missing::NotInstalled) => "not installed",
+            Some(emotion_agent::Missing::SignedOut) => "not signed in",
+            _ => "unavailable",
         };
-        let model = index.and_then(|index: usize| ready.models.get(index));
-        if let Some(model) = model {
-            s.choose_model(model.id.clone());
+        menu = menu.item(
+            PopupItem::new("status", format!("{} is {status}", choice.agent.name())).enabled(false),
+        );
+    }
+    if let (Some(model), now) = s.chat.model()
+        && !model.efforts.is_empty()
+    {
+        let mut efforts = PopupMenu::new()
+            .item(PopupItem::new("effort-default", "Default").checked(now.is_none()));
+        for effort in &model.efforts {
+            let item = PopupItem::new(format!("effort-{effort}"), effort_name(effort));
+            efforts = efforts.item(item.checked(now == Some(effort)));
         }
-    });
+        menu = menu.submenu("Reasoning effort", efforts);
+    }
+    tx.popup_menu(
+        menu.separator()
+            .item(PopupItem::new("refresh", "Refresh models"))
+            .item(PopupItem::new("settings", "Agent settings…")),
+        MODEL,
+        |s: &mut Studio, picked, tx| {
+            if picked == Some("settings") {
+                return s.go(crate::pages::Page::Settings);
+            }
+            if picked == Some("refresh") {
+                s.chat.look_again(s.chat.choice.agent);
+                return open_models(s, tx);
+            }
+            tx.focus(FIELD, false);
+            let Some(picked) = picked else { return };
+            if let Some(effort) = picked.strip_prefix("effort-") {
+                return s.choose_effort((effort != "default").then(|| effort.to_owned()));
+            }
+            let index = picked.strip_prefix("model-").and_then(|i| i.parse().ok());
+            let ready = match s.chat.found(s.chat.choice.agent) {
+                Some(Found::Ready(ready)) => ready,
+                _ => return,
+            };
+            let model = index.and_then(|index: usize| ready.models.get(index));
+            if let Some(model) = model {
+                s.choose_model(model.id.clone());
+            }
+        },
+    );
 }
 
-/// Stands for the model's own effort in the menu.
-const OWN: &str = "own";
 const EFFORTS: [(&str, &str); 6] = [
     ("none", "None"),
     ("low", "Low"),
@@ -451,48 +582,9 @@ const EFFORTS: [(&str, &str); 6] = [
     ("max", "Max"),
 ];
 
-/// How much the model thinks, if that can be chosen.
-fn effort(s: &Studio, narrow: bool, k: &Kit) -> Option<El> {
-    let (model, effort) = s.chat.model();
-    if model?.efforts.is_empty() {
-        return None;
-    }
-    let name = effort.map_or("Default", effort_name);
-    let label = match narrow {
-        true => name.to_owned(),
-        false => format!("Effort: {name}"),
-    };
-    Some(
-        Button::new(label)
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .help("Reasoning effort")
-            .trailing_with(|ink| icon(&icons::SMALL_DOWN, 10.0).color(ink))
-            .on_press(|s: &mut Studio, tx: &mut Tx| efforts(s, tx))
-            .build(k)
-            .key("effort"),
-    )
-}
-
 fn effort_name(effort: &str) -> &str {
     let known = EFFORTS.iter().find(|(id, _)| *id == effort);
     known.map_or(effort, |(_, name)| name)
-}
-
-fn efforts(s: &mut Studio, tx: &mut Tx) {
-    let (Some(model), now) = s.chat.model() else {
-        return;
-    };
-    let mut menu = PopupMenu::new().item(PopupItem::new(OWN, "Default").checked(now.is_none()));
-    for effort in &model.efforts {
-        let item = PopupItem::new(effort, effort_name(effort));
-        menu = menu.item(item.checked(now == Some(effort)));
-    }
-    tx.popup_menu(menu, "effort", |s: &mut Studio, picked, _| {
-        if let Some(picked) = picked {
-            s.choose_effort((picked != OWN).then(|| picked.to_owned()));
-        }
-    });
 }
 
 /// How full the agent's memory of this conversation is.

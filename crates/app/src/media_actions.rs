@@ -502,7 +502,7 @@ pub(crate) fn length(asset: &Asset, project: &Project) -> u32 {
 }
 
 /// The id of a new clip with an asset, and the edits that make it.
-fn adding(
+pub(crate) fn adding(
     project: &Project,
     asset: &str,
     track: Option<&str>,
@@ -554,7 +554,7 @@ impl Studio {
         self.set_open(crate::layout::Panel::Chat, true);
         self.chat.composer.focused = true;
     }
-    fn attach_assets(&mut self, ids: &[String]) {
+    pub(crate) fn attach_assets(&mut self, ids: &[String]) {
         for id in ids {
             if let Some(a) = self.history.project().asset(id) {
                 self.attach(Attachment::Asset {
@@ -563,6 +563,7 @@ impl Studio {
                 });
             }
         }
+        self.save_chats();
     }
     fn dragged_ids(&self, id: &str) -> Vec<String> {
         if self.media.browser.selected.contains(id) {

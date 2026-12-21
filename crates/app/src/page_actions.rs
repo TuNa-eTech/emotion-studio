@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use emotion_agent::Agent;
 use emotion_project::Author;
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 
@@ -64,12 +63,14 @@ impl Studio {
                 self.pause();
             }
         }
+        if self.pages.now == Page::Settings && page != Page::Settings {
+            self.chat.local.key = rune::TextEdit::default().secure();
+        }
         self.pages.now = page;
         self.pages.peek = None;
         match page {
             Page::Editor => self.pages.news = false,
             Page::Home => self.pages.idea.focused = true,
-            Page::Settings => self.chat.look_for(&Agent::ALL),
             _ => {}
         }
     }

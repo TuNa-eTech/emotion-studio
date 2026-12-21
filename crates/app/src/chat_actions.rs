@@ -28,6 +28,9 @@ impl Studio {
     /// Sends what is typed: as an answer if the agent waits for one, else as a message, together
     /// with the requests that wait.
     pub fn send(&mut self) {
+        if !self.questions_left() && self.handle_local() {
+            return;
+        }
         let mut words = self.chat.composer.text.trim().to_owned();
         if words.is_empty() && self.has_note_text() {
             words = "Apply the attached preview comments.".into();
@@ -56,6 +59,19 @@ impl Studio {
     }
 
     pub fn send_message(&mut self, message: Message) {
+        if self.chat.local.outgoing.is_some() || self.chat.local.review.is_some() {
+            self.chat.chats.now_mut().waiting.extend(message.0);
+        } else {
+            self.chat.local.outgoing = Some(message);
+        }
+        self.save_chats();
+    }
+
+    pub fn allow_agent_turn(&mut self) {
+        let Some(message) = self.chat.local.outgoing.take() else {
+            return;
+        };
+        self.chat.check_selected_agent();
         self.chat.queue.push_back(message);
         self.save_chats();
         self.start_next();
@@ -108,7 +124,8 @@ impl Studio {
         self.seek(frame.into());
     }
 
-    fn clear_composer(&mut self) {
+    pub(crate) fn clear_composer(&mut self) {
+        self.chat.local.add_open = false;
         self.chat.composer = TextEdit::default();
         self.chat.composer.focused = true;
     }
@@ -127,7 +144,8 @@ impl Studio {
     }
 
     pub fn new_chat(&mut self) {
-        if !self.locked() {
+        if !self.locked() && self.chat.local.job.is_none() {
+            self.give_back_queue();
             self.save_review_draft();
             self.chat.chats.start();
             self.load_review_draft();
@@ -138,7 +156,8 @@ impl Studio {
     }
 
     pub fn open_chat(&mut self, index: usize) {
-        if !self.locked() {
+        if !self.locked() && self.chat.local.job.is_none() {
+            self.give_back_queue();
             self.save_review_draft();
             self.chat.chats.open(index);
             self.load_review_draft();
@@ -148,12 +167,16 @@ impl Studio {
     }
 
     pub fn choose_agent(&mut self, agent: Agent) {
+        if self.chat.choice.agent != agent {
+            self.give_back_queue();
+        }
         self.chat.choice.agent = agent;
-        self.chat.look_for(&[agent]);
+        self.chat.check_selected_agent();
         self.remember_choice();
     }
 
     pub fn choose_model(&mut self, model: Option<String>) {
+        self.give_back_queue();
         self.chat.choice.set_model(model);
         self.remember_choice();
     }
@@ -163,27 +186,10 @@ impl Studio {
         self.remember_choice();
     }
 
-    fn remember_choice(&mut self) {
+    pub(crate) fn remember_choice(&mut self) {
         self.remember(CHAT, &self.chat.choice.clone());
     }
 
-    /// Puts the marked suggestion, or another one, where its `@` is typed.
-    pub fn take_mention(&mut self, index: usize) {
-        let project = self.history.project();
-        let Some((at, found)) = self.chat.suggestions(project) else {
-            return;
-        };
-        if let Some(mention) = found.get(index) {
-            let composer = &mut self.chat.composer;
-            (composer.anchor, composer.focus) = (at, composer.focus);
-            composer.insert_user(&format!("@{} ", mention.name));
-            self.chat.marked = 0;
-        }
-    }
-
-    // Answering
-
-    /// Whether the agent asked something that words can answer.
     pub fn questions_left(&self) -> bool {
         let asking = self.chat.asking.as_ref();
         asking.is_some_and(|a| matches!(a.ask.about, About::Questions(_)))
@@ -238,12 +244,21 @@ impl Studio {
 
     /// Starts on the next message if nothing is in the way.
     fn start_next(&mut self) {
-        // Files on their way in still have to get into the project, and the models of an agent
-        // have to be known.
-        let waits = self.media.importer.waiting > 0
+        if self.chat.queue.is_empty() || self.chat.is_working() {
+            return;
+        }
+        // The first approved turn can still be waiting for the CLI check. A failed
+        // check returns the draft for review instead of auto-sending it on retry.
+        match self.chat.found(self.chat.choice.agent) {
+            Some(Found::Looking) => return,
+            Some(Found::Ready(_)) => {}
+            Some(Found::Missing(_)) | None => return self.give_back_queue(),
+        }
+        if self.media.importer.waiting > 0
             || self.review.photos.saving > 0
-            || self.chat.is_looking();
-        if waits || self.chat.is_working() || self.chat.missing().is_some() {
+            || self.chat.local.job.is_some()
+            || self.chat.local.review.is_some()
+        {
             return;
         }
         let Some(message) = self.chat.queue.pop_front() else {
@@ -321,7 +336,7 @@ impl Studio {
 
     /// Takes in what the agent did. Returns whether something on screen changed.
     pub fn poll_chat(&mut self) -> bool {
-        let mut news = self.chat.poll_found();
+        let mut news = self.poll_local() | self.chat.poll_found();
         let Some(working) = &mut self.chat.working else {
             let queued = !self.chat.queue.is_empty();
             if queued {
@@ -503,6 +518,7 @@ impl Studio {
 
     /// After a turn that did not go well the person decides about the messages behind it.
     pub fn give_back_queue(&mut self) {
+        self.cancel_outgoing();
         if self.chat.queue.is_empty() {
             return;
         }
@@ -515,6 +531,7 @@ impl Studio {
 
     /// Ends a turn as the window closes. What the agent changed so far stays.
     pub fn close_chat(&mut self) {
+        self.stop_local();
         self.give_back_queue();
         if let Some(working) = &self.chat.working {
             working.run.finish();
@@ -539,6 +556,7 @@ impl Studio {
             .chat
             .queue
             .iter()
+            .chain(self.chat.local.outgoing.iter())
             .flat_map(|m| m.0.iter())
             .cloned()
             .collect::<Vec<_>>();

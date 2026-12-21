@@ -75,6 +75,7 @@ pub struct Browser {
     pub variants: HashSet<&'static str>,
     pub used: HashMap<String, u32>,
     pub index: LibraryIndex,
+    pub index_revision: u64,
     pending: Option<mpsc::Receiver<Result<LibraryIndex, String>>>,
     refresh: bool,
 }
@@ -134,6 +135,7 @@ impl Browser {
             self.pending = None;
             if !self.refresh {
                 self.index = next?;
+                self.index_revision = self.index_revision.wrapping_add(1);
                 self.selected.retain(|id| self.index.items.contains_key(id));
                 return Ok(true);
             }
@@ -150,6 +152,7 @@ impl Browser {
         if rune::is_headless() {
             scan();
             self.index = self.pending.take().unwrap().recv().unwrap()?;
+            self.index_revision = self.index_revision.wrapping_add(1);
             return Ok(true);
         }
         std::thread::spawn(scan);

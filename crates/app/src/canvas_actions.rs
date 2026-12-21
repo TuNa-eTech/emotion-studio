@@ -257,7 +257,10 @@ impl Studio {
         let request = self.request(words);
         self.canvas.asking = None;
         match now {
-            true => self.send_message(Message(vec![request])),
+            true => {
+                self.set_open(Panel::Chat, true);
+                self.send_message(Message(vec![request]));
+            }
             false => {
                 self.add_waiting(request);
                 // That is where they are sent from.

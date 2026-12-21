@@ -268,10 +268,8 @@ impl Studio {
         redraw |= self.exporter.poll();
         redraw |= self.poll_media();
         redraw |= self.poll_finder();
-        if self.panels.chat_open {
-            self.chat.look_for(&[self.chat.choice.agent]);
-        }
         redraw |= self.poll_chat();
+        crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
             tx.wake_after(Duration::from_secs(1));
         }

@@ -1,15 +1,15 @@
 //! The conversation with an agent. What is typed for it is in `composer.rs`.
 
-use emotion_agent::{Agent, Missing, Step, StepKind};
+use emotion_agent::{Missing, Step, StepKind};
 use emotion_project::Author;
 use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, TextStyle, Tx, col, el, icon, row, text};
 use rune_kit::{
-    Button, ButtonVariant, ControlSize, CopyButton, IconButton, IconButtonVariant, Kit, Markdown,
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, Markdown,
     MarkdownStyle, Spinner,
 };
 
 use super::{composer, icons, picks, side_panel};
-use crate::chat::{Found, Item, Note, State};
+use crate::chat::{Item, Note, State};
 use crate::layout::{Panel, Zone};
 use crate::projects::count;
 use crate::request::Message;
@@ -20,14 +20,7 @@ const MESSAGES: &str = "messages";
 /// Space beside the messages.
 const SIDE: f32 = 16.0;
 
-/// What to start with, for somebody who does not know what an agent can do.
-const IDEAS: [&str; 3] = [
-    "Show the title 1 second earlier",
-    "Add intro text at the start",
-    "Make the text easier to read",
-];
-
-pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
+pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<El>) -> El {
     let button = |glyph: &'static Icon, help: &'static str| {
         IconButton::new(glyph)
             .variant(IconButtonVariant::Ghost)
@@ -36,7 +29,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
                 true => "Wait for the agent to finish",
                 false => help,
             })
-            .disabled(s.chat.is_working())
+            .disabled(s.chat.is_working() || s.chat.local.job.is_some())
     };
     let mut buttons = Vec::new();
     if !s.chat.chats.titles().is_empty() {
@@ -47,14 +40,33 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit) -> El {
         buttons.push(new.on_press(Studio::new_chat).build(k).key("new-chat"));
     }
     let content = || {
+        let picker = match s.picker() {
+            Some(m) if m.sign == '@' => {
+                super::references::show(s, m, window, zone.size, k, over);
+                None
+            }
+            other => other,
+        };
+        let picking = picker.is_some();
+        let overlay = super::chat_tools::overlay(s, picker, k);
+        let modal = !picking
+            && ((s.chat.local.review.is_some() && !s.chat.local.background)
+                || s.chat.local.outgoing.is_some()
+                || s.chat.local.workflows
+                || s.chat.local.help);
         col()
             .key("chat")
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(conversation(s, zone.size, k))
-            .children(missing(s, k))
-            .child(composer::view(s, zone.size, k))
+            .child(overlay.unwrap_or_else(|| conversation(s, zone.size, k)))
+            .children((!modal && !picking).then(|| missing(s, k)).flatten())
+            .children(
+                (!modal && !picking)
+                    .then(|| super::chat_tools::bar(s, k))
+                    .flatten(),
+            )
+            .children((!modal).then(|| composer::view(s, zone.size, picking, k)))
     };
     side_panel(Panel::Chat, "Chat", &icons::CHAT, zone, buttons, content, k)
 }
@@ -77,43 +89,96 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
     if chat.items.is_empty() {
         // Keep the start screen out of the composer on short windows.
         let area = area.clip_soft(0.);
+        if (s.chat.missing().is_some() && chat.steps.is_empty())
+            || (chat.steps.len() > 1 && s.chat.local.expanded_tools)
+        {
+            return area;
+        }
         if !s.chat.attachments.is_empty() || !chat.waiting.is_empty() {
             return area
                 .center()
                 .child(small("Review your references before sending", k));
         }
-        return area.scroll(ScrollSpec::default()).child(start(s, k));
+        return area
+            .scroll(ScrollSpec::default())
+            .child(super::chat_tools::start(k));
     }
     // Reading the style from the kit is not free, and most rebuilds change one message.
     let style = MarkdownStyle::from_kit(k);
     let mut by = None;
-    let groups = chat.groups().into_iter().map(|group| {
-        let first = group.start;
-        match &chat.items[first] {
-            Item::You(message) => you(s, first, message, width, k),
-            Item::Agent(agent, words) => {
-                // Names matter once there are two of them.
-                let other = by.replace(*agent).is_some_and(|by| by != *agent);
-                let going = s.chat.is_working() && group.end == chat.items.len();
-                let words = Markdown::new(words.as_str())
-                    .streaming(going)
-                    .render(&style)
-                    .key("words");
-                let name = other.then(|| small(agent.name(), k));
-                col()
-                    .key(format!("item-{first}"))
-                    .w_full()
-                    .gap(4.0)
-                    .selectable(true)
-                    .children(name)
-                    .child(words)
-            }
-            Item::Thought(_) | Item::Step(..) => {
-                work(s, first, &chat.items[group.clone()], group.end, k)
-            }
-            Item::Note(what) => note(s, first, what, k),
-        }
+    let compact = chat
+        .compact
+        .as_ref()
+        .map_or(0, |(n, _)| (*n).min(chat.items.len()));
+    let originals = s.chat.local.show_originals;
+    let summary = (compact > 0).then(|| {
+        let label = if originals {
+            "Show summary"
+        } else {
+            "Show originals"
+        };
+        col()
+            .w_full()
+            .gap(5.)
+            .children((!originals).then(|| {
+                text(chat.digest(compact))
+                    .font(k.ty.ui_compact)
+                    .wrap()
+                    .wrap_anywhere()
+                    .color(k.c.text_muted)
+            }))
+            .child(super::chat_tools::key(
+                label,
+                "show-originals",
+                k,
+                |s, _| s.chat.local.show_originals ^= true,
+            ))
     });
+    let groups = chat
+        .groups()
+        .into_iter()
+        .filter(|group| originals || group.end > compact)
+        .map(|group| {
+            let first = group.start;
+            match &chat.items[first] {
+                Item::You(message) => you(s, first, message, width, k),
+                Item::Local(message, result) => col()
+                    .key(format!("turn-{first}"))
+                    .w_full()
+                    .gap(7.)
+                    .child(you(s, first, message, width, k))
+                    .child(
+                        text(result)
+                            .w_full()
+                            .wrap()
+                            .wrap_anywhere()
+                            .selectable(true)
+                            .font(k.ty.ui_compact)
+                            .color(k.c.text_muted),
+                    ),
+                Item::Agent(agent, words) => {
+                    // Names matter once there are two of them.
+                    let other = by.replace(*agent).is_some_and(|by| by != *agent);
+                    let going = s.chat.is_working() && group.end == chat.items.len();
+                    let words = Markdown::new(words.as_str())
+                        .streaming(going)
+                        .render(&style)
+                        .key("words");
+                    let name = other.then(|| small(agent.name(), k));
+                    col()
+                        .key(format!("item-{first}"))
+                        .w_full()
+                        .gap(4.0)
+                        .selectable(true)
+                        .children(name)
+                        .child(words)
+                }
+                Item::Thought(_) | Item::Step(..) => {
+                    work(s, first, &chat.items[group.clone()], group.end, k)
+                }
+                Item::Note(what) => note(s, first, what, k),
+            }
+        });
     let groups: Vec<_> = groups.collect();
     let messages = col()
         .key(MESSAGES)
@@ -128,6 +193,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
         .gap(14.0)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_at_bottom(|s: &mut Studio, at| s.chat.away = !at)
+        .children(summary)
         .children(groups)
         .children(going(s, k));
     let down = s.chat.away.then(|| {
@@ -146,46 +212,6 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
         )
     });
     area.child(messages).children(down)
-}
-
-/// An empty conversation: what this is for, and something to begin with.
-fn start(s: &Studio, k: &Kit) -> El {
-    let ideas = IDEAS.map(|idea| {
-        Button::new(idea)
-            .variant(ButtonVariant::Outline)
-            .control_size(ControlSize::Large)
-            .disabled(s.chat.missing().is_some())
-            .on_press(move |s: &mut Studio| {
-                let mut edit = rune::TextEdit::new(idea);
-                (edit.anchor, edit.focus) = (idea.len(), idea.len());
-                edit.focused = true;
-                s.chat.composer = edit;
-            })
-            .build(k)
-            .key(idea)
-            .w_full()
-    });
-    col()
-        .w_full()
-        .grow(1.0)
-        .min_h(223.0)
-        .px(16.0)
-        .gap(6.0)
-        .center()
-        .child(icon(&icons::CHAT, 24.0).color(k.c.icon_faint).a11y_hidden())
-        .child(
-            text("Edit your video with an agent")
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(
-            text("Say what you want changed. ⌘Z undoes the whole turn.")
-                .wrap()
-                .align(rune::Align::Center)
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        )
-        .child(col().w_full().pt(10.0).gap(8.0).children(ideas))
 }
 
 fn you(s: &Studio, index: usize, message: &Message, width: f32, k: &Kit) -> El {
@@ -488,67 +514,16 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
 
 fn missing(s: &Studio, k: &Kit) -> Option<El> {
     let missing = s.chat.missing()?;
+    if !s.chat.chats.now().steps.is_empty() {
+        return None;
+    }
     let agent = s.chat.choice.agent;
     let name = agent.name();
-    let (title, hint, command) = match missing {
-        Missing::NotInstalled => (
-            format!("{name} is not installed"),
-            "Run this command in Terminal, then press Check again.".into(),
-            Some(agent.install()),
-        ),
-        Missing::SignedOut => (
-            format!("{name} is not signed in"),
-            "Run this command in Terminal to sign in, then press Check again.".into(),
-            Some(agent.sign_in()),
-        ),
-        Missing::Broken(why) => (
-            format!("{name} is not responding"),
-            format!(
-                "Run `{}` in Terminal to see what it says ({why}).",
-                agent.program()
-            ),
-            None,
-        ),
+    let title = match missing {
+        Missing::NotInstalled => format!("{name} is not installed"),
+        Missing::SignedOut => format!("{name} is not signed in"),
+        Missing::Broken(_) => format!("{name} is not responding"),
     };
-    let command = command.map(|command| {
-        row()
-            .w_full()
-            .pl(10.0)
-            .pr(4.0)
-            .py(4.0)
-            .gap(4.0)
-            .radius(8.0)
-            .fill(k.c.pressed)
-            .center_y()
-            .child(
-                text(command)
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .wrap()
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .font(mono(k))
-                    .color(k.c.text_base),
-            )
-            .child(
-                CopyButton::new(command)
-                    .help("Copy command")
-                    .copied_help("Copied")
-                    .build(k)
-                    .key("copy-command"),
-            )
-    });
-    let others = Agent::ALL
-        .into_iter()
-        .filter(|other| *other != agent && matches!(s.chat.found(*other), Some(Found::Ready(_))));
-    let others = others.map(|other| {
-        Button::new(format!("Use {}", other.name()))
-            .variant(ButtonVariant::Ghost)
-            .control_size(ControlSize::Small)
-            .on_press(move |s: &mut Studio| s.choose_agent(other))
-            .build(k)
-            .key(other.program())
-    });
     Some(
         col()
             .key("missing")
@@ -565,8 +540,6 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
                     .radius(12.0)
                     .border(1.0, k.c.border_base)
                     .child(text(title).font(k.ty.ui_medium).color(k.c.text_base))
-                    .child(small(hint, k).wrap())
-                    .children(command)
                     .child(
                         row()
                             .gap(6.0)
@@ -578,8 +551,14 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
                                     .build(k)
                                     .key("look-again"),
                             )
-                            .children(others)
-                            .child(el().grow(1.0)),
+                            .child(
+                                Button::new("Agent settings…")
+                                    .variant(ButtonVariant::Ghost)
+                                    .control_size(ControlSize::Small)
+                                    .on_press(|s: &mut Studio| s.go(crate::pages::Page::Settings))
+                                    .build(k)
+                                    .key("agent-settings"),
+                            ),
                     ),
             ),
     )
