@@ -98,6 +98,7 @@ impl Pick {
 /// Sent with the request, even when a different template is selected later.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Attachment {
+    Timeline(Box<crate::timeline_refs::Reference>),
     Mark(Box<crate::annotation::Annotation>),
     Asset {
         id: String,
@@ -115,11 +116,13 @@ impl Attachment {
         match self {
             Self::Asset { name, .. } | Self::Preset { name, .. } => name,
             Self::Mark(mark) => &mark.label,
+            Self::Timeline(t) => &t.label,
         }
     }
     fn describe(&self, p: &Project) -> String {
         match self {
             Self::Mark(mark) => mark.describe(p),
+            Self::Timeline(t) => t.describe(p),
             Self::Asset { id, name } => format!(
                 "Attached asset {} (id {}){}.",
                 quoted(name),
@@ -164,7 +167,23 @@ pub struct Request {
     pub frame: u32,
 }
 
+impl Attachment {
+    pub fn time(&self) -> Option<&crate::timeline_refs::Reference> {
+        match self {
+            Self::Timeline(t) => Some(t),
+            Self::Mark(n) => n.timeline.as_ref(),
+            _ => None,
+        }
+    }
+}
 impl Request {
+    pub fn prefer_attached_time(&mut self) {
+        if let Some(t) = self.attachments.iter().find_map(Attachment::time) {
+            self.frame = t.frame;
+            self.picks.clear();
+        }
+    }
+
     fn context(&self, project: &Project) -> String {
         let seconds = f64::from(self.frame) / f64::from(project.fps);
         let mut lines = vec![format!(

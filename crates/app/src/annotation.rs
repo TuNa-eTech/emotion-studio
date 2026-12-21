@@ -118,6 +118,8 @@ impl Line {
 pub struct Annotation {
     #[serde(default = "version")]
     pub version: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<crate::timeline_refs::Reference>,
     pub id: String,
     pub number: u32,
     pub label: String,
@@ -155,6 +157,9 @@ pub fn stamp(p: &Project, frame: u32) -> u64 {
     h.finish()
 }
 impl Annotation {
+    pub fn has_path(&self) -> bool {
+        self.timeline.as_ref().is_some_and(|t| !t.path.is_empty())
+    }
     pub fn applies(&self, frame: u32) -> bool {
         self.range
             .as_ref()
@@ -167,6 +172,9 @@ impl Annotation {
             || self.stamp != stamp(p, self.frame)
     }
     pub fn title(&self) -> String {
+        if let Some(reference) = &self.timeline {
+            return format!("#{} · {}", self.number, reference.label);
+        }
         format!(
             "#{} · {} · {}",
             self.number,
@@ -187,7 +195,11 @@ impl Annotation {
         );
         let dims = self.size.map(|v| v as f32);
         let pixel = |at| scale(at, dims).map(|n| n.round() as i32);
-        let _ = write!(info, " Anchor {:?}.", pixel(self.at));
+        if let Some(t) = &self.timeline {
+            let _ = write!(info, " {}", t.describe(p));
+        } else {
+            let _ = write!(info, " Anchor {:?}.", pixel(self.at));
+        }
         if let Some(r) = &self.range {
             let _ = write!(info, " Applies to frames [{}, {}).", r.start, r.end);
         }
@@ -304,6 +316,9 @@ pub fn photograph(
     for l in &note.lines {
         outline(&mut image, &l.path(dims), l.color, l.width(dims));
     }
+    if note.timeline.is_some() {
+        return Ok(image);
+    }
     let [x, y] = scale(note.at, dims);
     for (radius, color) in [(10., 0x171b26), (7., 0x43efca)] {
         if let Some(dot) = PathBuilder::from_circle(x, y, radius) {
@@ -356,6 +371,7 @@ mod tests {
 
     fn note(doc: &Project) -> Annotation {
         Annotation {
+            timeline: None,
             version: version(),
             id: format!("{:032x}", 135),
             number: 3,

@@ -14,6 +14,14 @@ pub struct Placement {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Edit {
+    MoveTrack {
+        track: String,
+        to: usize,
+    },
+    Group {
+        clips: Vec<String>,
+        join: bool,
+    },
     SetFolders(crate::MediaFolders),
     Rename {
         title: String,
@@ -100,7 +108,31 @@ pub enum EditError {
 impl Project {
     /// Applies one edit. A refused edit changes nothing.
     pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
+        let removing = matches!(
+            &edit,
+            Edit::Remove { .. } | Edit::RemoveAsset { .. } | Edit::RemoveTrack { .. }
+        );
         match edit {
+            Edit::MoveTrack { track, to } => {
+                self.editable_track(&track)?;
+                let at = self.track_index(&track).ok_or(EditError::NoTrack(track))?;
+                let t = self.tracks.remove(at);
+                self.tracks.insert(to.min(self.tracks.len()), t);
+            }
+            Edit::Group { clips, join } => {
+                for id in &clips {
+                    self.editable_clip(id)?;
+                }
+                let unique: std::collections::HashSet<_> = clips.iter().collect();
+                if join && (clips.len() < 2 || unique.len() != clips.len()) {
+                    return Err(DocumentError::InvalidGroup.into());
+                }
+                self.groups
+                    .retain(|g| !g.iter().any(|id| unique.contains(id)));
+                if join {
+                    self.groups.push(clips);
+                }
+            }
             Edit::SetFolders(folders) => {
                 folders.check(&self.assets.iter().map(|a| a.id.as_str()).collect())?;
                 self.folders = folders;
@@ -121,6 +153,7 @@ impl Project {
                 let clip = &mut self.clips[index];
                 (clip.track, clip.start, clip.duration) = (to.track, to.start, to.duration);
                 clip.content.set_from(to.from);
+                clip.fade = clip.fade.map(|n| n.min(clip.duration));
             }
             Edit::Split { clip, at, second } => {
                 let index = self.editable_clip(&clip)?;
@@ -128,6 +161,9 @@ impl Project {
                 let first = &mut self.clips[index];
                 if !first.contains(at) || at == first.start {
                     return Err(EditError::CutOutside(at));
+                }
+                if let Some(group) = self.groups.iter_mut().find(|g| g.contains(&clip)) {
+                    group.push(second.clone());
                 }
                 let half = first.cut(at, second);
                 self.clips.insert(index + 1, half);
@@ -150,7 +186,7 @@ impl Project {
             }
             Edit::SetFade { clip, fade } => {
                 let index = self.editable_clip(&clip)?;
-                self.clips[index].fade = fade;
+                self.clips[index].fade = fade.map(|n| n.min(self.clips[index].duration));
             }
             Edit::AddAsset { asset } => {
                 if self.asset(&asset.id).is_some() {
@@ -191,6 +227,13 @@ impl Project {
                 self.tracks.retain(|t| t.id != track);
                 self.clips.retain(|c| c.track != track);
             }
+        }
+        if removing && !self.groups.is_empty() {
+            let live: std::collections::HashSet<_> = self.clips.iter().map(|c| &c.id).collect();
+            self.groups.retain_mut(|g| {
+                g.retain(|id| live.contains(id));
+                g.len() >= 2
+            });
         }
         self.settle();
         Ok(())
@@ -248,6 +291,8 @@ impl Clip {
         self.motion[1] = self.offset_at(at - 1);
         self.duration = length;
         self.fade[1] = 0;
+        self.fade[0] = self.fade[0].min(length);
+        second.fade[1] = second.fade[1].min(second.duration);
         second
     }
 }
@@ -256,5 +301,75 @@ fn check_times(start: u32, duration: u32) -> Result<(), EditError> {
     match duration > 0 && start.checked_add(duration).is_some() {
         true => Ok(()),
         false => Err(EditError::Times),
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+    #[test]
+    fn old_and_grouped_documents_round_trip_through_split_and_removal() {
+        let old = Project::demo();
+        let json = serde_json::to_string(&old).unwrap();
+        assert!(!json.contains("groups"));
+        let mut p: Project = serde_json::from_str(&json).unwrap();
+        p.apply(Edit::Group {
+            clips: vec!["title".into(), "subtitle".into()],
+            join: true,
+        })
+        .unwrap();
+        p.apply(Edit::Split {
+            clip: "title".into(),
+            at: 16,
+            second: "remainder".into(),
+        })
+        .unwrap();
+        assert_eq!(p.groups[0].len(), 3);
+        assert!(p.clip("title").unwrap().fade[0] <= 1);
+        let saved = serde_json::to_string(&p).unwrap();
+        let mut p: Project = serde_json::from_str(&saved).unwrap();
+        p.check().unwrap();
+        p.apply(Edit::Remove {
+            clip: "title".into(),
+        })
+        .unwrap();
+        assert_eq!(p.groups[0], ["subtitle", "remainder"]);
+        p.apply(Edit::RemoveTrack {
+            track: "titles".into(),
+        })
+        .unwrap();
+        assert!(p.groups.is_empty());
+        p.check().unwrap();
+    }
+    #[test]
+    fn invalid_group_and_locked_reorder_are_atomic() {
+        let mut p = Project::demo();
+        p.tracks[2].locked = true;
+        let before = p.clone();
+        assert!(
+            p.apply(Edit::Group {
+                clips: vec!["title".into(), "subtitle".into()],
+                join: true
+            })
+            .is_err()
+        );
+        assert!(
+            p.apply(Edit::MoveTrack {
+                track: "titles".into(),
+                to: 0
+            })
+            .is_err()
+        );
+        assert_eq!(before, p);
+        p.tracks[2].locked = false;
+        p.apply(Edit::MoveTrack {
+            track: "titles".into(),
+            to: 0,
+        })
+        .unwrap();
+        assert_eq!(p.tracks[0].id, "titles");
+        assert_eq!(p.clips, before.clips);
+        p.groups.push(vec!["title".into(), "title".into()]);
+        assert_eq!(p.check(), Err(DocumentError::InvalidGroup));
     }
 }

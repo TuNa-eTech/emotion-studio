@@ -61,12 +61,9 @@ impl Studio {
                 .any(|a| matches!(a,Attachment::Mark(n) if !n.text.trim().is_empty()))
     }
     pub fn hold_review(&mut self, after: Leave) -> bool {
-        if self
-            .review
-            .sketch
-            .as_ref()
-            .is_some_and(|s| !s.note.lines.is_empty() || !s.text.text.trim().is_empty())
-        {
+        if self.review.sketch.as_ref().is_some_and(|s| {
+            !s.note.lines.is_empty() || s.note.has_path() || !s.text.text.trim().is_empty()
+        }) {
             self.review.leaving = Some(after);
             return true;
         }
@@ -201,6 +198,13 @@ impl Studio {
         self.choose_tool(Mode::Select);
         self.review.hidden = false;
         self.pause();
+        if let Some(r) = mark
+            .range
+            .clone()
+            .filter(|r| r.start < r.end && r.end <= self.history.project().duration)
+        {
+            self.set_region(Some(r));
+        }
         self.seek(mark.frame.into());
         self.timeline.follow(false);
         self.canvas.reset_view();
@@ -239,7 +243,9 @@ impl Studio {
         };
         let mut m = sketch.note;
         m.text = sketch.text.text.trim().to_owned();
-        if m.label == "Comment" && m.text.is_empty() || m.label == "Drawing" && m.lines.is_empty() {
+        if m.label == "Comment" && m.text.is_empty() && !m.has_path()
+            || m.label == "Drawing" && m.lines.is_empty()
+        {
             return;
         }
         if let Some(first) = m.lines.first().and_then(|l| l.points.first()) {
@@ -288,6 +294,7 @@ impl Studio {
         };
         mark.text = sketch.text.text.trim().into();
         mark.range = sketch.note.range;
+        mark.timeline = sketch.note.timeline;
         for a in &mut self.chat.attachments {
             if let Attachment::Mark(m) = a
                 && m.id == mark.id
@@ -313,20 +320,35 @@ impl Studio {
         }
         self.save_chats();
     }
+    pub fn comment_time(&mut self, tx: &mut Tx) {
+        if self.review.sketch.is_some() {
+            self.review.notice = Some("Finish the current note first".into());
+            return;
+        }
+        self.choose_tool(Mode::Comment);
+        if let Some(r) = self.timeline.region.clone() {
+            self.seek(r.start.into());
+        }
+        if self.start_mark([0.5, 0.5], "Timeline") {
+            tx.focus("comment-body", false);
+        }
+    }
     fn start_mark(&mut self, at: Point, kind: &str) -> bool {
         if self.engine.is_playing() {
             self.pause();
             return false;
         }
         let frame = self.engine.frame();
-        if self.review.ready != Some((self.engine.revision(), frame)) {
+        if kind != "Timeline" && self.review.ready != Some((self.engine.revision(), frame)) {
             self.review.notice = Some("Waiting for the paused frame · try again".into());
             return false;
         }
         let doc = self.history.project().clone();
         let size = doc.size.pixels();
         let px = scale(at, size.map(|n| n as f32));
-        let picks = if kind == "Selection" {
+        let picks = if kind == "Timeline" {
+            Vec::new()
+        } else if kind == "Selection" {
             self.request(String::new()).picks
         } else {
             self.canvas
@@ -347,22 +369,39 @@ impl Studio {
         );
         let note = Annotation {
             version: crate::annotation::version(),
+            timeline: (kind == "Timeline").then(|| {
+                crate::timeline_refs::Reference::capture(
+                    &self.projects.open,
+                    &doc,
+                    &Default::default(),
+                    self.timeline.region.clone(),
+                    frame,
+                )
+            }),
             id,
             number: self.chat.chats.now().next_number.max(1),
             frame,
             fps: doc.fps,
             at,
             size,
-            label: kind.to_string(),
+            label: if kind == "Timeline" {
+                "Comment".into()
+            } else {
+                kind.to_string()
+            },
             lines: vec![],
             picks,
-            range: None,
+            range: if matches!(kind, "Timeline" | "Drawing") {
+                self.timeline.region.clone().filter(|r| r.contains(&frame))
+            } else {
+                None
+            },
             resolved: false,
             text: String::new(),
             stamp: stamp(&doc, frame),
         };
         let mut text = TextEdit::default();
-        text.focused = kind == "Comment";
+        text.focused = matches!(kind, "Comment" | "Timeline");
         self.review.active = None;
         self.review.notice = None;
         self.review.sketch = Some(Sketch {
@@ -536,6 +575,7 @@ impl Studio {
                                 self.timeline.selected.insert(found.clip.clone());
                             }
                         }
+                        self.timeline.show_selected(doc);
                     }
                 }
                 _ => {}

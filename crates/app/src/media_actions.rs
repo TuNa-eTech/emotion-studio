@@ -97,6 +97,7 @@ impl Studio {
                 Done::Peaks { asset, peaks } => self.media.set_peaks(asset, peaks),
                 Done::Light { asset, made } => {
                     if made && self.history.project().uses(&asset).next().is_some() {
+                        self.pictures.strip.get_mut().invalidate();
                         self.engine.reload();
                         self.wait_if_headless(self.engine.frame());
                     }
@@ -495,7 +496,7 @@ fn on(landing: &Landing) -> Option<&str> {
     }
 }
 
-fn length(asset: &Asset, project: &Project) -> u32 {
+pub(crate) fn length(asset: &Asset, project: &Project) -> u32 {
     let still = STILL * project.fps;
     asset.media.frames().unwrap_or(still).max(1)
 }
@@ -546,7 +547,7 @@ fn adding(
 }
 
 impl Studio {
-    fn attach(&mut self, a: Attachment) {
+    pub(crate) fn attach(&mut self, a: Attachment) {
         if !self.chat.attachments.contains(&a) {
             self.chat.attachments.push(a);
         }

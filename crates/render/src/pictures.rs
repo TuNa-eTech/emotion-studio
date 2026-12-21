@@ -4,7 +4,7 @@ use emotion_project::{Asset, Clip, Files, Project, Size, Track};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
 
-use crate::composition::with_composition;
+use crate::composition::{Lightened, with_composition};
 use crate::sources::Sources;
 use crate::{Error, gpu};
 
@@ -36,6 +36,19 @@ pub fn clip_pictures(
     assets: &[Asset],
     files: &Arc<Files>,
 ) -> Result<Vec<Picture>, Error> {
+    timeline_pictures(size, background, height, clips, assets, files, 30)
+}
+
+/// Timeline samples already use project frame numbers. Jump through light copies where available.
+pub fn timeline_pictures(
+    size: Size,
+    background: &str,
+    height: u32,
+    clips: &[Clip],
+    assets: &[Asset],
+    files: &Arc<Files>,
+    fps: u32,
+) -> Result<Vec<Picture>, Error> {
     if clips.is_empty() {
         return Ok(Vec::new());
     }
@@ -60,6 +73,7 @@ pub fn clip_pictures(
     });
     let project = Arc::new(Project {
         size,
+        fps,
         background: background.into(),
         duration: clips.len() as u32,
         clips: shown.collect(),
@@ -80,6 +94,7 @@ pub fn clip_pictures(
     let gpu = gpu()?;
     let mut renderer = SkiaFrameRenderer::new(&gpu);
     with_composition!(project.clone(), &media, scale, video => {
+        video.set_light(true);
         let mut previewer = Previewer::new(&video, &options)?;
         (0..clips.len())
             .map(|frame| {

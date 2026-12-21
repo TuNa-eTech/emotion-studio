@@ -29,6 +29,7 @@ mod speaker;
 mod studio;
 mod theme;
 mod timeline;
+mod timeline_refs;
 mod tools;
 mod ui;
 mod viewer;

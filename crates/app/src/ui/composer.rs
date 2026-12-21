@@ -233,7 +233,8 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
         .build(k)
         .key("attach");
     // An answer is about the question, not about what is selected.
-    let about = (!answers).then(|| picks::selected(s, width - 44.0, k));
+    let about = (!answers && !chat.attachments.iter().any(|a| a.time().is_some()))
+        .then(|| picks::selected(s, width - 44.0, k));
     let about = about.flatten().map(|picks| {
         let space = col().key("about").w_full().min_h(0.0).shrink();
         let space = space.px(10.0).pt(10.0).scroll(ScrollSpec::default());
@@ -241,6 +242,9 @@ fn field(s: &Studio, width: f32, k: &Kit) -> El {
     });
     let attachments = (!answers && !chat.attachments.is_empty()).then(|| {
         let rows = chat.attachments.iter().enumerate().map(|(i, a)| {
+            if let crate::request::Attachment::Timeline(t) = a {
+                return picks::time_card(s, t, Some(i), k);
+            }
             if let crate::request::Attachment::Mark(mark) = a {
                 return super::review::chip(s, mark, Some(i), k);
             }

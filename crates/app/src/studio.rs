@@ -201,7 +201,10 @@ impl Studio {
             studio.media.importer.flush();
             studio.poll_media();
         }
-        studio.wait_if_headless(0);
+        // show() has already consumed the first sharp frame of the benchmark.
+        if studio.bench.is_none() {
+            studio.wait_if_headless(0);
+        }
         studio
     }
 
@@ -287,7 +290,7 @@ impl Studio {
         if playing {
             self.show_playhead(self.engine.frame());
             // A page turning under a drag would carry the clips along.
-            if self.timeline.drag.is_none() {
+            if self.timeline.drag.is_none() && !self.timeline.browsing.get() {
                 redraw |= self.timeline.follow(self.engine.rate() < 0.0);
             }
             tx.wake_after(Duration::from_millis(8));
@@ -340,6 +343,36 @@ impl Studio {
         if let Some(done) = self.page_key(event, tx) {
             return done;
         }
+        if tx.focused().is_some_and(|id| {
+            matches!(
+                id,
+                "composer"
+                    | "ask-words"
+                    | "words"
+                    | "comment-body"
+                    | "search-media"
+                    | "rename-track"
+            ) || id.starts_with("media-item-")
+                || id == "media-list"
+        }) && event.key != rune::Key::Escape
+        {
+            return false;
+        }
+        if self.timeline.drag.is_some()
+            || self.timeline.ruler_drag.is_some()
+            || self.timeline.reordering.is_some()
+        {
+            if event.key == rune::Key::Escape {
+                self.timeline.cancel_drag();
+                if let Some(d) = self.timeline.ruler_drag.take() {
+                    self.set_region(d.before);
+                }
+                if self.timeline.reordering.take().is_some() {
+                    self.try_out(self.history.project().clone());
+                }
+            }
+            return true;
+        }
         if self.review_key(event, tx) || self.canvas_key(event, tx) {
             return true;
         }
@@ -359,6 +392,7 @@ impl Studio {
         if self.engine.is_playing() {
             self.pause();
         } else {
+            self.timeline.browsing.set(false);
             self.engine.play_at(self.review.rate());
         }
     }
@@ -459,7 +493,10 @@ impl Studio {
         match self.history.edit(label, Author::You, edits) {
             Ok(true) => self.changed(),
             Ok(false) => {}
-            Err(error) => tracing::warn!(%error, label, "edit refused"),
+            Err(error) => {
+                self.review.notice = Some(format!("{label} · {error}"));
+                tracing::warn!(%error, label, "edit refused");
+            }
         }
     }
 
@@ -516,6 +553,10 @@ impl Studio {
                 .retain(|id| project.asset(id).is_some());
         }
         self.timeline.changed(project);
+        let end = project.duration;
+        if let Some(r) = self.timeline.region.clone().filter(|r| r.end > end) {
+            self.set_region((r.start < end).then_some(r.start..end));
+        }
         // The video may have become shorter.
         self.show_playhead(self.engine.frame());
         self.wait_if_headless(self.engine.frame());

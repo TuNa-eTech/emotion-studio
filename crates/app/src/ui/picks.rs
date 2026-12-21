@@ -74,12 +74,18 @@ pub fn sent(s: &Studio, request: &Request, width: f32, k: &Kit) -> Option<El> {
     }
     let marks = request.attachments.iter().filter_map(|a| match a {
         crate::request::Attachment::Mark(mark) => Some(super::review::chip(s, mark, None, k)),
+        crate::request::Attachment::Timeline(t) => Some(time_card(s, t, None, k)),
         _ => None,
     });
     let names = request
         .attachments
         .iter()
-        .filter(|a| !matches!(a, crate::request::Attachment::Mark(_)))
+        .filter(|a| {
+            !matches!(
+                a,
+                crate::request::Attachment::Mark(_) | crate::request::Attachment::Timeline(_)
+            )
+        })
         .map(|a| a.name())
         .collect::<Vec<_>>()
         .join(" · ");
@@ -164,4 +170,72 @@ pub fn names(request: &Request) -> Option<String> {
         1 => first.label.clone(),
         count => format!("{} +{}", first.label, count - 1),
     })
+}
+
+pub fn time_card(
+    s: &Studio,
+    t: &crate::timeline_refs::Reference,
+    index: Option<usize>,
+    k: &Kit,
+) -> El {
+    let status = t.status(s.history.project());
+    let label = match status {
+        Some(reason) => format!("{reason} · {}", t.label),
+        None => t.label.clone(),
+    };
+    let help = t.help();
+    let reference = t.clone();
+    let jump = k
+        .interactive(row())
+        .role("button")
+        .label(label.clone())
+        .help(help)
+        .h(26.)
+        .min_w(0.)
+        .grow(1.)
+        .center_y()
+        .px(7.)
+        .child(
+            text(label)
+                .font(k.ty.small)
+                .color(k.c.text_base)
+                .truncate()
+                .min_w(0.)
+                .grow(1.),
+        )
+        .on_press(move |s: &mut Studio| s.revisit(&reference));
+    let mut card = row()
+        .w_full()
+        .h(28.)
+        .radius(6.)
+        .fill(k.c.pressed)
+        .center_y()
+        .child(jump);
+    if let Some(i) = index {
+        card = card.key(format!("time-card-{i}"));
+        if status == Some("Changed") {
+            card = card.child(
+                IconButton::new(&icons::HISTORY)
+                    .variant(IconButtonVariant::Ghost)
+                    .side(22.)
+                    .help("Update to current clip times")
+                    .on_press(move |s: &mut Studio| s.refresh_time(i))
+                    .build(k)
+                    .key(format!("refresh-time-{i}")),
+            );
+        }
+        card = card.child(
+            IconButton::new(&icons::CLOSE)
+                .variant(IconButtonVariant::Ghost)
+                .side(22.)
+                .help("Remove time reference")
+                .on_press(move |s: &mut Studio| {
+                    s.chat.attachments.remove(i);
+                    s.save_chats();
+                })
+                .build(k)
+                .key(format!("detach-{i}")),
+        );
+    }
+    card
 }

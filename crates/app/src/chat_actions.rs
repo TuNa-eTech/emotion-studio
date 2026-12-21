@@ -41,6 +41,7 @@ impl Studio {
         }
         let mut request = self.request(words);
         request.attachments = std::mem::take(&mut self.chat.attachments);
+        request.prefer_attached_time();
         let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
         requests.push(request);
         self.send_message(Message(requests));
@@ -447,9 +448,13 @@ impl Studio {
         if !went_well
             && let Some(Item::You(message)) = chat.items.get(asked)
             && message.0.iter().any(|r| {
-                r.attachments
-                    .iter()
-                    .any(|a| matches!(a, crate::request::Attachment::Mark(_)))
+                r.attachments.iter().any(|a| {
+                    matches!(
+                        a,
+                        crate::request::Attachment::Mark(_)
+                            | crate::request::Attachment::Timeline(_)
+                    )
+                })
             })
         {
             self.chat.queue.push_front(message.clone());

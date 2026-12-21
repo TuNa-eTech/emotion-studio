@@ -67,6 +67,7 @@ pub struct Panels {
     pub chat_width: Option<f32>,
     pub media_width: Option<f32>,
     pub timeline_height: Option<f32>,
+    pub timeline_expanded: bool,
     /// When both side panels do not fit, chat stays open instead of media. Set to the panel the
     /// user opened last, so that opening one always works.
     pub prefers_chat: bool,
@@ -83,6 +84,7 @@ impl Default for Panels {
             chat_width: None,
             media_width: None,
             timeline_height: None,
+            timeline_expanded: false,
             prefers_chat: true,
         }
     }
@@ -111,7 +113,10 @@ impl Panels {
             Panel::Sidebar => {}
             Panel::Chat => self.chat_width = Some(size),
             Panel::Media => self.media_width = Some(size),
-            Panel::Timeline => self.timeline_height = Some(size),
+            Panel::Timeline => {
+                self.timeline_height = Some(size);
+                self.timeline_expanded = false;
+            }
         }
     }
 }
@@ -205,9 +210,27 @@ pub fn layout((width, height): (f32, f32), panels: &Panels) -> Layout {
     // Manual sizes can use the full range without persisting automatic changes.
     let room = content - 2.0 * GAP - PREVIEW_MIN;
     let body = (height - HEADER - GAP).max(0.0);
-    let tallest = (body - GAP - TOP_MIN).max(TIMELINE.min);
+    let tallest = (body - GAP - TOP_MIN).min(body * 0.57).max(TIMELINE.min);
     let timeline = if panels.timeline_open {
-        TIMELINE.size(panels.timeline_height, body).min(tallest)
+        if panels.timeline_expanded {
+            tallest
+        } else if let Some(height) = panels.timeline_height {
+            height.clamp(TIMELINE.min, tallest)
+        } else {
+            // Borrow up to eight points to avoid clipping the last track.
+            let want = TIMELINE.size(None, body);
+            let (bars, row) = if height <= 680. {
+                (68., 46.)
+            } else {
+                (76., 50.)
+            };
+            let whole = bars + ((want - bars) / row).ceil() * row + 2.;
+            if whole - want <= 8. {
+                whole.min(tallest)
+            } else {
+                want.min(tallest)
+            }
+        }
     } else {
         PANEL_HEAD
     };
@@ -299,6 +322,7 @@ mod tests {
                             chat_width: size,
                             media_width: size,
                             timeline_height: size,
+                            timeline_expanded: false,
                         };
                         let (w, h) = (width as f32, height as f32);
                         let l = layout((w, h), &panels);

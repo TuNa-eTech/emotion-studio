@@ -17,7 +17,34 @@ use serde::{Deserialize, Serialize};
 pub type Selection = IndexSet<String>;
 
 /// Height of a track.
-pub const TRACK: f32 = 56.0;
+pub const TRACK: f32 = 50.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Density {
+    #[default]
+    Standard,
+    Compact,
+    Tall,
+}
+
+impl Density {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Standard => Self::Compact,
+            Self::Compact => Self::Tall,
+            Self::Tall => Self::Standard,
+        }
+    }
+    pub fn points(self, short: bool) -> f32 {
+        match self {
+            Self::Compact => 36.,
+            Self::Tall => 72.,
+            Self::Standard if short => 46.,
+            Self::Standard => TRACK,
+        }
+    }
+}
+
 /// Points per frame, from hours on screen to single frames.
 pub const ZOOM: Range<f64> = 0.02..40.0;
 
@@ -32,12 +59,14 @@ const MARGIN: f32 = 24.0;
 pub enum Tool {
     Select,
     Cut,
+    Ink,
 }
 
 /// Switches the user sets, saved between runs.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Switches {
+    pub density: Density,
     pub snapping: bool,
     /// Trimming and deleting also move the clips behind.
     pub ripple: bool,
@@ -46,6 +75,7 @@ pub struct Switches {
 impl Default for Switches {
     fn default() -> Self {
         Self {
+            density: Density::Standard,
             snapping: true,
             ripple: false,
         }
@@ -65,6 +95,7 @@ pub struct Camera {
     pub size: [f32; 2],
     /// Where that area is in the window.
     pub origin: [f32; 2],
+    pub row: f32,
     end: u32,
     rows: usize,
 }
@@ -80,7 +111,7 @@ impl Camera {
 
     /// Top of a row, counted from the top.
     pub fn y(&self, row: usize) -> f32 {
-        row as f32 * TRACK - self.top
+        row as f32 * self.row - self.top
     }
 
     fn fit(&mut self, frames: Range<u32>) {
@@ -100,7 +131,7 @@ impl Camera {
         let width = f64::from(self.size[0]) / self.zoom;
         let last = (f64::from(self.end) - width / 2.0).max(0.0);
         self.left = self.left.clamp(0.0, last);
-        let height = (self.rows + 1) as f32 * TRACK;
+        let height = (self.rows + 1) as f32 * self.row;
         self.top = self.top.clamp(0.0, (height - self.size[1]).max(0.0));
     }
 }
@@ -112,10 +143,24 @@ pub enum Part {
     End,
 }
 
+/// First contiguous space with room for the requested source.
+pub fn next_gap(project: &Project, track: &str, mut at: u32, length: u32) -> u32 {
+    let mut ranges: Vec<_> = project.on_track(track).map(|c| c.start..c.end()).collect();
+    ranges.sort_unstable_by_key(|r| r.start);
+    for r in ranges {
+        if r.start >= at.saturating_add(length) {
+            break;
+        }
+        at = at.max(r.end);
+    }
+    at
+}
+
 /// Where something new would go.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Landing {
     pub spot: Spot,
+    pub warning: Option<&'static str>,
     pub start: u32,
     pub duration: u32,
     /// The frame an edge snapped to.
@@ -129,7 +174,7 @@ enum Grip {
         id: String,
         part: Part,
         /// A click, as opposed to a drag, leaves only this clip selected.
-        alone: bool,
+        alone: Option<Vec<String>>,
     },
     /// Empty space: draws a frame around clips, added to those selected before.
     Nothing { before: Selection },
@@ -137,6 +182,7 @@ enum Grip {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
+    original: Selection,
     grip: Grip,
     /// Where it started: frame, and points from the top of the first row.
     from: [f64; 2],
@@ -150,6 +196,28 @@ pub struct Drag {
 }
 
 impl Drag {
+    pub fn feedback(&self, c: Camera, p: &Project) -> Option<(f32, i64, bool)> {
+        let Grip::Clip { id, part, .. } = &self.grip else {
+            return None;
+        };
+        if !self.moved {
+            return None;
+        }
+        let clip = p.clip(id)?;
+        let x = ((self.to[0] - c.left) * c.zoom) as f32;
+        let Some(to) = self.placed.get(id) else {
+            return Some((x, 0, p.is_locked(&clip.track) || self.to != self.from));
+        };
+        let delta = if *part == Part::End {
+            i64::from(to.duration) - i64::from(clip.duration)
+        } else if *part == Part::Start {
+            i64::from(clip.duration) - i64::from(to.duration)
+        } else {
+            i64::from(to.start) - i64::from(clip.start)
+        };
+        Some((x, delta, false))
+    }
+
     /// The selection frame: frames across, points down.
     pub fn marquee(&self) -> Option<[Range<f64>; 2]> {
         let span = |axis: usize| {
@@ -161,7 +229,32 @@ impl Drag {
     }
 }
 
+pub struct RulerDrag {
+    pub before: Option<Range<u32>>,
+    pub at: u32,
+    pub part: Part,
+}
+
+impl RulerDrag {
+    pub fn range(&self, frame: u32, end: u32) -> Range<u32> {
+        let f = frame.min(end.saturating_sub(1));
+        match (&self.before, self.part) {
+            (Some(r), Part::Start) => f.min(r.end - 1)..r.end,
+            (Some(r), Part::End) => r.start..frame.clamp(r.start + 1, end),
+            _ => self.at.min(f)..self.at.max(f) + 1,
+        }
+    }
+}
+
 pub struct Timeline {
+    pub ink: Vec<crate::timeline_refs::Point>,
+    pub clipboard: Vec<Clip>,
+    pub copied_groups: Vec<Vec<String>>,
+    pub reordering: Option<(String, usize)>,
+    pub hover: Option<f32>,
+    pub ruler_drag: Option<RulerDrag>,
+    pub browsing: Cell<bool>,
+
     /// In a cell because only drawing knows the size.
     camera: Cell<Camera>,
     fps: u32,
@@ -182,7 +275,17 @@ pub struct Timeline {
 impl Timeline {
     pub fn new(fps: u32, switches: Switches) -> Self {
         Self {
-            camera: Cell::default(),
+            camera: Cell::new(Camera {
+                row: switches.density.points(false),
+                ..Camera::default()
+            }),
+            ink: Vec::new(),
+            clipboard: Vec::new(),
+            copied_groups: vec![],
+            reordering: None,
+            hover: None,
+            ruler_drag: None,
+            browsing: Cell::new(false),
             fps,
             playhead: 0,
             playhead_at: Live::new([0.0, 0.0]),
@@ -196,6 +299,15 @@ impl Timeline {
         }
     }
 
+    pub fn set_density(&self, short: bool) {
+        let row = self.switches.density.points(short);
+        if self.camera().row != row {
+            self.look(|c| {
+                c.top *= row / c.row;
+                c.row = row;
+            });
+        }
+    }
     // The camera
 
     pub fn camera(&self) -> Camera {
@@ -227,6 +339,9 @@ impl Timeline {
 
     /// Moves the content by points.
     pub fn pan(&self, dx: f32, dy: f32) {
+        if dx != 0. {
+            self.browsing.set(true);
+        }
         self.look(|c| {
             c.left -= f64::from(dx) / c.zoom;
             c.top -= dy;
@@ -254,7 +369,7 @@ impl Timeline {
 
     /// Zooms to the selected clips, or to everything when none is selected.
     pub fn zoom_to_selection(&self, project: &Project) {
-        match self.selection_span(project) {
+        match self.region.clone().or_else(|| self.selection_span(project)) {
             Some(span) => drop(self.look(|c| c.fit(span))),
             None => self.zoom_to_fit(),
         }
@@ -268,10 +383,19 @@ impl Timeline {
         if let Some(row) = rows.max() {
             self.look(|c| {
                 c.rows = project.tracks.len();
-                let (top, height) = (row as f32 * TRACK, c.size[1]);
-                c.top = c.top.min(top).max(top + TRACK - height);
+                let (top, height) = (row as f32 * c.row, c.size[1]);
+                c.top = c.top.min(top).max(top + c.row - height);
             });
         }
+    }
+
+    pub fn members(project: &Project, id: &str) -> Vec<String> {
+        project
+            .groups
+            .iter()
+            .find(|g| g.iter().any(|m| m == id))
+            .cloned()
+            .unwrap_or_else(|| vec![id.into()])
     }
 
     pub fn selection_span(&self, project: &Project) -> Option<Range<u32>> {
@@ -321,7 +445,7 @@ impl Timeline {
 
     /// The track at `y`, as its index in the project. Rows run the other way.
     pub fn track_at(&self, y: f32, project: &Project) -> Option<usize> {
-        let row = ((y + self.camera().top) / TRACK).floor();
+        let row = ((y + self.camera().top) / self.camera().row).floor();
         let rows = project.tracks.len();
         (row >= 0.0 && (row as usize) < rows).then(|| rows - 1 - row as usize)
     }
@@ -369,7 +493,11 @@ impl Timeline {
         }
         let at = camera.frame(x).max(0.0);
         let clips = project.clips.iter().flat_map(|c| [c.start, c.end()]);
-        let targets: Vec<u32> = [0, self.playhead].into_iter().chain(clips).collect();
+        let targets: Vec<u32> = [0, self.playhead]
+            .into_iter()
+            .chain(clips)
+            .chain(self.region.iter().flat_map(|r| [r.start, r.end]))
+            .collect();
         let snapped = match self.switches.snapping && !free {
             true => snap(&[0, length], &targets, at, SNAP / camera.zoom),
             false => None,
@@ -381,8 +509,21 @@ impl Timeline {
             Some(content) => project.spot(content, start..start.saturating_add(length)),
             None => Spot::New(project.tracks.len()),
         };
-        let track = track.filter(|t| !t.locked);
+        let warning = match track {
+            Some(t) if t.locked => Some("Locked · free track"),
+            Some(t)
+                if content.is_some()
+                    && project
+                        .on_track(&t.id)
+                        .any(|c| c.start < start.saturating_add(length) && start < c.end()) =>
+            {
+                Some("Occupied · free track")
+            }
+            _ => None,
+        };
+        let track = track.filter(|_| warning.is_none());
         Some(Landing {
+            warning,
             spot: track.map_or_else(room, |t| Spot::On(t.id.clone())),
             start,
             duration: length,
@@ -392,20 +533,24 @@ impl Timeline {
 
     /// Takes hold of what is at a point. `add` keeps the clips selected before.
     pub fn press(&mut self, x: f32, y: f32, add: bool, project: &Project) {
+        let original = self.selected.clone();
         let at = self.content_point(x, y);
         let grip = match self.clip_at(x, y, project) {
             Some((clip, part)) => {
                 let id = clip.id.clone();
-                let was = self.selected.contains(&id);
+                let group = Self::members(project, &id);
+                let was = group.iter().all(|i| self.selected.contains(i));
                 if add && was {
-                    self.selected.shift_remove(&id);
+                    for member in &group {
+                        self.selected.shift_remove(member);
+                    }
                 } else if !was {
                     if !add {
                         self.selected.clear();
                     }
-                    self.selected.insert(id.clone());
+                    self.selected.extend(group.clone());
                 }
-                let alone = !add;
+                let alone = (!add).then_some(group);
                 Grip::Clip { id, part, alone }
             }
             None => {
@@ -418,6 +563,7 @@ impl Timeline {
         };
         self.drag = Some(Drag {
             grip,
+            original,
             from: at,
             to: at,
             moved: false,
@@ -439,8 +585,11 @@ impl Timeline {
             Grip::Clip { id, part, .. } => (id.clone(), *part),
             Grip::Nothing { before } => {
                 self.selected = before.clone();
-                let framed = framed(drag, project);
-                return self.selected.extend(framed);
+                let framed = framed(drag, project, camera.row);
+                for id in framed {
+                    self.selected.extend(Self::members(project, &id));
+                }
+                return;
             }
         };
         if !self.selected.contains(&id) {
@@ -461,7 +610,7 @@ impl Timeline {
             Part::Body => Gesture::Move {
                 clips: self.selected.iter().cloned().collect(),
                 by,
-                up: rows_between(drag.to[1], drag.from[1], project.tracks.len()),
+                up: rows_between(drag.to[1], drag.from[1], project.tracks.len(), camera.row),
             },
         };
         let target = match snaps {
@@ -479,6 +628,15 @@ impl Timeline {
             false => None,
         };
         drag.placed = project.place(&gesture(target.map_or(by.round() as i64, |(by, _)| by)));
+        if part == Part::Body
+            && rows_between(drag.to[1], drag.from[1], project.tracks.len(), camera.row) != 0
+            && drag
+                .placed
+                .iter()
+                .any(|(id, to)| project.clip(id).is_some_and(|c| c.track == to.track))
+        {
+            drag.placed.clear();
+        }
         // The start of the video can stop a clip before it gets to the target.
         let reached = |at: &u32| {
             let mut placed = drag.placed.values();
@@ -493,9 +651,9 @@ impl Timeline {
             return ("", Vec::new());
         };
         let label = match &drag.grip {
-            Grip::Clip { id, alone, .. } if !drag.moved => {
-                if *alone {
-                    self.selected = [id.clone()].into();
+            Grip::Clip { alone, .. } if !drag.moved => {
+                if let Some(members) = alone {
+                    self.selected = members.iter().cloned().collect();
                 }
                 ""
             }
@@ -506,10 +664,8 @@ impl Timeline {
     }
 
     pub fn cancel_drag(&mut self) {
-        if let Some(drag) = self.drag.take()
-            && let Grip::Nothing { before } = drag.grip
-        {
-            self.selected = before;
+        if let Some(drag) = self.drag.take() {
+            self.selected = drag.original;
         }
     }
 
@@ -545,14 +701,14 @@ pub fn timecode(frame: u32, fps: u32) -> String {
 }
 
 /// Clips the selection frame touches.
-fn framed(drag: &Drag, project: &Project) -> Vec<String> {
+fn framed(drag: &Drag, project: &Project, height: f32) -> Vec<String> {
     let Some([frames, down]) = drag.marquee() else {
         return Vec::new();
     };
     let row = |track: &str| {
         let index = project.track_index(track)?;
-        let top = (project.tracks.len() - 1 - index) as f64 * f64::from(TRACK);
-        Some(top..top + f64::from(TRACK))
+        let top = (project.tracks.len() - 1 - index) as f64 * f64::from(height);
+        Some(top..top + f64::from(height))
     };
     let touches = |clip: &&Clip| {
         f64::from(clip.start) < frames.end
@@ -564,8 +720,8 @@ fn framed(drag: &Drag, project: &Project) -> Vec<String> {
 }
 
 /// How many tracks up it is from one height to another. Past the last row counts as the last.
-fn rows_between(to: f64, from: f64, rows: usize) -> i64 {
-    let row = |y: f64| ((y / f64::from(TRACK)).floor() as i64).clamp(0, rows.max(1) as i64 - 1);
+fn rows_between(to: f64, from: f64, rows: usize, height: f32) -> i64 {
+    let row = |y: f64| ((y / f64::from(height)).floor() as i64).clamp(0, rows.max(1) as i64 - 1);
     row(from) - row(to)
 }
 
@@ -626,6 +782,58 @@ mod tests {
         (timeline, project)
     }
 
+    #[test]
+    fn every_density_uses_the_same_geometry_for_drawing_hit_testing_and_marquee() {
+        let (mut t, p) = demo();
+        t.measure([0.; 2], [400., 84.], &p);
+        for density in [Density::Standard, Density::Compact, Density::Tall] {
+            t.switches.density = density;
+            t.set_density(false);
+            t.look(|c| c.top = c.row);
+            let y = t.camera().y(1) + 6.;
+            assert_eq!(t.clip_at(120., y, &p).unwrap().0.id, "title");
+            t.press(2., y, false, &p);
+            t.drag_to(115., y + 2., true, &p);
+            assert!(t.selected.contains("title"));
+            t.cancel_drag();
+            assert!(t.selected.is_empty());
+        }
+    }
+    #[test]
+    fn ruler_reverses_handles_clamp_and_end_excludes_the_next_frame() {
+        let mut drag = RulerDrag {
+            at: 75,
+            before: None,
+            part: Part::Body,
+        };
+        assert_eq!(drag.range(45, 300), 45..76);
+        assert_eq!(drag.range(75, 300), 75..76);
+        drag.before = Some(4..86);
+        drag.part = Part::End;
+        assert_eq!(drag.range(0, 300), 4..5);
+        assert_eq!(drag.range(305, 300), 4..300);
+        drag.part = Part::Start;
+        assert_eq!(drag.range(150, 300), 85..86);
+    }
+    #[test]
+    fn media_uses_first_long_enough_gap() {
+        let p = Project::demo();
+        assert_eq!(next_gap(&p, "titles", 145, 15), 145);
+        assert_eq!(next_gap(&p, "titles", 145, 16), 290);
+        assert_eq!(next_gap(&p, "titles", 5, 30), 290);
+    }
+    #[test]
+    fn move_to_locked_track_and_cancel_restore_the_document_and_selection() {
+        let (mut t, mut p) = demo();
+        p.tracks[3].locked = true;
+        t.press(130., TITLES, false, &p);
+        t.drag_to(170., 10., true, &p);
+        assert!(t.release().1.is_empty());
+        t.selected = ["subtitle".into()].into();
+        t.press(130., TITLES, false, &p);
+        t.cancel_drag();
+        assert!(t.selected.contains("subtitle"));
+    }
     const TITLES: f32 = TRACK + 10.0;
 
     fn drag(t: &mut Timeline, p: &Project, from: (f32, f32), to: (f32, f32)) -> Vec<Edit> {
@@ -758,7 +966,11 @@ mod tests {
         t.press(10.0, TITLES, false, &p);
         t.drag_to(60.0, TITLES, false, &p);
         t.cancel_drag();
-        assert!(t.selected.is_empty());
+        // Esc restores the selection from before the marquee began.
+        assert_eq!(
+            t.selected,
+            Selection::from(["counter".into(), "title".into()])
+        );
     }
 
     #[test]

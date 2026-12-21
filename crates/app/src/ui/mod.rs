@@ -20,6 +20,7 @@ mod settings;
 mod sidebar;
 mod stage;
 mod timeline;
+mod timeline_ink;
 mod toolbar;
 mod viewer;
 
@@ -108,7 +109,14 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         .h_full()
         .child(top)
         .child(handle(Panel::Timeline, l.timeline, &k))
-        .child(timeline::view(s, l.content, l.timeline, origin, &k));
+        .child(timeline::view(
+            s,
+            l.content,
+            l.timeline,
+            origin,
+            window.1 <= 680.,
+            &k,
+        ));
     body(s, cx, sidebar, content, &k)
         .children(media::held(s, &k))
         .children(over)
@@ -262,6 +270,12 @@ fn handle(panel: Panel, zone: Zone, k: &Kit) -> El {
                 _ => drag.dx,
             };
             match drag.phase {
+                Phase::Down if across && drag.clicks == 2 => {
+                    s.panels.timeline_height = None;
+                    s.panels.timeline_expanded = false;
+                    drag.data = -1.;
+                }
+                Phase::Move if drag.data < 0. => {}
                 Phase::Down => drag.data = zone.size,
                 Phase::Move => {
                     tx.instant();

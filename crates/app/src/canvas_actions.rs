@@ -64,6 +64,7 @@ impl Studio {
     pub fn pick_canvas(&mut self, x: f32, y: f32, add: bool) {
         self.press_canvas(x, y, add);
         self.canvas.release(&mut self.timeline.selected);
+        self.timeline.show_selected(self.history.project());
     }
 
     pub fn drag_canvas(&mut self, x: f32, y: f32, free: bool, even: bool) {
@@ -82,6 +83,7 @@ impl Studio {
             .canvas
             .edits(self.engine.frame(), self.history.project());
         let label = self.canvas.release(&mut self.timeline.selected);
+        self.timeline.show_selected(self.history.project());
         self.edit(label, edits);
     }
 

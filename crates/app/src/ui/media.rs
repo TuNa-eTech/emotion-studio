@@ -470,7 +470,19 @@ fn on_drag(s: &mut Studio, id: &str, drag: &mut Drag, tx: &mut Tx) {
         Phase::Move => {
             if drag.dx.abs().max(drag.dy.abs()) > CLICK || s.media.held.is_some() {
                 tx.instant();
-                s.drag_media(id, drag.window_point(), tx.mods().alt);
+                let [x, y] = drag.window_point();
+                let camera = s.timeline.camera();
+                let dx = x - camera.origin[0];
+                let dy = y - camera.origin[1];
+                if (0.0..camera.size[0]).contains(&dx) && (0.0..camera.size[1]).contains(&dy) {
+                    let speed = |n: f32, limit: f32| (16. - n).max(0.) - (n + 16. - limit).max(0.);
+                    let (sx, sy) = (speed(dx, camera.size[0]), speed(dy, camera.size[1]));
+                    if sx != 0. || sy != 0. {
+                        s.timeline.pan(sx, sy);
+                        tx.drag_repeat_after(std::time::Duration::from_millis(16));
+                    }
+                }
+                s.drag_media(id, [x, y], tx.mods().alt);
             }
         }
         Phase::Up if drag.cancelled() => s.cancel_media(),

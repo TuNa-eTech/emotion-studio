@@ -319,7 +319,8 @@ pub fn overlay(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
     let frame = s.timeline.playhead();
     if !r.hidden {
         for m in &s.chat.chats.now().marks {
-            if !m.applies(frame)
+            if m.timeline.is_some()
+                || !m.applies(frame)
                 || m.resolved && r.only_open
                 || m.size != s.history.project().size.pixels()
             {
@@ -342,6 +343,7 @@ pub fn overlay(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
             }
         }
         if let Some(m) = &r.active
+            && m.timeline.is_none()
             && m.size == s.history.project().size.pixels()
         {
             let [x, y] = scale(m.at, dims);
@@ -365,7 +367,7 @@ pub fn overlay(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
         for l in &sketch.note.lines {
             ink = draw(ink, l, dims);
         }
-        if sketch.note.label == "Comment" {
+        if sketch.note.timeline.is_none() && sketch.note.label == "Comment" {
             let [x, y] = scale(sketch.note.at, dims);
             ink = ink.rounded_rect([x - 6., y - 6., 12., 12.], 6., Color::srgb(COLORS[1]));
         }
@@ -594,7 +596,7 @@ fn editor(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> El {
         .filter(|v| v.contains(&mark.frame));
     let title = format!("#{} · {}", mark.number, timecode(mark.frame, mark.fps));
     let mut last = row().w_full().center_y().gap(3.);
-    if region.is_some() || mark.range.is_some() {
+    if !mark.has_path() && (region.is_some() || mark.range.is_some()) {
         let checked = mark.range.is_some();
         last = last.child(
             link(
@@ -604,6 +606,15 @@ fn editor(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> El {
                 move |s, tx| {
                     if let Some(n) = &mut s.review.sketch {
                         n.note.range = if checked { None } else { region.clone() };
+                        if n.note.timeline.is_some() {
+                            n.note.timeline = Some(crate::timeline_refs::Reference::capture(
+                                &s.projects.open,
+                                &n.doc,
+                                &Default::default(),
+                                n.note.range.clone(),
+                                n.note.frame,
+                            ));
+                        }
                         n.text.focused = true;
                         tx.focus("comment-body", false);
                     }
@@ -643,7 +654,7 @@ fn save_note(s: &mut Studio, tx: &mut Tx) {
     if let Some(sk) = &s.review.sketch {
         if sk.editing {
             s.save_revision();
-        } else if !sk.text.text.trim().is_empty() {
+        } else if !sk.text.text.trim().is_empty() || sk.note.has_path() {
             s.finish_mark(tx);
         }
     }

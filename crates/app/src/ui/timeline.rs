@@ -1,38 +1,38 @@
 //! The timeline: a ruler over the tracks, their names on the left. One area takes every press on
 //! the clips and asks `Timeline` what is there, so a drag survives the clip moving away.
 
+mod clips;
+mod ruler;
+mod tracks;
+use clips::{after_menu, draw_clip};
+use ruler::{playhead, ruler};
 use std::collections::BTreeMap;
+use tracks::headers;
 
 use emotion_project::{Clip, Project, Spot, Track};
 use rune::{
-    Color, Cursor, Drag, El, GesturePhase, Icon, Key, Phase, PointerEvent, PopupItem, PopupMenu,
-    Shape, TextStyle, Tx, col, el, row, text, text_input,
+    Cursor, Drag, El, GesturePhase, Phase, PointerEvent, PopupItem, PopupMenu, Shape, Tx, col, el,
+    row, text,
 };
-use rune_kit::{IconButton, IconButtonVariant, Kit};
+use rune_kit::Kit;
 
-use super::{card, icons, panel_head, toolbar};
+use super::{card, panel_head, toolbar};
 use crate::layout::{PANEL_HEAD, Panel, Zone};
-use crate::media::loudest;
-use crate::studio::Studio;
-use crate::theme::STAGE;
-use crate::timeline::{Camera, NARROWEST, TRACK, Tool, handle, timecode};
 
-const HEADER: f32 = 148.0;
+use crate::studio::Studio;
+
+use crate::timeline::{Camera, NARROWEST, Tool, timecode};
+
 /// Width of the sign over the timeline while an agent works.
 const SIGN: f32 = 280.0;
-const RULER: f32 = 28.0;
+
 /// Space above and below a clip in its track.
 const PAD: f32 = 4.0;
-/// Height of a clip's name band.
-const BAND: f32 = 16.0;
-const CLIP: f32 = TRACK - 2.0 * PAD;
-/// Width of a bar of a waveform with the space after it.
-const WAVE: f32 = 3.0;
 /// How far the pointer goes before a press becomes a drag.
 const CLICK: f32 = 3.0;
 
 /// `origin` is the panel's top left corner in the window.
-pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], k: &Kit) -> El {
+pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], short: bool, k: &Kit) -> El {
     let card = card("timeline-panel", k)
         .label("Timeline")
         .w(width)
@@ -48,35 +48,36 @@ pub fn view(s: &Studio, width: f32, zone: Zone, origin: [f32; 2], k: &Kit) -> El
         ));
     }
     let project = s.history.project();
-    let size = [
-        (width - HEADER).max(1.0),
-        (zone.size - PANEL_HEAD - RULER).max(1.0),
-    ];
-    let origin = [origin[0] + HEADER, origin[1] + PANEL_HEAD + RULER];
+    let header = if width < 960. { 132. } else { 148. };
+    let bar = if short { 28. } else { 32. };
+    let head = if short { 40. } else { PANEL_HEAD };
+    s.timeline.set_density(short);
+    let size = [(width - header).max(1.0), (zone.size - head - bar).max(1.0)];
+    let origin = [origin[0] + header, origin[1] + head + bar];
     let camera = s.timeline.measure(origin, size, project);
-    card.child(toolbar::view(s, width, k)).child(
+    card.child(toolbar::view(s, width, head, k)).child(
         row()
             .key("timeline")
             .w_full()
-            .h(size[1] + RULER)
+            .h(size[1] + bar)
             .border_sides([1.0, 0.0, 0.0, 0.0], k.c.border_weak)
-            .child(headers(s, project, camera, k))
+            .child(headers(s, project, camera, header, bar, k))
             .child(
                 col()
                     .key("time")
-                    .size(size[0], size[1] + RULER)
+                    .size(size[0], size[1] + bar)
                     .clip_soft(0.0)
-                    .child(ruler(s, camera, k))
+                    .child(ruler(s, camera, bar, k))
                     .child(lanes(s, project, camera, k))
-                    .child(playhead(s, size[1] + RULER, k)),
+                    .child(playhead(s, size[1], bar, k)),
             )
-            .children(s.chat.is_working().then(|| veil([width, size[1]], k))),
+            .children(s.chat.is_working().then(|| veil([width, size[1]], bar, k))),
     )
 }
 
 /// Keeps the tracks from being changed while an agent works on them. They can still be looked
 /// at: scrolled, zoomed and played.
-fn veil([width, height]: [f32; 2], k: &Kit) -> El {
+fn veil([width, height]: [f32; 2], bar: f32, k: &Kit) -> El {
     let sign = row()
         .absolute((width - SIGN) / 2.0, height - 44.0)
         .w(SIGN)
@@ -92,7 +93,7 @@ fn veil([width, height]: [f32; 2], k: &Kit) -> El {
         );
     el().key("veil")
         .role("status")
-        .absolute(0.0, RULER)
+        .absolute(0.0, bar)
         .size(width, height)
         .fill(k.c.bg_base.alpha(0.35))
         .on_background_press(|_: &mut Studio| {})
@@ -101,243 +102,11 @@ fn veil([width, height]: [f32; 2], k: &Kit) -> El {
         .child(sign)
 }
 
-// Track names
-
-fn headers(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
-    let rows = project.tracks.iter().rev().enumerate();
-    let names = rows.map(|(row, track)| header(s, track, camera.y(row), k));
-    let add = IconButton::new(&icons::PLUS)
-        .variant(IconButtonVariant::Ghost)
-        .side(28.0)
-        .help("Add track")
-        .on_press(Studio::add_track)
-        .build(k)
-        .key("add-track")
-        .absolute(10.0, camera.y(project.tracks.len()) + 8.0);
-    col()
-        .w(HEADER)
-        .h_full()
-        .border_sides([0.0, 1.0, 0.0, 0.0], k.c.border_weak)
-        .child(el().h(RULER))
-        .child(
-            el().key("headers")
-                .size(HEADER, camera.size[1])
-                .clip_soft(0.0)
-                .on_wheel(|s: &mut Studio, event, tx| {
-                    s.timeline.pan(0.0, event.dy);
-                    tx.instant();
-                    true
-                })
-                .children(names)
-                .child(add),
-        )
-}
-
-fn header(s: &Studio, track: &Track, y: f32, k: &Kit) -> El {
-    let id = &track.id;
-    let base = row()
-        .key(format!("track-{id}"))
-        .label(track.name.clone())
-        .absolute(0.0, y)
-        .size(HEADER, TRACK)
-        .pl(14.0)
-        .pr(6.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak);
-    if let Some((_, edit)) = s.timeline.renaming.as_ref().filter(|(r, _)| r == id) {
-        return base.child(
-            text_input(edit, k.ty.ui_compact)
-                .single_line()
-                .key("rename-track")
-                .label("Track name")
-                .grow(1.0)
-                .min_w(0.0)
-                .color(k.c.text_base)
-                .caret(k.c.text_base, k.selection())
-                .on_edit_opt(|s: &mut Studio| s.timeline.renaming.as_mut().map(|(_, e)| e))
-                .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_renaming_track())
-                .on_focus_change(|s: &mut Studio, focused, _: &mut Tx| {
-                    if !focused {
-                        s.finish_renaming_track();
-                    }
-                })
-                .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
-                    let cancel = event.key == Key::Escape;
-                    if cancel {
-                        s.timeline.renaming = None;
-                    }
-                    cancel
-                }),
-        );
-    }
-    let (eye, eye_help) = match track.hidden {
-        true => (&icons::EYE_OFF, "Show track"),
-        false => (&icons::EYE, "Hide track"),
-    };
-    let (sound, sound_help) = match track.muted {
-        true => (&icons::SILENT, "Unmute track"),
-        false => (&icons::SOUND, "Mute track"),
-    };
-    let lock = (&icons::LOCK, "Unlock track");
-    base.on_secondary_press({
-        let track = track.clone();
-        move |_: &mut Studio, press, tx: &mut Tx| track_menu(&track, press, tx)
-    })
-    .child(
-        text(track.name.clone())
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate()
-            .font(k.ty.ui_compact)
-            .color(if track.hidden {
-                k.c.text_muted
-            } else {
-                k.c.text_base
-            }),
-    )
-    .children(
-        track
-            .locked
-            .then(|| track_button(id, "lock", lock, |t| t.locked = false, k)),
-    )
-    .child(track_button(
-        id,
-        "hide",
-        (eye, eye_help),
-        |t| t.hidden ^= true,
-        k,
-    ))
-    .child(track_button(
-        id,
-        "mute",
-        (sound, sound_help),
-        |t| t.muted ^= true,
-        k,
-    ))
-}
-
-fn track_button(
-    id: &str,
-    name: &str,
-    (glyph, help): (&'static Icon, &'static str),
-    change: fn(&mut Track),
-    k: &Kit,
-) -> El {
-    let key = format!("{name}-{id}");
-    let id = id.to_owned();
-    IconButton::new(glyph)
-        .variant(IconButtonVariant::Ghost)
-        .side(24.0)
-        .help(help)
-        .on_press(move |s: &mut Studio| s.set_track(&id, help, change))
-        .build(k)
-        .key(key)
-}
-
-fn track_menu(track: &Track, at: rune::PointerPress, tx: &mut Tx) {
-    let locked = track.locked;
-    let lock = if locked { "Unlock" } else { "Lock" };
-    let menu = PopupMenu::new()
-        .item(PopupItem::new("rename", "Rename"))
-        .item(PopupItem::new("lock", lock))
-        .separator()
-        .item(PopupItem::new("add", "Add track"))
-        .item(PopupItem::new("remove", "Delete track and its clips").enabled(!locked));
-    let id = track.id.clone();
-    tx.popup_menu(menu, at, move |s: &mut Studio, picked, _| match picked {
-        Some("rename") => s.start_renaming_track(&id),
-        Some("lock") => {
-            let label = if locked { "Unlock track" } else { "Lock track" };
-            s.set_track(&id, label, |t| t.locked ^= true);
-        }
-        Some("add") => s.add_track(),
-        Some("remove") => s.remove_track(&id),
-        _ => {}
-    });
-}
-
-// The ruler
-
-fn ruler(s: &Studio, camera: Camera, k: &Kit) -> El {
-    let width = camera.size[0];
-    let ticks = s.timeline.ticks();
-    let fps = i64::from(s.history.project().fps);
-    let mut marks = Shape::new();
-    if let Some(region) = &s.timeline.region {
-        let (from, to) = (camera.x(region.start), camera.x(region.end));
-        let (from, to) = (from.clamp(-4.0, width + 4.0), to.clamp(-4.0, width + 4.0));
-        marks = marks
-            .rect([from, 0.0, to - from, RULER], k.c.icon_accent.alpha(0.18))
-            .rect([from, 0.0, 2.0, RULER], k.c.icon_accent)
-            .rect([to - 2.0, 0.0, 2.0, RULER], k.c.icon_accent);
-    }
-    for tick in &ticks {
-        let height = if tick.major { 10.0 } else { 5.0 };
-        let at = [tick.x.round(), RULER - height, 1.0, height];
-        marks = marks.rect(at, k.c.border_strong);
-    }
-    let labels = ticks.iter().filter(|t| t.major).map(|tick| {
-        let frame = u32::try_from(tick.frame).unwrap_or(0);
-        let mut label = timecode(frame, fps as u32);
-        if tick.frame % fps == 0 {
-            label.truncate(5);
-        }
-        text(label)
-            .key(format!("tick-{frame}"))
-            .absolute(tick.x + 4.0, 3.0)
-            .font(TextStyle::new(10.0, 400.0))
-            .color(k.c.text_muted)
-    });
-    el().key("ruler")
-        .label("Time ruler")
-        .size(width, RULER)
-        .clip_soft(0.0)
-        .shape(marks)
-        .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak)
-        .on_drag(|s: &mut Studio, drag: &mut Drag, tx: &mut Tx| {
-            let frame = s.timeline.camera().frame(drag.x).floor();
-            s.seek(frame as i64);
-            tx.instant();
-        })
-        .on_secondary_press_local(|s: &mut Studio, at: PointerEvent, tx: &mut Tx| {
-            s.seek(s.timeline.camera().frame(at.x).floor() as i64);
-            let marked = s.timeline.region.is_some();
-            let menu = PopupMenu::new()
-                .item(PopupItem::new("in", "Start loop here"))
-                .item(PopupItem::new("out", "End loop here"))
-                .separator()
-                .item(PopupItem::new("clear", "Clear loop").enabled(marked));
-            tx.popup_menu(
-                menu,
-                at.window(),
-                |s: &mut Studio, picked, _| match picked {
-                    Some("in") => s.mark_in(),
-                    Some("out") => s.mark_out(),
-                    Some("clear") => s.set_region(None),
-                    _ => {}
-                },
-            );
-        })
-        .on_wheel(wheel)
-        .on_magnify(magnify)
-        .children(labels)
-}
-
-fn playhead(s: &Studio, height: f32, k: &Kit) -> El {
-    let line = Shape::new()
-        .rect([5.0, 8.0, 1.0, height - 8.0], k.c.icon_accent)
-        .rounded_rect([0.0, 0.0, 11.0, 12.0], 4.0, k.c.icon_accent);
-    el().key("playhead")
-        .absolute(-5.0, 0.0)
-        .size(11.0, height)
-        .shape(line)
-        .live_offset(&s.timeline.playhead_at)
-}
-
 // The clips
 
 fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
     let [width, height] = camera.size;
+    s.pictures.strip.borrow_mut().begin();
     let rows = project.tracks.len();
     let drag = s.timeline.drag.as_ref();
     let placed = drag.map(|d| &d.placed);
@@ -351,8 +120,34 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
 
     let mut lines = Shape::new();
     for row in 0..rows {
-        let y = camera.y(row) + TRACK - 1.0;
+        let y = camera.y(row) + camera.row - 1.0;
         lines = lines.rect([0.0, y, width, 1.0], k.c.border_weak);
+    }
+    if let Some((_, to)) = &s.timeline.reordering
+        && *to < rows
+    {
+        lines = lines.rect(
+            [0., camera.y(rows - 1 - to), width, camera.row],
+            k.c.icon_accent.alpha(0.25),
+        );
+    }
+    if let Some(placed) = placed {
+        for clip in &project.clips {
+            if placed.contains_key(&clip.id)
+                && let Some((row, _)) = tracks.get(clip.track.as_str())
+            {
+                lines = lines.rounded_rect(
+                    [
+                        camera.x(clip.start),
+                        camera.y(*row) + PAD,
+                        camera.x(clip.end()) - camera.x(clip.start),
+                        camera.row - 2. * PAD,
+                    ],
+                    4.,
+                    k.c.icon_accent.alpha(0.22),
+                );
+            }
+        }
     }
     // The video ends with its last clip.
     let end = camera.x(project.duration).clamp(0.0, width);
@@ -369,7 +164,10 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
         let length = camera.x(start + duration) - left;
         // A line of background between clips that touch.
         let length = (length - 1.0).max(NARROWEST);
-        let seen = left < width && left + length > 0.0 && top < height && top + CLIP > 0.0;
+        let seen = left < width
+            && left + length > 0.0
+            && top < height
+            && top + (camera.row - 2. * PAD) > 0.0;
         seen.then(|| draw_clip(s, clip, track, [left, top, length], from, camera, k))
     };
     // What is dragged is drawn over everything else.
@@ -395,9 +193,10 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
     });
     let cursor = match s.timeline.tool {
         Tool::Select => Cursor::Default,
-        Tool::Cut => Cursor::Crosshair,
+        Tool::Cut | Tool::Ink => Cursor::Crosshair,
     };
-    el().key("lanes")
+    let view = el()
+        .key("lanes")
         .label("Clips")
         .size(width, height)
         .clip_soft(0.0)
@@ -407,23 +206,36 @@ fn lanes(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> El {
         .on_secondary_press_local(clip_menu)
         .on_wheel(wheel)
         .on_magnify(magnify)
+        .children(project.clips.is_empty().then(|| {
+            text("Drop media here to start editing")
+                .absolute(12., 12.)
+                .font(k.ty.small)
+                .color(k.c.text_muted)
+        }))
         .children(resting)
         .children(dragged)
         .children(snapped)
         .children(marquee)
-        .children(landing(s, project, camera, k))
+        .children(super::timeline_ink::overlay(s, camera, k))
+        .children(feedback(s, camera, k))
+        .children(landing(s, project, camera, k));
+    s.pictures
+        .strip
+        .borrow_mut()
+        .submit(project, &s.media.files);
+    view
 }
 
 /// Where the tile or the files being dragged would go.
 fn landing(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> Option<El> {
     let landing = s.media.landing.as_ref()?;
     let x = camera.x(landing.start);
-    let width = (camera.x(landing.start + landing.duration) - x).max(3.0);
+    let width = (camera.x(landing.start.saturating_add(landing.duration)) - x).max(3.0);
     let rows = project.tracks.len();
     let (y, height) = match &landing.spot {
         Spot::On(track) => {
             let index = project.tracks.iter().position(|t| t.id == *track)?;
-            (camera.y(rows - 1 - index) + PAD, CLIP)
+            (camera.y(rows - 1 - index) + PAD, camera.row - 2. * PAD)
         }
         // Between two tracks, where the new one comes.
         Spot::New(at) => (camera.y(rows - at.min(&rows)) - 3.0, 6.0),
@@ -443,143 +255,11 @@ fn landing(s: &Studio, project: &Project, camera: Camera, k: &Kit) -> Option<El>
     )
 }
 
-fn draw_clip(
-    s: &Studio,
-    clip: &Clip,
-    track: &Track,
-    [left, top, width]: [f32; 3],
-    from: u32,
-    camera: Camera,
-    k: &Kit,
-) -> El {
-    let key = clip.id.as_str();
-    let lane = camera.size[0];
-    // Below the band, in the shape of the video.
-    let [across, down] = s.history.project().size.pixels().map(|side| side as f32);
-    let picture_width = (CLIP - BAND) * across / down;
-    // Only the pictures in view: a long clip zoomed in would have hundreds.
-    let first = (-left / picture_width).floor().max(0.0) as usize;
-    let last = ((lane - left).min(width) / picture_width).ceil().max(0.0) as usize;
-    let strip = s.pictures.get(key).map(|picture| {
-        (first..last).map(move |i| {
-            el().key(format!("{key}-{i}"))
-                .absolute(i as f32 * picture_width, BAND)
-                .size(picture_width, CLIP - BAND)
-                .pixels(picture)
-        })
-    });
-    let mut drawn = el()
-        .key(key)
-        .label(clip.label.clone())
-        .absolute(left, top)
-        .size(width, CLIP)
-        .radius(8.0_f32.min(width / 2.0))
-        .clip_rounded(8.0_f32.min(width / 2.0))
-        .fill(STAGE)
-        .children(strip.into_iter().flatten())
-        .children(sound(s, clip, track, [left, width], from, camera));
-    if width > 28.0 {
-        // The name stays in view while the clip is scrolled past the left edge. The clip cuts it
-        // off: `truncate` would lay the text out again at every zoom step.
-        let inset = (-left).max(0.0) + 8.0;
-        drawn = drawn.child(
-            text(clip.label.clone())
-                .key(format!("{key}-name"))
-                .absolute(inset, 1.0)
-                .font(TextStyle::new(10.0, 600.0))
-                .color(Color::WHITE),
-        );
-    }
-    if track.hidden {
-        // A cover, as clips that let each other through are hard to read.
-        let cover = el().absolute(0.0, 0.0).size(width, CLIP);
-        drawn = drawn.child(cover.fill(k.c.bg_base.alpha(0.6)));
-    }
-    // The thin line keeps clips that overlap apart.
-    drawn = match s.timeline.selected.contains(key) {
-        true => drawn.border(2.0, k.c.icon_accent),
-        false => drawn.border(1.0, Color::WHITE.alpha(0.2)),
-    };
-    if s.timeline.tool == Tool::Select && !track.locked {
-        let grip = handle(width);
-        let edge = |x: f32| {
-            el().absolute(x, 0.0)
-                .size(grip, CLIP)
-                .cursor(Cursor::ResizeEw)
-        };
-        drawn = drawn.child(edge(0.0)).child(edge(width - grip));
-    }
-    drawn
-}
-
-/// The waveform of what a clip plays, and its fades. Only what is in view.
-fn sound(
-    s: &Studio,
-    clip: &Clip,
-    track: &Track,
-    [left, width]: [f32; 2],
-    from: u32,
-    camera: Camera,
-) -> Option<El> {
-    // While a slider moves, the clip is as it would become.
-    let clip = s
-        .mixing_draft
-        .as_ref()
-        .filter(|c| c.id == clip.id)
-        .unwrap_or(clip);
-    let (first, last) = ((-left).max(0.0), width.min(camera.size[0] - left));
-    let mut shape = Shape::new();
-    let mut empty = true;
-    let peaks = clip.content.asset().and_then(|a| s.media.peaks(a));
-    if let Some((peaks, volume)) = peaks.zip(clip.content.volume()) {
-        // Under the pictures of a video, the whole height of a sound.
-        let height = match clip.content.is_drawn() {
-            true => 12.0,
-            false => CLIP - BAND - 4.0,
-        };
-        let floor = CLIP - 2.0;
-        if clip.content.is_drawn() {
-            let behind = [first, floor - height - 1.0, last - first, height + 3.0];
-            shape = shape.rect(behind, Color::BLACK.alpha(0.55));
-        }
-        let color = match track.muted || volume == 0.0 {
-            true => Color::WHITE.alpha(0.25),
-            false => icons::wave(),
-        };
-        let fps = f64::from(s.history.project().fps);
-        let second = |x: f32| (f64::from(from) + f64::from(x) / camera.zoom) / fps;
-        // Bars stay on the same part of the file as the clip scrolls.
-        let mut x = (first / WAVE).floor() * WAVE;
-        while x < last {
-            // The root lets quiet parts be seen next to loud ones.
-            let loud = loudest(peaks, second(x), second(x + WAVE)) * volume.max(0.05);
-            let tall = (loud.min(1.0).sqrt() * height).max(1.0);
-            shape = shape.rect([x, floor - tall, WAVE - 1.0, tall], color);
-            x += WAVE;
-        }
-        empty = false;
-    }
-    let [fade_in, fade_out] = clip.fade.map(|f| (f64::from(f) * camera.zoom) as f32);
-    for (edge, inner, fade) in [
-        (0.0, fade_in.min(width), fade_in),
-        (width, (width - fade_out).max(0.0), fade_out),
-    ] {
-        if fade > 0.0 {
-            let corner = [[edge, BAND], [inner, BAND], [edge, CLIP]];
-            shape = shape.fill(corner, Color::BLACK.alpha(0.5));
-            empty = false;
-        }
-    }
-    let drawn = el()
-        .key(format!("{}-sound", clip.id))
-        .absolute(0.0, 0.0)
-        .size(width, CLIP)
-        .shape(shape);
-    (!empty).then_some(drawn)
-}
-
 fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
     tx.instant();
+    if s.timeline.tool == Tool::Ink {
+        return super::timeline_ink::drag(s, drag, tx);
+    }
     let project = s.history.project().clone();
     match drag.phase {
         Phase::Down if s.timeline.tool == Tool::Cut => {
@@ -591,7 +271,8 @@ fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
         }
         Phase::Down => {
             let mods = drag.press_mods();
-            let add = mods.cmd || mods.shift;
+            s.pause();
+            let add = mods.cmd || mods.shift || mods.ctrl;
             s.timeline.press(drag.x, drag.y, add, &project);
         }
         Phase::Move => {
@@ -602,8 +283,10 @@ fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
             // From here on it is a drag, even back at the start.
             drag.data = 1.0;
             let past = drag.x.min(0.0) + (drag.x - s.timeline.camera().size[0]).max(0.0);
-            if past != 0.0 {
-                s.timeline.pan(-past.clamp(-60.0, 60.0) / 4.0, 0.0);
+            let down = drag.y.min(0.) + (drag.y - s.timeline.camera().size[1]).max(0.);
+            if past != 0.0 || down != 0. {
+                s.timeline
+                    .pan(-past.clamp(-60.0, 60.0) / 4.0, -down.clamp(-60., 60.) / 4.);
                 tx.drag_repeat_after(std::time::Duration::from_millis(16));
             }
             let free = tx.mods().alt;
@@ -626,21 +309,50 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
         };
         let track = project.tracks[track].clone();
         let can = !track.locked && project.closing_gap(&track.id, frame).is_some();
-        let menu = PopupMenu::new().item(PopupItem::new("gap", "Close gap").enabled(can));
-        return tx.popup_menu(menu, at.window(), move |s: &mut Studio, picked, _| {
-            if picked.is_some() {
-                s.close_gap(&track.id, frame);
-            }
-        });
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("gap", "Close gap").enabled(can))
+            .item(
+                PopupItem::new("paste", "Paste at playhead")
+                    .enabled(!s.timeline.clipboard.is_empty()),
+            )
+            .item(PopupItem::new("chat", "Add to chat"));
+        return tx.popup_menu(
+            menu,
+            at.window(),
+            move |s: &mut Studio, picked, tx| match picked {
+                Some("gap") => s.close_gap(&track.id, frame),
+                Some("paste") => s.paste_clips(),
+                Some("chat") => s.attach_time(tx),
+                _ => {}
+            },
+        );
     };
     if !s.timeline.selected.contains(&clip.id) {
-        s.timeline.selected = [clip.id.clone()].into();
+        s.timeline.selected = crate::timeline::Timeline::members(&project, &clip.id)
+            .into_iter()
+            .collect();
     }
     let playhead = s.timeline.playhead();
     let mut selected = s.timeline.selected_clips(&project);
     let cuts = selected.any(|c| c.start < playhead && playhead < c.end());
     let open = !project.is_locked(&clip.track);
+    let id = clip.id.clone();
+    let grouped = project.groups.iter().any(|g| g.contains(&id));
     let menu = PopupMenu::new()
+        .item(PopupItem::new("chat", "Add to chat"))
+        .item(PopupItem::new("note", "Comment on time"))
+        .item(PopupItem::new("loop", "Loop clip"))
+        .item(PopupItem::new("after", "Add media after clip…").enabled(open))
+        .separator()
+        .item(PopupItem::new("copy", "Copy   ⌘C"))
+        .item(PopupItem::new("cut", "Cut   ⌘X").enabled(open))
+        .item(
+            PopupItem::new("paste", "Paste at playhead   ⌘V")
+                .enabled(!s.timeline.clipboard.is_empty()),
+        )
+        .item(PopupItem::new("group", "Group   ⌘G").enabled(open && s.timeline.selected.len() > 1))
+        .item(PopupItem::new("ungroup", "Ungroup   ⇧⌘G").enabled(open && grouped))
+        .separator()
         .item(PopupItem::new("split", "Split at playhead").enabled(open && cuts))
         .item(PopupItem::new("duplicate", "Duplicate").enabled(open))
         .item(PopupItem::new("zoom", "Zoom to selection"))
@@ -650,7 +362,22 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
     tx.popup_menu(
         menu,
         at.window(),
-        |s: &mut Studio, picked, _| match picked {
+        move |s: &mut Studio, picked, tx| match picked {
+            Some("chat") => s.attach_time(tx),
+            Some("note") => s.comment_time(tx),
+            Some("after") => after_menu(s, &id, tx),
+            Some("loop") => {
+                if let Some(c) = s.history.project().clip(&id) {
+                    let start = c.start;
+                    s.set_region(Some(start..c.end()));
+                    s.seek(start.into());
+                }
+            }
+            Some("copy") => s.copy_clips(false),
+            Some("cut") => s.copy_clips(true),
+            Some("paste") => s.paste_clips(),
+            Some("group") => s.group(true),
+            Some("ungroup") => s.group(false),
             Some("split") => s.split_at_playhead(),
             Some("duplicate") => s.duplicate_selected(),
             Some("zoom") => s.timeline.zoom_to_selection(s.history.project()),
@@ -681,4 +408,59 @@ fn magnify(s: &mut Studio, event: rune::MagnifyEvent, tx: &mut Tx) -> bool {
         tx.instant();
     }
     true
+}
+
+fn feedback(s: &Studio, c: Camera, k: &Kit) -> Option<El> {
+    let p = s.history.project();
+    let (x, message) = if let Some(d) = s.timeline.drag.as_ref() {
+        let (x, delta, blocked) = d.feedback(c, p)?;
+        let locked = s
+            .timeline
+            .selected_clips(p)
+            .filter(|clip| p.is_locked(&clip.track))
+            .count();
+        let suffix = if locked > 0 {
+            format!(" · {locked} locked")
+        } else {
+            String::new()
+        };
+        let msg = if blocked && locked > 0 {
+            format!("{locked} locked · cannot move")
+        } else if blocked {
+            "Blocked · check tracks".into()
+        } else {
+            format!("{delta:+}f{suffix}")
+        };
+        (x, msg)
+    } else if let Some(l) = s.media.landing.as_ref() {
+        (
+            c.x(l.start),
+            format!(
+                "{} · {} {}",
+                timecode(l.start, p.fps),
+                if l.duration == 0 {
+                    "Import".into()
+                } else {
+                    format!("{}f", l.duration)
+                },
+                l.warning.unwrap_or_default()
+            ),
+        )
+    } else {
+        let x = s.timeline.hover?;
+        let frame = (c.frame(x).floor() as u32).min(p.duration - 1);
+        (x, timecode(frame, p.fps))
+    };
+    Some(
+        row()
+            .key("timeline-hint")
+            .absolute((x + 9.).clamp(0., (c.size[0] - 252.).max(0.)), 5.)
+            .h(22.)
+            .center_y()
+            .px(6.)
+            .radius(5.)
+            .fill(k.c.bg_base)
+            .border(1., k.c.border_base)
+            .child(text(message).font(k.ty.small).color(k.c.text_base)),
+    )
 }

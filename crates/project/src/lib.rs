@@ -38,6 +38,9 @@ pub struct Project {
     /// Bottom to top: later tracks draw over earlier ones.
     pub tracks: Vec<Track>,
     pub clips: Vec<Clip>,
+    /// Disjoint sets of clip IDs selected and moved together. Older projects have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub groups: Vec<Vec<String>>,
     #[serde(default)]
     pub assets: Vec<Asset>,
     #[serde(default)]
@@ -145,6 +148,10 @@ pub enum Content {
 /// Why a document cannot be used.
 #[derive(Debug, PartialEq, thiserror::Error)]
 pub enum DocumentError {
+    #[error(
+        "a group needs at least two existing clips and every clip may belong to just one group"
+    )]
+    InvalidGroup,
     #[error("version {0} is newer than this app, which reads up to {VERSION}")]
     Newer(u32),
     #[error("fps and duration must be at least 1")]
@@ -179,6 +186,7 @@ impl Project {
                 ..Track::default()
             }],
             clips: Vec::new(),
+            groups: vec![],
             assets: Vec::new(),
             folders: MediaFolders::default(),
         }
@@ -231,6 +239,14 @@ impl Project {
             if clip.duration == 0 || clip.start.checked_add(clip.duration).is_none() {
                 return Err(DocumentError::ClipTimes(clip.id.clone()));
             }
+        }
+        let mut grouped = HashSet::new();
+        if self.groups.iter().any(|g| {
+            g.len() < 2
+                || g.iter()
+                    .any(|id| !clips.contains(id.as_str()) || !grouped.insert(id))
+        }) {
+            return Err(DocumentError::InvalidGroup);
         }
         Ok(())
     }

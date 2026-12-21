@@ -122,6 +122,7 @@ impl Project {
         }));
 
         Project {
+            groups: vec![],
             version: VERSION,
             title: "Demo".into(),
             size: Size::Landscape,
