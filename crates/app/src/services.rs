@@ -18,7 +18,7 @@ fn client() -> ureq::Agent {
         .into()
 }
 const NO_KEY: &str =
-    "Cannot read the key. Remove any damaged key in Voice & API keys, then reconnect.";
+    "Cannot read the key. Remove any damaged key in Voice & Audio, then reconnect.";
 const REJECTED: &str = "Key rejected or missing permission.";
 pub fn key_error(error: &str) -> bool {
     matches!(error, NO_KEY | REJECTED)

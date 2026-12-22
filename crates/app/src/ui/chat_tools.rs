@@ -60,14 +60,14 @@ pub fn start(k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            small("Message your agent or use local editing tools.", k)
+            small("Describe the edit. Your agent chooses the tools.", k)
                 .wrap()
                 .align(rune::Align::Center)
                 .pb(4.),
         );
     for (sign, label) in [
         ('@', "Reference a clip or file"),
-        ('#', "Choose editing tools"),
+        ('#', "Suggest a tool to your agent"),
         ('/', "Run a workflow"),
     ] {
         list = list.child(
@@ -253,8 +253,10 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
     let list = m.rows.into_iter().enumerate().map(|(i, item)| {
         let selected = i == marked;
         let ico = match &item.action {
-            Action::Tool(op) => tool_icon(*op),
-            Action::Generate(_) => &icons::SPARKLE,
+            Action::Tool(op) | Action::AgentTool(crate::request::AgentTool::Edit(op)) => {
+                tool_icon(*op)
+            }
+            Action::AgentTool(_) => &icons::SPARKLE,
             Action::Clips(_) => &icons::DEMO,
             Action::Asset(_) => &icons::MEDIA,
             Action::Note(_) => &icons::CHAT,
@@ -552,7 +554,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     if let Some(m) = &local.outgoing {
         let agent = s.chat.choice.agent.name();
         let mut review = scroll().child(detail(
-            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges."),
+            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate paid audio and add it to the timeline without another prompt."),
             k,
         ));
         let trust = s.projects.trust_key.is_some() && !s.project_trusted();
@@ -590,7 +592,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     }
     if local.help {
         return Some(section("Chat shortcuts",k)
-        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Pick a tool. Open its chip to set parameters. Arrows reorder the steps.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
+        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Suggest a tool to your agent. Leave it out for automatic selection.","+   Choose Tools to build manual steps.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
         .child(action("Back to chat","dismiss-help",k,|s,t|{s.chat.local.help=false;t.focus("composer",false)})));
     }
     if local.background {
@@ -746,15 +748,146 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         .child(buttons),
     )
 }
+// Generated clips place themselves. Only explicit drafts and uploads need
+// consent here, where the person can see what the agent is about to send.
+fn audio_notice(s: &Studio, k: &Kit) -> Option<El> {
+    use emotion_ai_runtime::State;
+    let data = s.ai.data()?;
+    let project = s.projects.trust_key.as_ref()?;
+    let jobs = || data.jobs.iter().rev().filter(|j| &j.project == project);
+    let plan =
+        s.ai.focus_plan
+            .or_else(|| jobs().find(|j| j.state == State::Review).map(|j| j.plan))?;
+    let batch = || jobs().filter(|j| j.plan == plan);
+    let j = batch()
+        .rev()
+        .find(|j| j.state == State::Review)
+        .or_else(|| batch().find(|j| j.active()))
+        .or_else(|| batch().find(|j| !j.reason.is_empty()))
+        .or_else(|| batch().next())?;
+    let id = j.id;
+    let req = &j.request;
+    let mut body = col().w_full().min_w(0.).gap(4.);
+    let mut actions = row().w_full().center_y().gap(4.);
+    if j.state == State::Review {
+        let account = data
+            .config
+            .account(j.connection())
+            .map_or("Disconnected", |a| a.label.as_str());
+        body = body.child(
+            small(
+                format!(
+                    "{} · {} · {} · {} · {} · May incur charges",
+                    req.capability.title(),
+                    req.target.provider,
+                    account,
+                    req.target.model,
+                    req.estimate()
+                ),
+                k,
+            )
+            .wrap()
+            .wrap_anywhere(),
+        );
+        if !j.source.is_empty() {
+            body = body.child(
+                small(format!("Upload full recording · {}", j.source), k)
+                    .wrap_anywhere()
+                    .wrap(),
+            );
+        }
+        if !req.input.text.is_empty() {
+            body = body.child(
+                small(format!("{} {}", req.input.voice, req.input.text), k)
+                    .wrap()
+                    .wrap_anywhere(),
+            );
+        }
+        for line in &req.input.turns {
+            body = body.child(
+                small(format!("{} · {}", line.voice, line.text), k)
+                    .wrap()
+                    .wrap_anywhere(),
+            );
+        }
+        actions = actions.child(
+            key("Allow once", "ai-approve", k, move |s, _| {
+                if !s.projects.verify_trust_folder() {
+                    return;
+                }
+                let result = s
+                    .ai_project()
+                    .and_then(|p| s.ai.change(|d| d.approve(&p, plan, Some(id))));
+                s.chat.local.notice = result.err();
+                s.ai.focus_plan = Some(plan);
+            })
+            .disabled(rune::is_headless()),
+        );
+        if !req.fresh
+            && let Some(prev) = jobs().find(|old| {
+                old.fingerprint == j.fingerprint
+                    && old.state == State::Ready
+                    && old
+                        .output
+                        .as_ref()
+                        .is_some_and(|o| o.file.is_empty() || s.ai.output_path(o).is_ok())
+            })
+        {
+            let old = prev.id;
+            actions = actions.child(key("Reuse", "ai-reuse", k, move |s, _| {
+                s.chat.local.notice = s.ai_project().and_then(|p| s.ai.reuse(&p, id, old)).err();
+                s.ai.focus_plan = Some(plan);
+            }));
+        }
+    } else {
+        let label = if s.ai.placing(plan) {
+            format!(
+                "Audio · {} of {} ready · Auto-add to timeline",
+                batch().filter(|j| j.state == State::Ready).count(),
+                batch().count()
+            )
+        } else {
+            format!("{} · {:?} {}", req.capability.title(), j.state, j.reason)
+        };
+        body = body.child(small(label, k).wrap().wrap_anywhere());
+        if !s.ai.placing(plan)
+            && !batch().any(|j| j.active())
+            && batch().any(|j| {
+                j.output
+                    .as_ref()
+                    .is_some_and(|o| !o.file.is_empty() || !o.captions.is_empty())
+            })
+        {
+            actions = actions.child(key("Add to timeline", "ai-apply", k, move |s, _| {
+                match s.use_ai(plan, true) {
+                    Ok(()) => s.ai.focus_plan = None,
+                    Err(e) => s.chat.local.notice = Some(e),
+                }
+            }));
+        }
+        actions = actions.child(rune::el().grow(1.)).child(glyph(
+            &icons::CLOSE,
+            "dismiss-ai-plan".into(),
+            "Dismiss",
+            k,
+            |s, _| s.ai.focus_plan = None,
+        ));
+    }
+    if matches!(j.state, State::Review | State::Queued) {
+        actions = actions.child(key("Cancel", "ai-cancel", k, move |s, _| {
+            s.chat.local.notice = s
+                .ai_project()
+                .and_then(|p| s.ai.change(|d| d.cancel(&p, id)))
+                .err();
+        }));
+    }
+    Some(body.child(actions))
+}
+
 pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
     let local = &s.chat.local;
     let pending = &s.chat.chats.now().pending;
-    let ai = s.ai.data().and_then(|d| {
-        d.jobs.iter().rev().find(|j| {
-            Some(&j.project) == s.projects.trust_key.as_ref()
-                && (j.state == emotion_ai_runtime::State::Review || Some(j.plan) == s.ai.focus_plan)
-        })
-    });
+    let ai = audio_notice(s, k);
     if ai.is_none() && pending.is_empty() && local.notice.is_none() && local.last_result.is_none() {
         return None;
     }
@@ -767,32 +900,8 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
         .max_h(99.)
         .shrink()
         .scroll(ScrollSpec::default());
-    if let Some(job) = ai {
-        let plan = job.plan;
-        list = list.child(
-            row()
-                .w_full()
-                .center_y()
-                .child(key(
-                    &format!("AI plan {plan} · {:?}  →", job.state),
-                    "ai-review",
-                    k,
-                    move |s, t| {
-                        s.ai.focus_plan = Some(plan);
-                        s.ai_settings(2, t)
-                    },
-                ))
-                .child(rune::el().grow(1.))
-                .children((job.state != emotion_ai_runtime::State::Review).then(|| {
-                    glyph(
-                        &icons::CLOSE,
-                        "dismiss-ai-plan".into(),
-                        "Dismiss",
-                        k,
-                        |s, _| s.ai.focus_plan = None,
-                    )
-                })),
-        );
+    if let Some(notice) = ai {
+        list = list.child(notice);
     }
     if let Some(t) = &local.notice {
         list = list.child(
@@ -1009,6 +1118,13 @@ pub(super) fn pinned(s: &Studio, pin: &crate::request::Attachment, i: usize, k: 
             id.clone(),
         ),
         Attachment::Project { id, .. } => ("Project", id.clone()),
+        Attachment::Tool(tool) => {
+            return small(format!("#{} · Agent", tool.name()), k)
+                .color(k.c.icon_accent)
+                .grow(1.)
+                .min_w(0.)
+                .truncate_middle();
+        }
         _ => return small(pin.name(), k).grow(1.).min_w(0.).truncate_middle(),
     };
     let title = format!("{kind} · {}", pin.name());

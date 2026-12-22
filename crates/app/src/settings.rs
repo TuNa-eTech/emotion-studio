@@ -16,14 +16,14 @@ pub enum Section {
     Shortcuts,
     Agents,
     Models,
+    #[serde(alias = "Providers")]
     Voice,
-    Providers,
     About,
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 10] = [
-        General, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, Providers, About,
+    pub const ALL: [Self; 9] = [
+        General, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, About,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -34,8 +34,7 @@ impl Section {
             Shortcuts => "Shortcuts",
             Agents => "Chat agents",
             Models => "Local models",
-            Voice => "Voice & API keys",
-            Providers => "AI Providers",
+            Voice => "Voice & Audio",
             About => "About",
         }
     }
@@ -48,8 +47,7 @@ impl Section {
             Shortcuts => "Search by action or key combination.",
             Agents => "Manage project trust and check your command-line agents.",
             Models => "Run captions, edit suggestions and image cutouts on this Mac.",
-            Voice => "Choose a voice and test how it sounds before using it in Chat.",
-            Providers => "Connect accounts, generate media and review agent requests.",
+            Voice => "Connect ElevenLabs or Gemini to create audio in Chat.",
             About => "Emotion Studio for macOS",
         }
     }
@@ -126,16 +124,20 @@ pub const ITEMS: &[Item] = &[
     Item(Voice, "Voice preview", "elevenlabs nghe thu test voice"),
     Item(Voice, "Local key storage", "remove key keychain xoa khoa"),
     Item(
-        Providers,
-        "Connections",
-        "gemini elevenlabs ai providers accounts budget",
+        Voice,
+        "Google Gemini",
+        "gemini tts accounts budget connections api key",
     ),
     Item(
-        Providers,
-        "Generate",
-        "speech image sound music dialogue analysis",
+        Voice,
+        "Usage",
+        "tracking requests tokens credits quota traffic statistics thong ke luu luong",
     ),
-    Item(Providers, "Plans", "review usage timeline"),
+    Item(
+        Voice,
+        "Agent defaults",
+        "model voice character alias default audio",
+    ),
     Item(About, "Version", "build phien ban"),
     Item(About, "Licenses", "open source giay phep"),
 ];
@@ -243,7 +245,7 @@ pub struct Settings {
     pub marked: usize,
     pub target: Option<&'static str>,
     pub confirm: Option<Confirm>,
-    pub offsets: [Rc<Cell<f32>>; 10],
+    pub offsets: [Rc<Cell<f32>>; 9],
     pub failed: BTreeMap<String, serde_json::Value>,
     pub folder_error: Option<String>,
     pub model_errors: [Option<String>; 3],
@@ -317,14 +319,13 @@ impl Studio {
         self.settings.last_query.clear();
         self.settings.restore_scroll = false;
         self.settings.section = section;
-        if section == Providers
+        if section == Voice
             && let Some(name) = target
         {
-            self.ai.tab = match name {
-                "Generate" => 1,
-                "Plans" => 2,
-                _ => 0,
-            };
+            if name == "Google Gemini" {
+                self.ai.provider = "gemini".into();
+            }
+            self.ai.tab = usize::from(name == "Usage");
         }
         self.settings.target = match target {
             Some("Models and voices" | "Voice preview") if !self.chat.choice.access.eleven => {
@@ -494,12 +495,23 @@ mod tests {
     }
 
     #[test]
+    fn previous_audio_sections_open_the_same_page() {
+        for name in ["Voice", "Providers"] {
+            assert_eq!(
+                serde_json::from_value::<Section>(serde_json::json!(name)).unwrap(),
+                Voice
+            );
+        }
+    }
+
+    #[test]
     fn search_uses_labels_aliases_and_keys() {
         for (q, first) in [
             ("phụ đề", "Whisper"),
             ("PHU DE", "Whisper"),
             ("2k", "Resolution"),
             ("api key", "ElevenLabs"),
+            ("gemini", "Google Gemini"),
             ("keychain", "Local key storage"),
             ("remove key", "Local key storage"),
             ("tin cậy", "Trust this project"),

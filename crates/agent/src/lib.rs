@@ -259,6 +259,45 @@ mod tests {
     }
 
     #[test]
+    fn studio_video_defaults_reach_new_and_resumed_chats() {
+        let rules = include_str!("../../library/project-template/AGENTS.md");
+        let defaults = rules.split_once("# How to work").unwrap().0;
+        assert!(defaults.contains("fframes-video/SKILL.md) by default"));
+        assert!(defaults.contains("“Emotion Studio”"));
+        for agent in Agent::ALL {
+            for session in [None, Some("s1".into())] {
+                let mut turn = turn(agent);
+                turn.rules = rules.into();
+                turn.session = session;
+                turn.prompt = "Emotion Studio, làm intro 5 giây".into();
+                let launch = start(&turn);
+                let payload = || serde_json::from_str::<serde_json::Value>(&launch.input).unwrap();
+                match agent {
+                    Agent::Claude => {
+                        assert!(launch.args.windows(2).any(|pair| {
+                            pair[0] == "--append-system-prompt" && pair[1] == rules
+                        }));
+                        assert_eq!(payload()["message"]["content"][0]["text"], turn.prompt);
+                    }
+                    Agent::Codex => {
+                        let encoded = serde_json::to_string(rules).unwrap();
+                        assert!(
+                            launch
+                                .args
+                                .contains(&format!("developer_instructions={encoded}"))
+                        );
+                        assert_eq!(launch.input, turn.prompt);
+                    }
+                    Agent::Antigravity => assert_eq!(
+                        payload()["message"]["content"],
+                        format!("<rules>\n{rules}\n</rules>\n\n{}", turn.prompt)
+                    ),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn each_adapter_keeps_the_preview_coordinates_and_reference() {
         let prompt = "Frame 75 · Arrow from [480, 540] to [1440, 540]\nDời chữ\n`studio annotation 00000000000000000000000000000001`";
         for agent in [Agent::Claude, Agent::Codex, Agent::Antigravity] {

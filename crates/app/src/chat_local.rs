@@ -149,6 +149,17 @@ impl Studio {
         if now.steps.is_empty() {
             return false;
         }
+        if self
+            .chat
+            .attachments
+            .iter()
+            .any(|a| matches!(a, Attachment::Tool(_)))
+        {
+            self.local_error(
+                "Remove manual steps to send to the agent, or remove # tools to run locally.",
+            );
+            return true;
+        }
         self.chat.local.notice = None;
         let mut request = self.request(words);
         request.attachments = std::mem::take(&mut self.chat.attachments);

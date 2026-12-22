@@ -33,27 +33,12 @@ fn add_models(c: &mut Catalog, page: &Value) -> Answer<()> {
         if id.contains("-tts") {
             c.offers.push(Offer::new(Task::Speech, id, false, 1));
             c.offers.push(Offer::new(Task::Dialogue, id, false, 2));
-        } else if id.contains("-image") || id.contains("-nano-banana") {
-            c.offers.push(Offer::new(Task::Image, id, false, 0));
-        } else if ![
-            "live",
-            "native-audio",
-            "embedding",
-            "robotics",
-            "computer-use",
-            "deep-research",
-        ]
-        .iter()
-        .any(|name| id.contains(name))
-            && (id.contains("flash") || id.contains("pro") || id.contains("helium"))
-        {
-            c.offers.push(Offer::new(Task::Analyze, id, false, 0));
         }
     }
     Ok(())
 }
 
-fn payload(r: &Request, audio: Option<Audio>) -> Answer<Value> {
+fn payload(r: &Request) -> Answer<Value> {
     let i = &r.input;
     let mut data = json!({"model":r.target.model,"store":false});
     match r.capability {
@@ -83,16 +68,11 @@ fn payload(r: &Request, audio: Option<Audio>) -> Answer<Value> {
             data["response_format"] = json!({"type":"audio"});
             data["generation_config"] = json!({"speech_config":speech});
         }
-        Task::Analyze => {
-            let a = audio.ok_or("Missing project audio")?;
-            data["input"] = json!([{"type":"text","text":i.text},{"type":"audio","mime_type":a.mime,"data":STANDARD.encode(a.bytes)}]);
-        }
-        Task::Image => data["input"] = json!([{"type":"text","text":i.text}]),
         _ => return Err("Unsupported Gemini capability".into()),
     }
     Ok(data)
 }
-fn parse(task: Task, v: &Value) -> Answer<Output> {
+fn parse(v: &Value) -> Answer<Output> {
     let mut o = Output {
         request_id: v["id"].as_str().unwrap_or_default().into(),
         ..Default::default()
@@ -102,42 +82,21 @@ fn parse(task: Task, v: &Value) -> Answer<Output> {
             o.usage.insert(name.into(), n);
         }
     }
-    let parts = v["steps"]
+    let mut parts = v["steps"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|step| step["type"] == "model_output")
         .flat_map(|step| step["content"].as_array().into_iter().flatten())
         .chain(v["outputs"].as_array().into_iter().flatten());
-    for part in parts {
-        match part["type"].as_str() {
-            Some("audio") if matches!(task, Task::Speech | Task::Dialogue) => {
-                let data = bytes(&part["data"])?;
-                if !data.starts_with(b"RIFF") {
-                    return Err("Expected Gemini WAV audio".into());
-                }
-                o.file = Some(("wav", data));
-            }
-            Some("image") if task == Task::Image => {
-                let data = bytes(&part["data"])?;
-                let ext = if data.starts_with(b"\x89PNG") {
-                    "png"
-                } else if data.starts_with(&[0xff, 0xd8]) {
-                    "jpg"
-                } else if data.get(8..12) == Some(b"WEBP") {
-                    "webp"
-                } else {
-                    return Err("Unsupported image format".into());
-                };
-                o.file = Some((ext, data));
-            }
-            Some("text") => o.text.push_str(part["text"].as_str().unwrap_or_default()),
-            _ => {}
-        }
+    let audio = parts
+        .rfind(|part| part["type"] == "audio")
+        .ok_or("No audio returned by Gemini. Check provider history.")?;
+    let data = bytes(&audio["data"])?;
+    if !data.starts_with(b"RIFF") {
+        return Err("Expected Gemini WAV audio".into());
     }
-    if (task == Task::Analyze && o.text.is_empty()) || (task != Task::Analyze && o.file.is_none()) {
-        return Err("No usable result from Gemini. Check provider history.".into());
-    }
+    o.file = Some(("wav", data));
     Ok(o)
 }
 impl Adapter for Gemini {
@@ -167,7 +126,7 @@ impl Adapter for Gemini {
             }
         }
         if c.offers.is_empty() {
-            return Err("No supported Gemini models found.".into());
+            return Err("No Gemini text-to-speech models available for this account.".into());
         }
         if c.offers.iter().any(|o| o.task == Task::Speech) {
             c.voices = VOICES
@@ -179,20 +138,18 @@ impl Adapter for Gemini {
     }
     fn validate(&self, req: &Request) -> Answer<()> {
         req.validate()?;
-        if req.capability == Task::Dialogue {
-            payload(req, None)?;
-        }
+        payload(req)?;
         Ok(())
     }
-    fn generate(&self, key: &str, r: &Request, a: Option<Audio>) -> Answer<Output> {
-        let body = payload(r, a)?;
+    fn generate(&self, key: &str, r: &Request, _: Option<Audio>) -> Answer<Output> {
+        let body = payload(r)?;
         let response = client()
             .post(format!("{BASE}/interactions"))
             .header("x-goog-api-key", key)
             .header("Api-Revision", "2026-05-20")
             .send_json(body)
             .map_err(failure)?;
-        parse(r.capability, &decode(&read(response)?.1)?)
+        parse(&decode(&read(response)?.1)?)
     }
 }
 
@@ -205,7 +162,11 @@ mod tests {
         let page = json!({"models":[{"name":"models/gemini-flash-tts"},{"name":"models/gemini-flash-image"},{"name":"models/gemini-pro"},{"name":"models/gemini-live-flash"},{"name":"models/gemini-pro-stub","supportedGenerationMethods":["embedContent"]}]});
         add_models(&mut c, &page).unwrap();
         add_models(&mut c, &page).unwrap();
-        assert_eq!(c.offers.len(), 4);
+        assert_eq!(c.offers.len(), 2);
+        assert!(
+            c.offers.iter().all(|o| o.model == "gemini-flash-tts"
+                && matches!(o.task, Task::Speech | Task::Dialogue))
+        );
         assert!(
             c.offers
                 .iter()
@@ -215,7 +176,7 @@ mod tests {
     #[test]
     fn dialogue_maps_repeated_speakers_without_speaking_metadata() {
         let mut req:Request=serde_json::from_value(json!({"capability":"dialogue.generate.v1","input":{"turns":[{"voice":"Puck","text":"Hello"},{"voice":"Kore","text":"Hi"},{"voice":"Puck","text":"Again"}]}})).unwrap();
-        let body = payload(&req, None).unwrap();
+        let body = payload(&req).unwrap();
         assert_eq!(
             body["input"][0]["content"][2]["annotations"][0]["speaker"],
             "Speaker1"
@@ -229,13 +190,14 @@ mod tests {
         assert!(Gemini.validate(&req).is_err())
     }
     #[test]
-    fn parse_only_model_outputs() {
-        let response = json!({"id":"result","steps":[{"type":"user_input","content":[{"type":"text","text":"secret"}]},{"type":"model_output","content":[{"type":"text","text":"analysis"},{"type":"image","data":STANDARD.encode(b"\x89PNG")}]}],"usage":{"total_tokens":50}});
-        let out = parse(Task::Image, &response).unwrap();
-        assert_eq!(out.text, "analysis");
+    fn parse_only_generated_audio() {
+        let response = json!({"id":"result","steps":[
+            {"type":"user_input","content":[{"type":"audio","data":STANDARD.encode(b"RIFFinput")}]},
+            {"type":"model_output","content":[{"type":"audio","data":STANDARD.encode(b"RIFFoutput")}]}
+        ],"usage":{"total_tokens":50}});
+        let out = parse(&response).unwrap();
         assert_eq!(out.usage["total_tokens"], 50);
-        assert_eq!(out.file.unwrap().0, "png");
-        assert!(parse(Task::Speech, &response).is_err());
-        assert!(parse(Task::Analyze, &json!({})).is_err())
+        assert_eq!(out.file.unwrap(), ("wav", b"RIFFoutput".to_vec()));
+        assert!(parse(&json!({"outputs":[{"type":"image","data":"test"}]})).is_err());
     }
 }

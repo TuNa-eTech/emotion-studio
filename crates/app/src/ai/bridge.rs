@@ -1,5 +1,6 @@
-//! One private socket per agent turn, beside that turn's copy of studio.
+//! Private IPC per agent turn, beside that turn's copy of studio.
 //! There is deliberately no approval, raw HTTP, key or file-read operation.
+mod pipes;
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -10,7 +11,9 @@ use std::{
 };
 
 const LIMIT: u64 = 128 * 1024;
-const CLOSED: &str = "AI commands require the active Emotion Studio project and agent session.";
+const CLOSED: &str = "Studio tools require the active Emotion Studio project and agent session.";
+const UNKNOWN: &str =
+    "Studio did not confirm the result. Check the project or pending plans before retrying.";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Query {
@@ -21,6 +24,7 @@ struct Query {
 type Reply = mpsc::Sender<Answer<String>>;
 pub struct Bridge {
     listener: Option<UnixListener>,
+    inbox: Option<pipes::Inbox>,
     folder: PathBuf,
     pending: mpsc::Receiver<(Query, Reply)>,
     sender: mpsc::SyncSender<(Query, Reply)>,
@@ -36,9 +40,13 @@ impl Bridge {
             })
             .map_err(|error| tracing::warn!(%error, "AI agent commands unavailable"))
             .ok();
+        let inbox = pipes::Inbox::open(dir.path())
+            .map_err(|error| tracing::warn!(%error, "Studio pipe transport unavailable"))
+            .ok();
         let (sender, pending) = mpsc::sync_channel(4);
         Self {
             listener,
+            inbox,
             folder,
             pending,
             sender,
@@ -46,13 +54,17 @@ impl Bridge {
         }
     }
     fn receive(&self) -> Option<(Query, Reply)> {
-        if let Ok((stream, _)) = self.listener.as_ref()?.accept() {
+        if let Some(inbox) = &self.inbox {
+            inbox.poll(&self.sender);
+        }
+        if let Some(listener) = &self.listener
+            && let Ok((stream, _)) = listener.accept()
+        {
             let tx = self.sender.clone();
             std::thread::spawn(move || {
                 let timeout = Some(Duration::from_secs(5));
                 let _ = stream.set_read_timeout(timeout);
                 let _ = stream.set_write_timeout(timeout);
-                let (send, rx) = mpsc::channel();
                 let mut buf = vec![];
                 let mut stream = stream;
                 if (&mut stream)
@@ -63,20 +75,46 @@ impl Bridge {
                 {
                     return;
                 }
-                if let Ok(q) = serde_json::from_slice::<Query>(&buf)
-                    && tx.try_send((q, send)).is_ok()
-                    && let Ok(r) = rx.recv_timeout(Duration::from_secs(10))
-                {
-                    let _ = serde_json::to_writer(stream, &r);
-                }
+                let _ = serde_json::to_writer(stream, &dispatch(&tx, &buf));
             });
         }
         self.pending.try_recv().ok()
     }
 }
+
+fn dispatch(tx: &mpsc::SyncSender<(Query, Reply)>, bytes: &[u8]) -> Answer<String> {
+    let q: Query = serde_json::from_slice(bytes).map_err(|_| "Invalid Studio request")?;
+    if q.body.len() > LIMIT as usize {
+        return Err("Plan exceeds 128 KiB".into());
+    }
+    let (send, rx) = mpsc::channel();
+    tx.try_send((q, send))
+        .map_err(|_| "Studio session closed or busy")?;
+    rx.recv_timeout(Duration::from_secs(10))
+        .map_err(|_| UNKNOWN)?
+}
+
 pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
+    if let ["wait", plan] = args {
+        // Poll read-only snapshots on the CLI side. Never hold an IPC call open
+        // across a provider request or resubmit work on timeout.
+        let until = std::time::Instant::now() + Duration::from_secs(30);
+        loop {
+            let report = command(&["status", plan], folder)?;
+            let rows: Vec<Value> =
+                serde_json::from_str(&report).map_err(|_| "Invalid plan status")?;
+            if !rows
+                .iter()
+                .any(|r| matches!(r["state"].as_str(), Some("Running" | "Queued")))
+                || std::time::Instant::now() >= until
+            {
+                return Ok(report);
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
     let body = match args {
-        ["propose", "--stdin"] => {
+        ["propose" | "generate", "--stdin"] | ["tools", "run", "--stdin"] => {
             let mut data = String::new();
             std::io::stdin()
                 .take(LIMIT + 1)
@@ -84,7 +122,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
                 .map_err(|_| "Expected JSON on stdin")?;
             data
         }
-        ["propose", json] => json.to_string(),
+        ["propose" | "generate", json] | ["tools", "run", json] => json.to_string(),
         _ => String::new(),
     };
     if body.len() > LIMIT as usize {
@@ -92,23 +130,37 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     }
     let q = Query {
         folder: folder.canonicalize().map_err(|_| CLOSED)?,
-        args: if args.first() == Some(&"propose") {
-            vec!["propose".into()]
-        } else {
-            args.iter().map(|s| s.to_string()).collect()
+        args: match args {
+            [op @ ("generate" | "propose"), _] => vec![op.to_string()],
+            ["tools", "run", _] => vec!["tools".into(), "run".into()],
+            _ => args.iter().map(|s| s.to_string()).collect(),
         },
         body,
     };
     let path = std::env::current_exe()
         .map_err(|_| CLOSED)?
         .with_file_name("ai.sock");
-    let mut stream = UnixStream::connect(path).map_err(|_| CLOSED)?;
+    // Switch only before sending any bytes. A lost reply must never replay a
+    // proposal or a timeline edit, including when Studio returns an error.
+    let mut stream = match UnixStream::connect(&path) {
+        Ok(stream) => stream,
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            return pipes::call(path.parent().ok_or(CLOSED)?, &q).map_err(|e| match e.kind() {
+                std::io::ErrorKind::PermissionDenied => {
+                    "Studio IPC denied by the sandbox. Do not repeat this command."
+                }
+                std::io::ErrorKind::NotFound => CLOSED,
+                _ => UNKNOWN,
+            })?;
+        }
+        Err(_) => return Err(CLOSED.into()),
+    };
     let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
-    serde_json::to_writer(&mut stream, &q).map_err(|_| CLOSED)?;
+    serde_json::to_writer(&mut stream, &q).map_err(|_| UNKNOWN)?;
     stream
         .shutdown(std::net::Shutdown::Write)
-        .map_err(|_| CLOSED)?;
-    serde_json::from_reader(stream).map_err(|_| CLOSED)?
+        .map_err(|_| UNKNOWN)?;
+    serde_json::from_reader(stream).map_err(|_| UNKNOWN)?
 }
 impl Studio {
     pub(crate) fn poll_bridge(&mut self) -> bool {
@@ -130,11 +182,12 @@ impl Studio {
                 .canonicalize()
                 .ok()
                 == Some(q.folder);
-        let answer = if valid {
-            self.ai_command(
-                &q.args.iter().map(String::as_str).collect::<Vec<_>>(),
-                &q.body,
-            )
+        let answer = if valid && self.projects.verify_trust_folder() {
+            let args: Vec<_> = q.args.iter().map(String::as_str).collect();
+            match args.as_slice() {
+                ["tools", rest @ ..] => self.agent_tools(rest, &q.body),
+                _ => self.ai_command(&args, &q.body),
+            }
             .and_then(|v| serde_json::to_string(&v).map_err(|_| "Result too large".into()))
         } else {
             Err(CLOSED.into())
@@ -182,7 +235,9 @@ impl Studio {
                 let aliases: Vec<_> = d.config.characters.iter()
                     .filter(|(_, b)| b.connection == *id)
                     .map(|(name, _)| format!("@{name}")).collect();
-                Ok(json!({"voices": a.catalog.voices, "aliases": aliases}))
+                let selected = (a.id == PRIMARY && a.catalog.voices.contains_key(&self.chat.choice.access.voice))
+                    .then_some(&self.chat.choice.access.voice);
+                Ok(json!({"voices": a.catalog.voices, "aliases": aliases, "selected_voice":selected}))
             }
             ["describe", name] => {
                 let t = parse_task(name)?;
@@ -191,15 +246,25 @@ impl Studio {
                     "target": "Optional object with provider, connection, model. Omit for defaults.",
                     "placement": "at_ms is absolute or relative to the end of after (earlier zero-based step index)",
                     "fresh": "Set true to require a new generation.",
-                    "review": "Propose a JSON array of steps. Only the person can approve in Studio."
+                    "submit": if t.generates_audio() {
+                        "studio ai generate JSON_ARRAY runs immediately and places audio after the turn. Charges may apply."
+                    } else {
+                        "studio ai propose JSON_ARRAY requires review before uploading files."
+                    }
                 }))
             }
-            ["propose"] => {
+            [op @ ("propose" | "generate")] => {
                 let steps: Vec<Request> = serde_json::from_str(body).map_err(|e| {
                     format!("Invalid plan at line {}, column {}. Use studio ai describe.", e.line(), e.column())
                 })?;
-                let id = self.propose_ai(steps)?;
-                Ok(json!({"plan": id, "status": "Review in Studio. No requests sent."}))
+                let generate = *op == "generate";
+                let id = self.submit_ai(steps, generate)?;
+                if generate {
+                    Ok(json!({"plan":id, "status":"accepted", "next":format!("studio ai wait {id}"),
+                        "placement":"Studio adds completed audio to the timeline when the chat turn ends. Do not insert it again."}))
+                } else {
+                    Ok(json!({"plan": id, "status": "Review in Studio. No requests sent."}))
+                }
             }
             [op @ ("status" | "results"), id] => {
                 let plan = id.parse().map_err(|_| "Invalid plan number")?;
@@ -207,7 +272,7 @@ impl Studio {
             }
             _ => Err(concat!(
                 "studio ai providers | list [--capability TASK] | models | voices CONNECTION | ",
-                "describe TASK | propose JSON | propose --stdin | status PLAN | results PLAN | usage"
+                "describe TASK | generate JSON or --stdin | propose JSON or --stdin | wait PLAN | status PLAN | results PLAN | usage"
             ).into())
         }
     }
@@ -244,7 +309,9 @@ fn plan_report(d: &Data, project: &str, plan: u64, include_text: bool) -> Answer
 
 fn parse_task(name: &str) -> Answer<Task> {
     serde_json::from_value(json!(name))
-        .map_err(|_| "Use a versioned task ID from studio ai list".into())
+        .ok()
+        .filter(|t| Task::ALL.contains(t))
+        .ok_or("Use a versioned task ID from studio ai list".into())
 }
 
 #[cfg(test)]
@@ -261,7 +328,7 @@ mod tests {
         }
         fn discover(&self, _: &str) -> Answer<Catalog> {
             Ok(Catalog {
-                offers: vec![Offer::new(Task::Analyze, "test-model", false, 0)],
+                offers: vec![Offer::new(Task::Transcribe, "test-model", false, 0)],
                 ..Default::default()
             })
         }
@@ -279,18 +346,26 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut queue = Queue::open(dir.path().join("ai")).unwrap();
         let adapter: &dyn Adapter = &Offline;
-        let plan = queue.change(|d| {
-            d.config.accounts.push(Account {
-                id:"one".into(), provider: adapter.id().into(), label: adapter.title().into(),
-                revision:"local-revision".into(), enabled:true, request_limit:1,
-                disabled:Default::default(), catalog:adapter.discover("")?
-            });
-            let step:Request=serde_json::from_value(json!({
-                "capability":"audio.analyze.v1", "input":{"asset":"example","text":"How many speakers?"}
-            })).unwrap();
-            adapter.validate(&step)?;
-            d.propose("p",vec![(step,"sample.wav".into())])
-        }).unwrap();
+        let plan = queue
+            .change(|d| {
+                d.config.accounts.push(Account {
+                    id: "one".into(),
+                    provider: adapter.id().into(),
+                    label: adapter.title().into(),
+                    revision: "local-revision".into(),
+                    enabled: true,
+                    request_limit: 1,
+                    disabled: Default::default(),
+                    catalog: adapter.discover("")?,
+                });
+                let step: Request = serde_json::from_value(json!({
+                    "capability":"audio.transcribe.v1", "input":{"asset":"example"}
+                }))
+                .unwrap();
+                adapter.validate(&step)?;
+                d.propose("p", vec![(step, "sample.wav".into())])
+            })
+            .unwrap();
         assert!(queue.claim("p").unwrap().is_none());
         queue.change(|d| d.approve("p", plan, None)).unwrap();
         let job = queue.claim("p").unwrap().unwrap();
@@ -317,6 +392,67 @@ mod tests {
         let report = plan_report(queue.data(), "p", plan, true).unwrap();
         assert_eq!(report[0]["text"], "One speaker");
         assert!(!report.to_string().contains("local-revision"));
+    }
+
+    // Exercise the actual CLI transport selection without an account or model.
+    // Run with cargo test -p emotion-studio codex_workspace_ipc -- --ignored
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires the Codex CLI and its macOS sandbox"]
+    fn codex_workspace_ipc() {
+        use crate::tools;
+        use std::{process::Command, thread, time::Instant};
+
+        // Run this test again as the turn's private copy of studio.
+        let exe = std::env::current_exe().unwrap();
+        if exe.file_name().unwrap() == tools::NAME {
+            assert_eq!(
+                UnixStream::connect(exe.with_file_name("ai.sock"))
+                    .unwrap_err()
+                    .kind(),
+                std::io::ErrorKind::PermissionDenied
+            );
+            assert_eq!(
+                command(&["tools", "list"], Path::new(".")).unwrap(),
+                "tools"
+            );
+            assert_eq!(command(&["list"], Path::new(".")).unwrap(), "audio");
+            return;
+        }
+
+        let project = tempfile::tempdir().unwrap();
+        let bin = tools::install().unwrap();
+        let studio = bin.path().join(tools::NAME);
+        let bridge = Bridge::open(bin, project.path().canonicalize().unwrap());
+        let mut child = Command::new("codex")
+            .current_dir(&bridge.folder)
+            .env("CODEX_HOME", project.path())
+            .args(["sandbox", "-c", "sandbox_mode=\"workspace-write\"", "--"])
+            .arg(studio)
+            .args(["--ignored", "--exact", thread::current().name().unwrap()])
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let mut expected = [("tools", vec!["tools", "list"]), ("audio", vec!["list"])].into_iter();
+        loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(status.success());
+                assert!(expected.next().is_none());
+                break;
+            }
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("sandbox client timed out");
+            }
+            if let Some((q, tx)) = bridge.receive() {
+                let (result, args) = expected.next().expect("unexpected duplicate");
+                assert_eq!(q.folder, bridge.folder);
+                assert_eq!(q.args, args);
+                tx.send(Ok(result.into())).unwrap();
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
@@ -356,5 +492,7 @@ mod tests {
         drop(b);
         assert!(!path.exists());
         assert!(parse_task("shell").is_err());
+        assert!(parse_task("audio.analyze.v1").is_err());
+        assert!(parse_task("image.generate.v1").is_err());
     }
 }

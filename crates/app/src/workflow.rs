@@ -21,7 +21,7 @@ pub struct Workflow {
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Operation {
+pub(crate) struct Operation {
     id: String,
     #[serde(default)]
     value: Option<i32>,
@@ -77,41 +77,48 @@ impl Workflow {
         {
             return Err("Expected a version 1 workflow with a name and 1–32 tools.".into());
         }
-        self.steps
-            .iter()
-            .map(|entry| {
-                let op = *Op::ALL
-                    .iter()
-                    .find(|op| op.id() == entry.id)
-                    .ok_or("Unregistered workflow operation.")?;
-                let mut s = Step::new(op);
-                s.value = entry.value.unwrap_or(s.value);
-                if let Some(name) = &entry.voice {
-                    if op != Op::Speak || !crate::chat_jobs::valid_voice(name) {
-                        return Err("Invalid voice name.".into());
-                    }
-                    s.voice = Some(name.clone());
-                }
-                let allowed = match op {
-                    Op::Captions => 0..=crate::local_tools::CAPTION_STYLES.len() as i32 - 1,
-                    Op::Gain | Op::Music => 0..=200,
-                    Op::Move => -36000..=36000,
-                    Op::FadeIn | Op::FadeOut | Op::TrimIn | Op::TrimOut | Op::Title | Op::Board => {
-                        1..=36000
-                    }
-                    _ => 0..=0,
-                };
-                if !allowed.contains(&s.value)
-                    || entry.ripple && !matches!(op, Op::TrimIn | Op::TrimOut)
-                {
-                    return Err(format!("Invalid parameter for {}", op.label()));
-                }
-                s.ripple = entry.ripple;
-                s.whole = entry.whole;
-                Ok(s)
-            })
-            .collect()
+        checked_steps(&self.steps)
     }
+}
+
+pub(crate) fn checked_steps(entries: &[Operation]) -> Result<Vec<Step>, String> {
+    if !(1..=32).contains(&entries.len()) {
+        return Err("Choose 1–32 tools.".into());
+    }
+    entries
+        .iter()
+        .map(|entry| {
+            let op = *Op::ALL
+                .iter()
+                .find(|op| op.id() == entry.id)
+                .ok_or("Unregistered workflow operation.")?;
+            let mut s = Step::new(op);
+            s.value = entry.value.unwrap_or(s.value);
+            if let Some(name) = &entry.voice {
+                if op != Op::Speak || !crate::chat_jobs::valid_voice(name) {
+                    return Err("Invalid voice name.".into());
+                }
+                s.voice = Some(name.clone());
+            }
+            let allowed = match op {
+                Op::Captions => 0..=crate::local_tools::CAPTION_STYLES.len() as i32 - 1,
+                Op::Gain | Op::Music => 0..=200,
+                Op::Move => -36000..=36000,
+                Op::FadeIn | Op::FadeOut | Op::TrimIn | Op::TrimOut | Op::Title | Op::Board => {
+                    1..=36000
+                }
+                _ => 0..=0,
+            };
+            if !allowed.contains(&s.value)
+                || entry.ripple && !matches!(op, Op::TrimIn | Op::TrimOut)
+            {
+                return Err(format!("Invalid parameter for {}", op.label()));
+            }
+            s.ripple = entry.ripple;
+            s.whole = entry.whole;
+            Ok(s)
+        })
+        .collect()
 }
 
 fn read_text(path: &Path, limit: u64) -> Result<String, String> {
@@ -133,7 +140,7 @@ impl Studio {
     pub fn save_workflow(&mut self) {
         let recipe = Workflow::create(&self.chat.composer.text, &self.chat.chats.now().steps);
         if recipe.steps.is_empty() {
-            return self.local_error("Add tools with # before saving.");
+            return self.local_error("Add tools in + → Tools before saving.");
         }
         self.register_workflow(recipe)
     }

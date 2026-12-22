@@ -16,7 +16,7 @@ fn primary(
         .key(id)
 }
 
-fn connection(s: &Studio, k: &Kit) -> El {
+pub(super) fn connection(s: &Studio, k: &Kit) -> El {
     let l = &s.chat.local;
     let p = &l.eleven;
     let a = &s.chat.choice.access;
@@ -489,18 +489,13 @@ fn preview(s: &Studio, k: &Kit) -> El {
 
 pub(super) fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
     let a = &s.chat.choice.access;
-    let mut rows = vec![connection(s, k)];
+    let mut rows = vec![];
     if a.eleven {
         rows.push(group(
             "Models and voices",
             vec![choices(s, k, over), preview(s, k)],
             k,
         ));
-    } else {
-        rows.push(group("Getting started",vec![col().w_full().padding(16.).gap(9.)
-            .child(label("1    Use an API key with Models read, Voices read and Text to Speech access.",k))
-            .child(label("2    Select multiple models, then choose one model and voice to use.",k))
-            .child(label("3    Generate a sample or use ElevenLabs voice in Chat.",k))],k));
     }
     rows.push(group(
         "On this Mac",

@@ -18,6 +18,7 @@ pub enum Task {
     Sound,
     #[serde(rename = "music.generate.v1")]
     Music,
+    // Read old journal entries without offering or dispatching these tasks.
     #[serde(rename = "image.generate.v1")]
     Image,
     #[serde(rename = "audio.analyze.v1")]
@@ -28,13 +29,11 @@ pub enum Task {
     Align,
 }
 impl Task {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 6] = [
         Self::Speech,
         Self::Dialogue,
         Self::Sound,
         Self::Music,
-        Self::Image,
-        Self::Analyze,
         Self::Transcribe,
         Self::Align,
     ];
@@ -52,6 +51,12 @@ impl Task {
     }
     pub fn input_audio(self) -> bool {
         matches!(self, Self::Analyze | Self::Transcribe | Self::Align)
+    }
+    pub fn generates_audio(self) -> bool {
+        matches!(
+            self,
+            Self::Speech | Self::Dialogue | Self::Sound | Self::Music
+        )
     }
     pub fn schema(self) -> &'static str {
         match self {
@@ -108,6 +113,9 @@ impl Request {
     pub fn validate(&self) -> Answer<()> {
         let i = &self.input;
         let t = self.capability;
+        if !Task::ALL.contains(&t) {
+            return Err("This task is no longer available.".into());
+        }
         if i.text.len() > 32_000
             || i.turns.len() > 100
             || self.at_ms > 86_400_000
@@ -260,7 +268,7 @@ impl Config {
         }
         let (a, o) = choices
             .first()
-            .ok_or("No compatible enabled account, model or voice. Check AI Providers.")?;
+            .ok_or("No compatible enabled account, model or voice. Check Voice & Audio.")?;
         req.target = Target {
             provider: a.provider.clone(),
             connection: a.id.clone(),

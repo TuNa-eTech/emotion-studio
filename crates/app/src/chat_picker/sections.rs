@@ -270,9 +270,9 @@ impl Studio {
             add(
                 Tools,
                 task.title(),
-                "AI Providers · review before sending",
+                "Attach to your message",
                 "AI",
-                Action::Generate(task),
+                Action::AgentTool(crate::request::AgentTool::Audio(task)),
             );
         }
         for &op in Op::ALL {

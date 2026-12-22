@@ -23,7 +23,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
 - Sắp xếp dự án ở sidebar: ghim, thư mục, lưu trữ, kéo để đổi thứ tự. `⌘K` để tìm dự án hoặc chạy lệnh. Trang Home tạo video mới từ một câu mô tả; Import projects chép dự án từ thư mục khác vào.
-- **Chat** dùng được khi ngắt mạng. Gõ @ để ghim, # để chọn công cụ và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
+- **Chat** dùng được khi ngắt mạng. Gõ @ để ghim, # để chỉ định công cụ cho agent và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
 Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
@@ -39,7 +39,7 @@ Mở **Settings** từ sidebar, nhấn `⌘,` hoặc chọn Settings trong `⌘K
 - **Export** dùng chung độ phân giải và chất lượng với hộp thoại xuất. **Last used** tìm trong năm đích xuất thành công gần nhất rồi đến Movies. **Fixed folder** giữ thư mục chỉ định. Khi ổ đĩa vắng mặt, hãy kết nối lại hoặc chọn đích khác. Đổi mặc định giữ nguyên thư mục đã chọn tay và bản xuất đang chạy.
 - **Storage** mở thư viện trong Finder, chọn thư mục tạm và đo dung lượng. Bấm **Review…** để xem số bản xem trước có thể tạo lại và dung lượng trước khi xác nhận dọn. Studio kiểm tra lại các tệp của dự án đã đóng, bỏ qua liên kết và các bản thiếu nguồn. Lần mở dự án sau, Studio tạo lại bản xem trước khi cần.
 - **Shortcuts** tra cứu phím theo khu vực. **About** hiển thị phiên bản để sao chép, kiến trúc máy và giấy phép.
-- **Chat agents**, **Local models** và **Voice & API keys** quản lý công cụ. Nếu bước Review báo thiếu thành phần, bấm **Settings…** để tới đúng mục, sau đó **Back to review** để tự chạy lại. Chọn agent và model trò chuyện ngay cạnh dấu **+** trong Chat.
+- **Chat agents**, **Local models** và **Voice & Audio** quản lý công cụ. Nếu bước Review báo thiếu thành phần, bấm **Settings…** để tới đúng mục, sau đó **Back to review** để tự chạy lại. Chọn agent và model trò chuyện ngay cạnh dấu **+** trong Chat.
 
 ## Xuất video
 
@@ -75,16 +75,18 @@ Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong m�
 
 Chọn **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **+** trong ô nhập. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. CLI có thể sửa tệp dự án và gửi dữ liệu đến nhà cung cấp, có thể phát sinh phí. Timeline khóa trong lúc agent chỉnh sửa.
 
-Mặc định, **Allow once** chỉ duyệt một lượt. Chọn **Trust this project** để gửi tin hiện tại và bỏ qua bước duyệt cho các tin tiếp theo với bất kỳ agent nào bạn chọn trong dự án này. Studio nhớ quyền trên máy khi mở lại dự án. Bản sao và dự án khác vẫn hỏi riêng. Các giới hạn của CLI và bước duyệt ElevenLabs vẫn giữ nguyên.
+Mặc định, **Allow once** chỉ duyệt một lượt. Chọn **Trust this project** để gửi tin hiện tại và bỏ qua bước duyệt cho các tin tiếp theo với bất kỳ agent nào bạn chọn trong dự án này. Studio nhớ quyền trên máy khi mở lại dự án. Bản sao và dự án khác vẫn hỏi riêng. Agent có thể tạo âm thanh trả phí qua tài khoản đã kết nối ngay trong lượt chat.
 
 Vào **Settings → Chat agents → Trust this project** để bật quyền hoặc chọn **Revoke trust** để hỏi lại từng lượt. Khi thu hồi quyền, tin chưa chạy sẽ trở về danh sách chờ. Lượt đang chạy vẫn tiếp tục cho đến khi hoàn tất hoặc bạn nhấn **Stop**.
 
 Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
 
-Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chưa cài agent. Chọn **# Plan an edit** nếu muốn nhờ model local đề xuất các bước.
+Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Chọn **#** khi cần chỉ định công cụ cho agent, ví dụ **#Split clip** hoặc **#Gemini voice**. Thẻ đi cùng tin nhắn và giữ nguyên phần bạn đã gõ. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
+
+Dùng **+ → Tools** để tự chạy công cụ local, kể cả khi chưa cài agent. Chọn **Plan an edit** tại đây nếu muốn nhờ model local đề xuất các bước.
 
 1. Nhấn **+** để mở bảng chọn ngay phía trên ô nhập. Nhấn lại, nhấp ra ngoài hoặc dùng Esc để đóng. Gõ **@** cùng một phần tên để tìm trên mọi nhóm, ví dụ **@doi** tìm được “Đồi thông”. Dùng Tab hoặc Shift + Tab để chuyển nhóm, ↑ ↓ để duyệt, Enter để chọn, Shift + Enter để xuống dòng. Thẻ thời gian giữ ID và mốc cũ. Khi thấy **Changed** hoặc **Missing**, mở lại thẻ và cập nhật hoặc chọn lại.
-2. Đặt vạch phát trong clip. Thêm `#split` rồi `#lower`. Bước thứ hai mặc định đặt âm lượng các clip trên track Music duy nhất về 35%. Nếu track có tên khác, chọn track và dùng **Gain**. Các thẻ công cụ nằm phía trên ô nhập, hàng chọn agent và model vẫn ở dưới. Bấm vào thẻ công cụ để đổi tham số, ghim đích, nhân bản hoặc chọn phạm vi. Dùng mũi tên trên thẻ để xếp thứ tự.
+2. Đặt vạch phát trong clip. Trong **+ → Tools**, thêm **Split clip** rồi **Lower music**. Bước thứ hai mặc định đặt âm lượng các clip trên track Music duy nhất về 35%. Nếu track có tên khác, chọn track và dùng **Gain**. Các thẻ công cụ nằm phía trên ô nhập, hàng chọn agent và model vẫn ở dưới. Bấm vào thẻ công cụ để đổi tham số, ghim đích, nhân bản hoặc chọn phạm vi. Dùng mũi tên trên thẻ để xếp thứ tự.
 3. Chọn **Review**. **Back** trả về nháp, **Later** giữ yêu cầu để duyệt sau. **Apply** áp dụng các bước chỉnh sửa cùng lúc. Một lần ⌘Z hoàn tác cả lượt. Nếu tài liệu thay đổi sau khi duyệt, mở Review lại. Kết quả xuất ra đĩa và chi phí ngoài không thuộc lịch sử hoàn tác.
 4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
 5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
@@ -93,7 +95,9 @@ Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chư
 
 Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và duy nhất một skill tích hợp là [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md), kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D.
 
-App dùng `fframes` và `fframes_skia_renderer` cùng phiên bản `1.5.1-rc.2` (bản thử nghiệm). Skill gốc hướng dẫn viết video bằng Rust. Trong project Emotion Studio, agent chỉ chỉnh `project.json` và có thể tham khảo cách bố trí cảnh bằng `studio skill fframes-video design`. Các lệnh cài đặt và tạo project Rust trong skill gốc dành cho dự án fframes độc lập.
+Trong Chat, bạn có thể nhắn “Emotion Studio, làm intro 5 giây” hoặc “Làm intro 5 giây”. Mỗi lượt chat đều kèm hướng dẫn dùng `fframes-video` mặc định khi dựng, chỉnh sửa, kiểm tra và xuất video. Bạn không cần gọi tên skill hay gắn thẻ `#`. Nếu bạn chỉ hỏi về app, agent sẽ trả lời và giữ nguyên project.
+
+App dùng `fframes` và `fframes_skia_renderer` cùng phiên bản `1.5.1-rc.2` (bản thử nghiệm). Agent áp dụng hướng dẫn sáng tạo qua công cụ Studio và các trường được hỗ trợ trong `project.json`. Các lệnh cài đặt và tạo project Rust trong skill gốc dành cho dự án fframes độc lập.
 
 App đóng gói sẵn nội dung và tạo một bộ dùng chung cho mỗi phiên bản trong thư mục `.emotion-studio` của thư viện. [Codex](https://developers.openai.com/codex/skills/) và [Antigravity](https://antigravity.google/docs/skills/) dùng `.agents/skills`. Khi chọn [Claude](https://code.claude.com/docs/en/skills), app bổ sung `CLAUDE.md` và `.claude/skills`. Trên macOS các file này là liên kết tương đối. App giữ lại file riêng của bạn và cập nhật liên kết do app quản lý khi mở project cũ. Nếu chuyển riêng một project sang thư viện khác, mở lại bằng Emotion Studio để khôi phục các liên kết.
 
@@ -105,7 +109,7 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 - **Scenes & brand kit** tập hợp nhóm clip, lớp chữ và ảnh trong dự án. **Inspirations** hiển thị mẫu Catalog trên máy. **Projects** ghim thông tin của dự án khác ở chế độ chỉ đọc.
 - **Captions** có ba kiểu cho SRT/VTT. Chọn kiểu để thêm hoặc cập nhật bước Import captions. Dán phụ đề vào ô nhập hoặc bấm thẻ công cụ để chọn tệp. **Voices** liệt kê giọng có sẵn trên macOS. Chọn giọng để tạo bước Voiceover, nhập lời và duyệt trước khi chạy. ElevenLabs cần bật riêng trong Settings.
 - **Timeline** ghim clip, track, nhóm, vùng I/O hoặc phần đang chọn. **Preview** cho phép ghim frame, chuyển sang Comment hoặc Draw, lấy ảnh hoặc so sánh frame. **Notes** mở lại các ghi chú và bản vẽ của cuộc hội thoại để ghim vào tin nhắn.
-- **Tools** dùng cùng danh mục với dấu **#**. Dấu **/** vẫn mở lệnh và workflow.
+- **Tools** dùng để tự cấu hình các bước thủ công. Dấu **/** vẫn mở lệnh và workflow.
 
 ### Hội thoại và workflow
 
@@ -121,18 +125,19 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 - Trong Chat, chọn **Plan an edit** và nhập yêu cầu như “Tắt tiếng clip”. Qwen chỉ nhận văn bản, có thể đề xuất tối đa 12 bước từ 11 công cụ (chia clip, cắt đầu/cuối, nhân đôi, âm lượng, tắt tiếng, hạ nhạc, fade in/out, kiểm tra dự án, xem thông tin clip). Duyệt danh sách và chỉnh đích, vị trí hoặc thông số trước khi áp dụng. Model không phân tích nội dung video hoặc tự sửa timeline.
 - **Storage → Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án.
 
-### AI Providers
+### Voice & Audio
 
-Mở **Settings → AI Providers**. Trong **Connections**, chọn Google Gemini hoặc ElevenLabs, đặt tên tài khoản, dán key và bấm **Connect**. Mỗi tài khoản có danh mục riêng. Khóa ElevenLabs đã kết nối ở **Voice & API keys** tiếp tục dùng được. Chọn tài khoản trong **Access and usage** để bật từng tác vụ và đặt trần số lượt gửi của tài khoản hoặc mỗi project. Số 0 nghĩa là không giới hạn. Các trần này chỉ áp dụng cho AI plans. Preview và công cụ cũ `#elevenlabs` vẫn có bước duyệt riêng.
+Mở **Settings → Voice & Audio → Accounts**. Kết nối ElevenLabs hoặc Google Gemini bằng API key. Gemini dùng để tạo lời đọc và hội thoại hai giọng. Khóa ElevenLabs đã lưu tiếp tục dùng được. Chọn tài khoản trong **Access and limits** để bật từng tác vụ và đặt trần số lượt gửi của tài khoản hoặc mỗi project. Số 0 nghĩa là không giới hạn. Các trần áp dụng cho yêu cầu âm thanh qua hàng đợi của Studio. Preview và công cụ ElevenLabs thủ công qua **+ → Tools** vẫn có bước duyệt riêng.
 
-- **Generate** hoặc dấu `#` trong Chat mở tác vụ. Chọn tài khoản, model, giọng. **Pin voice** gắn giọng với tên nhân vật dùng được giữa các project. Với hội thoại, nhập mỗi lượt một dòng theo mẫu `@Lan: Chào chị!`. Có thể đặt mặc định theo tác vụ cho app hoặc project. Chọn Auto và đặt lại mặc định để xóa lựa chọn. Chế độ Auto dùng model tương thích đầu tiên.
-- Hỏi agent tạo một kế hoạch, ví dụ “Dùng Gemini tạo ảnh nền và ElevenLabs tạo tiếng chuông cửa 2 giây ở giây thứ 5”. Agent có thể đề xuất qua `studio ai propose`. Bấm thông báo trong Chat hoặc mở **Plans**. Xem từng đầu vào, tài khoản và model, đặc biệt tệp âm thanh gửi nguyên bản. Chọn **Allow once** hoặc duyệt cả nhóm đang chờ. Trust không tự duyệt AI. App không tự gửi lại khi chưa rõ kết quả.
-- Mở kết quả để kiểm tra. **Reuse result** dùng lại đầu ra tương thích đã có trong cùng dự án. **Add to Media** nhập tài nguyên. **Apply to Timeline** nhập và xếp các clip tại thời điểm đã chọn, gồm phụ đề khi có. Nếu phụ thuộc bước trước, thời điểm được tính từ cuối kết quả trước. Ảnh mặc định dài 5 giây.
+- **Accounts → Agent defaults** đặt tài khoản và model mặc định theo tác vụ cho app hoặc project. **Pin voice** gắn giọng với tên nhân vật để dùng trong Chat.
+- **Usage** thống kê số yêu cầu đã gửi, đang chờ, kết quả dùng lại và thời lượng tạo theo tài khoản, kèm số liệu do dịch vụ trả về. Lọc theo dự án hiện tại hoặc tất cả dự án, 7 ngày, 30 ngày hoặc toàn bộ thời gian. Các lượt cũ thiếu ngày chỉ xuất hiện trong **All time**. Hạn mức luôn tính trên toàn bộ thời gian.
+- Nhắn “Dùng Gemini đọc lời mở đầu và ElevenLabs tạo tiếng chuông cửa 2 giây ở giây thứ 5”. Agent gọi `studio ai generate` để tạo lời đọc, hội thoại, hiệu ứng hoặc nhạc. Tài khoản có thể bị tính phí ngay trong giới hạn lượt đã đặt. Khi cả nhóm hoàn tất và agent kết thúc lượt chat, Studio tự nhập kết quả và đặt clip lên timeline. Có thể hoàn tác việc chèn clip bằng ⌘Z. Chi phí đã phát sinh vẫn giữ nguyên.
+- Bản nháp hoặc yêu cầu tải tệp lên để chép lời và căn lời được duyệt trực tiếp trong Chat. Xem lại lịch sử dùng dịch vụ ở **Usage**. Thống kê dựa trên nhật ký cục bộ, không bao gồm nghe thử giọng, công cụ ElevenLabs thủ công và hoạt động ngoài app.
 - Nhật ký AI, lời thoại, kết quả và số liệu sử dụng được lưu cục bộ trong `ai/` cạnh thư mục `credentials/`. Nhật ký không mã hóa. Khóa của tài khoản mới được mã hóa trong `accounts/` với hai tệp riêng cho từng kết nối. Không chia sẻ các thư mục này. Tham khảo [giao diện dành cho agent](docs/ai-providers.md).
 
 ### ElevenLabs
 
-1. Mở **Settings → Voice & API keys**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs trước khi lưu. Nếu đã có khóa trong Keychain trên Mac, chọn **Move from Keychain… → Move key** thay cho thao tác dán khóa. macOS có thể yêu cầu cấp quyền trong bước này. Studio chỉ xóa bản trong Keychain sau khi đọc lại và xác minh bản đã mã hóa. Nếu macOS từ chối xóa, Studio sẽ báo bản cũ vẫn còn. Dán khóa trực tiếp không thay đổi Keychain.
+1. Mở **Settings → Voice & Audio**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs trước khi lưu. Nếu đã có khóa trong Keychain trên Mac, chọn **Move from Keychain… → Move key** thay cho thao tác dán khóa. macOS có thể yêu cầu cấp quyền trong bước này. Studio chỉ xóa bản trong Keychain sau khi đọc lại và xác minh bản đã mã hóa. Nếu macOS từ chối xóa, Studio sẽ báo bản cũ vẫn còn. Dán khóa trực tiếp không thay đổi Keychain.
 2. Mở **Select models…** để chọn nhiều model cho Chat. Bấm **Use** hoặc chọn **Active model** để đặt model cho lần tạo tiếp theo. Studio nhớ lựa chọn khi mở lại. **Voice** cho phép chọn giọng theo tên. Bấm **Refresh** để lấy lại danh sách giọng, hoặc **Enter voice ID** nếu khóa thiếu quyền đọc giọng.
 3. Sửa câu mẫu trong **Voice preview** (tối đa 240 ký tự). **Generate & play…** hiển thị nội dung, model và giọng để duyệt. Xác nhận gửi một yêu cầu có thể tính phí. **Stop** dừng phát và **Replay** phát lại bản tạm trên máy. Rời mục này sẽ xóa bản tạm.
 4. Chọn **# ElevenLabs voice** trong Chat. Dùng **Switch model…** nếu đã chọn nhiều model. Kiểm tra giọng cùng nội dung rồi nhấn **Allow once** cho từng lần gửi. Khi bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần.

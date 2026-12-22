@@ -95,9 +95,50 @@ impl Pick {
     }
 }
 
+/// A # selection asks the agent to invoke a registered tool. It grants no permissions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AgentTool {
+    Edit(crate::local_tools::Op),
+    Audio(emotion_ai_core::Task),
+    Gemini,
+    ElevenLabs,
+}
+impl AgentTool {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Edit(op) => op.label(),
+            Self::Audio(task) => task.title(),
+            Self::Gemini => "Gemini voice",
+            Self::ElevenLabs => "ElevenLabs voice",
+        }
+    }
+    fn instruction(self) -> String {
+        let command = match self {
+            Self::Edit(op) => format!("studio tools run with step id {}", op.id()),
+            Self::Audio(task) => format!(
+                "studio ai {} with capability {}",
+                if task.generates_audio() {
+                    "generate"
+                } else {
+                    "propose"
+                },
+                serde_json::to_string(&task).unwrap()
+            ),
+            Self::Gemini => {
+                "studio ai generate for speech or dialogue with target.provider=gemini".into()
+            }
+            Self::ElevenLabs => {
+                "studio ai generate for speech or dialogue with target.provider=elevenlabs".into()
+            }
+        };
+        format!("Requested tool #{}: use {command}.", self.name())
+    }
+}
+
 /// Sent with the request, even when a different template is selected later.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Attachment {
+    Tool(AgentTool),
     Track {
         id: String,
         name: String,
@@ -122,6 +163,7 @@ pub enum Attachment {
 impl Attachment {
     pub fn name(&self) -> &str {
         match self {
+            Self::Tool(tool) => tool.name(),
             Self::Track { name, .. }
             | Self::Project { name, .. }
             | Self::Asset { name, .. }
@@ -132,6 +174,7 @@ impl Attachment {
     }
     fn describe(&self, p: &Project) -> String {
         match self {
+            Self::Tool(tool) => tool.instruction(),
             Self::Track { id, name } => {
                 format!("Pinned track {} with id {}.", quoted(name), quoted(id))
             }
@@ -444,6 +487,27 @@ mod tests {
             picks,
             frame: 60,
         }
+    }
+
+    #[test]
+    fn requested_tools_travel_with_their_message_and_preserve_the_script() {
+        let mut r = request("Đọc nguyên văn: Xin chào!", vec![]);
+        r.attachments = vec![
+            Attachment::Tool(AgentTool::Gemini),
+            Attachment::Tool(AgentTool::Edit(crate::local_tools::Op::Split)),
+        ];
+        let message = Message(vec![r]);
+        let saved = serde_json::to_vec(&message).unwrap();
+        let loaded: Message = serde_json::from_slice(&saved).unwrap();
+        let prompt = loaded.prompt(&Project::demo(), None);
+        assert!(prompt.contains("target.provider=gemini"));
+        assert!(prompt.contains("studio tools run with step id split"));
+        assert!(prompt.ends_with("Đọc nguyên văn: Xin chào!"));
+        assert!(
+            !Message::from("Unrelated")
+                .prompt(&Project::demo(), None)
+                .contains("Requested tool")
+        );
     }
 
     #[test]

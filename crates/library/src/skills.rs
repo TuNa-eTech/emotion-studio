@@ -11,6 +11,8 @@ use crate::Library;
 
 pub const RULES: &str = include_str!("../project-template/AGENTS.md");
 
+pub const PROJECT_FORMAT: &str = include_str!("../project-template/project-format.md");
+
 pub const FFRAMES_VIDEO: &str =
     include_str!("../project-template/.agents/skills/fframes-video/SKILL.md");
 

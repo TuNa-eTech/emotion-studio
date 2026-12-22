@@ -58,7 +58,7 @@ pub(crate) fn revision(id: &str) -> Result<String, String> {
 pub(crate) fn read_account(id: &str) -> Result<Zeroizing<String>, String> {
     scoped(id)
         .and_then(|s| s.read())
-        .map_err(|_| "Cannot read this account. Reconnect in AI Providers.".into())
+        .map_err(|_| "Cannot read this account. Reconnect in Voice & Audio.".into())
 }
 pub(crate) fn save_account(id: &str, key: &str) -> Result<(), String> {
     scoped(id)

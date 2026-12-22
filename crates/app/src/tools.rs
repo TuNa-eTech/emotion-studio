@@ -12,7 +12,16 @@ use emotion_project::{Content, Files, Project};
 pub const NAME: &str = "studio";
 
 const HELP: &str = "\
-studio ai list         lists available AI tasks. Use studio ai describe TASK and studio ai propose JSON.
+studio schema          reads project.json fields, editing rules and an example
+studio tools list      lists editing tools. Run studio tools run JSON during a chat turn.
+studio ai list         lists available audio tasks. Use studio ai describe TASK for inputs.
+studio ai generate JSON   runs speech, dialogue, sound or music now and auto-adds to the timeline. Charges may apply.
+studio ai wait PLAN    waits up to 30 seconds for generation results
+studio ai propose JSON prepares a draft for review, required for file uploads
+studio ai providers    lists supported providers. Use studio ai models or studio ai list --capability TASK for offers.
+studio ai voices CONNECTION   lists voices and aliases
+studio ai usage        shows project request limits and reservations
+studio ai status PLAN  checks a proposal. Use studio ai results PLAN for outputs.
 studio skill           lists the built-in skill
 studio skill fframes-video   reads the bundled fframes guide
 studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
@@ -66,6 +75,10 @@ pub fn run() -> Option<ExitCode> {
 
 fn command(args: &[&str], folder: &Path) -> Result<String, String> {
     match args {
+        ["help" | "--help"] => Ok(HELP.into()),
+        ["schema"] => Ok(emotion_library::skills::PROJECT_FORMAT.into()),
+        ["tools", ..] => crate::agent_tools::command(args, folder),
+        ["ai"] | ["ai", "help" | "--help"] => Ok(HELP.into()),
         ["ai", rest @ ..] => crate::ai::bridge::command(rest, folder),
         ["skill"] => Ok("studio skill fframes-video".into()),
         ["skill", "fframes-video"] => Ok(emotion_library::skills::FFRAMES_VIDEO.into()),
@@ -146,7 +159,7 @@ fn is_plain(id: &str) -> bool {
     (1..=80).contains(&id.len()) && id.chars().all(plain)
 }
 
-fn load(folder: &Path) -> Result<Project, String> {
+pub(crate) fn load(folder: &Path) -> Result<Project, String> {
     emotion_library::review(folder, None)
         .map_err(|problems| format!("project.json cannot be used:\n{}", list(&problems)))
 }
@@ -272,6 +285,34 @@ mod tests {
     use emotion_library::Library;
 
     use super::*;
+
+    #[test]
+    fn agent_can_discover_the_document_format_without_a_project() {
+        let empty = tempfile::tempdir().unwrap();
+        let help = command(&["help"], empty.path()).unwrap();
+        for name in [
+            "schema",
+            "tools list",
+            "ai list",
+            "annotation",
+            "still",
+            "check",
+            "skill",
+        ] {
+            let command = format!("studio {name}");
+            assert!(help.contains(&command), "{command}");
+            assert!(
+                emotion_library::skills::RULES.contains(&command),
+                "{command}"
+            );
+        }
+        assert!(
+            command(&["schema"], empty.path())
+                .unwrap()
+                .contains("```json")
+        );
+        assert_eq!(empty.path().read_dir().unwrap().count(), 0);
+    }
 
     #[test]
     fn fframes_works_without_project_files_or_cli_skill_discovery() {

@@ -1,8 +1,9 @@
 use super::*;
 use crate::{ai::providers::ALL, services::vault::PRIMARY};
 use emotion_ai_core::{Binding, Target, Task};
-use emotion_ai_runtime::{Data, Job, State};
-use rune_kit::{TextArea, TextInput};
+use emotion_ai_runtime::Data;
+use rune_kit::TextInput;
+mod usage;
 
 fn card_body() -> El {
     col().w_full().min_w(0.).gap(10.).padding(16.)
@@ -67,13 +68,22 @@ fn accounts(s: &Studio, d: &Data, k: &Kit, auto: bool) -> El {
             ),
         ));
     }
-    select("ai-account", "Account", list, &s.ai.account, k, |s, v| {
-        s.ai.select(v.into())
-    })
+    select(
+        if auto {
+            "ai-default-account"
+        } else {
+            "ai-account"
+        },
+        "Account",
+        list,
+        &s.ai.account,
+        k,
+        |s, v| s.ai.select(v.into()),
+    )
 }
 fn tabs(s: &Studio, k: &Kit) -> El {
     let mut bar = buttons();
-    for (i, title) in ["Connections", "Generate", "Plans"].into_iter().enumerate() {
+    for (i, title) in ["Accounts", "Usage"].into_iter().enumerate() {
         let b = Button::new(title)
             .variant(if s.ai.tab == i {
                 ButtonVariant::Contrast
@@ -84,7 +94,7 @@ fn tabs(s: &Studio, k: &Kit) -> El {
                 s.wipe_secret();
                 s.ai.tab = i;
                 s.ai.message.clear();
-                t.scroll_to_y("settings-Providers", 0.);
+                t.scroll_to_y("settings-Voice", 0.);
             })
             .build(k)
             .key(format!("ai-tab-{i}"));
@@ -92,42 +102,53 @@ fn tabs(s: &Studio, k: &Kit) -> El {
     }
     bar
 }
-pub fn content(s: &Studio, k: &Kit) -> Vec<El> {
+pub fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
     let mut rows = vec![tabs(s, k)];
-    if !s.ai.message.is_empty() {
+    if s.ai.tab == 0 && !s.ai.message.is_empty() {
         rows.push(
             label(&s.ai.message, k)
                 .key("ai-status")
                 .color(k.c.icon_accent),
         )
     }
-    let Some(d) = s.ai.data() else { return rows };
     let project = s.projects.trust_key.as_deref().unwrap_or("");
-    match s.ai.tab {
-        1 => rows.extend(generate(s, d, project, k)),
-        2 => rows.extend(plans(s, d, project, k)),
-        _ => rows.extend(connections(s, d, project, k)),
+    match (s.ai.tab, s.ai.data()) {
+        (1, Some(d)) => rows.extend(usage::view(s, d, project, k)),
+        (1, None) => rows.push(label("Audio usage is unavailable.", k)),
+        (_, data) => {
+            rows.push(voice::connection(s, k));
+            if let Some(d) = data {
+                rows.extend(connections(s, d, k));
+                if !d.config.accounts.is_empty() {
+                    rows.push(defaults(s, d, project, k));
+                }
+            }
+            rows.extend(voice::content(s, k, over));
+        }
     }
     rows
 }
-fn connections(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
+fn connections(s: &Studio, d: &Data, k: &Kit) -> Vec<El> {
     let ai = &s.ai;
+    let primary_connected = d.config.account(PRIMARY).is_some();
     let providers = ALL
         .iter()
         .map(|a| (a.id().into(), a.title().into()))
         .collect();
     let form = card_body()
-        .child(select(
-            "ai-provider",
-            "Provider",
-            providers,
-            &ai.provider,
-            k,
-            |s, v| {
-                s.ai.provider = v.into();
-                s.wipe_secret()
-            },
-        ))
+        .children(primary_connected.then(|| {
+            select(
+                "ai-provider",
+                "Service",
+                providers,
+                &ai.provider,
+                k,
+                |s, v| {
+                    s.ai.provider = v.into();
+                    s.wipe_secret()
+                },
+            )
+        }))
         .child(
             TextInput::new(&ai.label)
                 .width(None)
@@ -162,23 +183,18 @@ fn connections(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
                         .disabled(ai.loading),
                 ),
         );
-    let mut rows = vec![anchor(
-        s,
-        "Connections",
-        group("Add account", vec![form], k),
-        k,
-    )];
-    if d.config.accounts.is_empty() {
-        rows.push(note(
-            "Your existing ElevenLabs key appears here when connected in Voice & API keys.",
-            k,
-        ));
+    let title = if primary_connected {
+        "Add another account"
     } else {
+        "Google Gemini"
+    };
+    let mut rows = vec![anchor(s, "Google Gemini", group(title, vec![form], k), k)];
+    if !d.config.accounts.is_empty() {
         let mut controls = card_body().child(accounts(s, d, k, false));
         if let Some(a) = ai.account() {
             let mut actions = buttons();
             if a.id == PRIMARY {
-                actions = actions.child(btn("ai-primary", "Voice settings…", k, |s, t| {
+                actions = actions.child(btn("ai-primary", "Manage ElevenLabs…", k, |s, t| {
                     s.visit_settings(Section::Voice, Some("ElevenLabs"), t)
                 }));
             } else {
@@ -232,30 +248,18 @@ fn connections(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
                         s.ai.confirm_delete = false
                     }))
             }
-            let (count, used) = d.counts(&a.id, project);
             controls = controls.child(label(
                 format!(
-                    "{} · {} voices · {count} requests on this account · {used} in this project",
+                    "{} · {} voices",
                     if a.enabled { "Enabled" } else { "Disabled" },
                     a.catalog.voices.len()
                 ),
                 k,
             ));
-            let mut totals = std::collections::BTreeMap::<&str, u64>::new();
-            for output in d
-                .jobs
-                .iter()
-                .filter(|j| j.connection() == a.id && j.reused.is_none())
-                .filter_map(|j| j.output.as_ref())
-            {
-                for (unit, n) in &output.usage {
-                    *totals.entry(unit).or_default() += n
-                }
-            }
-            for (unit, n) in totals {
-                controls = controls.child(label(format!("{n} {unit} reported"), k))
-            }
-            controls=controls.child(label("Request caps include queued and uncertain submissions. Zero means unlimited. These caps apply to AI plans only.",k));
+            controls = controls.child(label(
+                "Request caps include queued and uncertain submissions. Zero means unlimited.",
+                k,
+            ));
             controls = controls.child(
                 buttons()
                     .child(label("Account cap", k).grow(1.).min_w(0.))
@@ -334,11 +338,11 @@ fn connections(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
                 )
             }
         }
-        rows.push(group("Access and usage", vec![controls], k))
+        rows.push(group("Access and limits", vec![controls], k))
     }
     rows
 }
-fn generate(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
+fn defaults(s: &Studio, d: &Data, project: &str, k: &Kit) -> El {
     let ai = &s.ai;
     let task = ai.task;
     let options = Task::ALL
@@ -356,19 +360,11 @@ fn generate(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
                 if let Some(task) = Task::ALL.into_iter().find(|t| t.title() == v) {
                     s.ai.task = task;
                     s.ai.model.clear();
-                    s.ai.timing = false
+                    s.ai.voice.clear()
                 }
             },
         ))
         .child(accounts(s, d, k, true));
-    if d.config.accounts.is_empty() {
-        body = body.child(btn(
-            "ai-connect-first",
-            "Connect an account…",
-            k,
-            |s, t| s.ai_settings(0, t),
-        ));
-    }
     if let Some(a) = ai.account() {
         let mut models = vec![(String::new(), "Auto".into())];
         models.extend(
@@ -530,379 +526,11 @@ fn generate(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
                 }));
             }
         }
-        body = body.child(
-            buttons()
-                .child(label("Require timed captions", k).min_w(0.).grow(1.))
-                .child(workspace::toggle(
-                    "ai-timing",
-                    "Require timing",
-                    ai.timing,
-                    k,
-                    |s| s.ai.timing = !s.ai.timing,
-                )),
-        );
     }
-    if task.input_audio() {
-        let assets = s
-            .history
-            .project()
-            .assets
-            .iter()
-            .filter(|a| matches!(a.media, emotion_project::Media::Audio { .. }))
-            .map(|a| (a.id.clone(), a.name.clone()))
-            .collect();
-        body = body.child(select(
-            "ai-source",
-            "Upload audio · up to 12 MB",
-            assets,
-            &ai.asset,
-            k,
-            |s, v| s.ai.asset = v.into(),
-        ));
-    }
-    if matches!(task, Task::Sound | Task::Music) {
-        body = body.child(
-            buttons()
-                .child(label("Duration (ms)", k).min_w(0.).grow(1.))
-                .child(
-                    TextInput::new(&ai.duration)
-                        .width(Some(120.))
-                        .label("Milliseconds")
-                        .on_edit(|s: &mut Studio| &mut s.ai.duration)
-                        .build(k)
-                        .key("ai-duration"),
-                ),
-        );
-    }
-    if task != Task::Transcribe {
-        body = body
-            .child(label(
-                match task {
-                    Task::Dialogue => {
-                        "One turn per line, e.g. @Lan: Hello! Use voice IDs or pinned names."
-                    }
-                    Task::Align => "Exact transcript",
-                    Task::Speech => "Exact words to speak",
-                    _ => "Prompt",
-                },
-                k,
-            ))
-            .child(
-                TextArea::new(&ai.text)
-                    .auto_grow(3, 10)
-                    .on_edit(|s: &mut Studio| &mut s.ai.text)
-                    .build(k)
-                    .key("ai-text")
-                    .w_full(),
-            );
-    }
-    body = body.child(
-        buttons()
-            .child(label("Always generate a new result", k).min_w(0.).grow(1.))
-            .child(workspace::toggle(
-                "ai-fresh",
-                "Generate new",
-                ai.fresh,
-                k,
-                |s| s.ai.fresh = !s.ai.fresh,
-            )),
-    );
-    body = body.child(
-        buttons()
-            .child(
-                label("Start at playhead · review before sending", k)
-                    .min_w(0.)
-                    .grow(1.),
-            )
-            .child(primary("ai-draft", "Review plan", k, Studio::draft_ai)),
-    );
-    vec![anchor(
+    anchor(
         s,
-        "Generate",
-        group("Create media", vec![body], k),
+        "Agent defaults",
+        group("Agent defaults", vec![body], k),
         k,
-    )]
-}
-
-fn approve(s: &mut Studio, plan: u64, one: Option<u64>) {
-    let result = s
-        .ai_project()
-        .and_then(|project| s.ai.change(|d| d.approve(&project, plan, one)));
-    s.ai.message = result
-        .err()
-        .unwrap_or("Approved · sending only the listed requests.".into())
-}
-fn job_card(s: &Studio, d: &Data, j: &Job, k: &Kit) -> El {
-    let req = &j.request;
-    let id = j.id;
-    let plan = j.plan;
-    let target = &req.target;
-    let a = d.config.account(j.connection());
-    let mut body = card_body()
-        .key(format!("ai-step-{id}"))
-        .child(
-            text(format!("{}  ·  {:?}", req.capability.title(), j.state))
-                .font(k.ty.ui_medium)
-                .color(k.c.text_base),
-        )
-        .child(label(
-            format!(
-                "#{id} · {} · {} · {}",
-                target.provider,
-                a.map_or("Disconnected", |a| a.label.as_str()),
-                target.model
-            ),
-            k,
-        ))
-        .child(label(
-            format!(
-                "{} · {} ms{}",
-                req.estimate(),
-                req.at_ms,
-                req.after.map_or(String::new(), |n| format!(
-                    " after step #{}",
-                    plan + n as u64
-                ))
-            ),
-            k,
-        ));
-    if !j.source.is_empty() {
-        body = body
-            .child(label(format!("Upload full recording · {}", j.source), k).color(k.c.icon_accent))
-    }
-    let voice = |v: &str| {
-        format!(
-            "{} ({v})",
-            a.and_then(|a| a.catalog.voices.get(v))
-                .map_or("Voice", String::as_str)
-        )
-    };
-    if !req.input.voice.is_empty() {
-        body = body.child(label(voice(&req.input.voice), k))
-    }
-    for turn in &req.input.turns {
-        body = body.child(label(format!("{} · {}", voice(&turn.voice), turn.text), k));
-    }
-    if !req.input.text.is_empty() {
-        body = body.child(label(&req.input.text, k).color(k.c.text_base))
-    }
-    if req.input.timing {
-        body = body.child(label("Timed captions requested", k))
-    }
-    if !j.reason.is_empty() {
-        body = body.child(label(&j.reason, k).color(k.c.danger.fg))
-    }
-    if j.state == State::Review {
-        if !req.fresh
-            && let Some(prev) = d.jobs.iter().rev().find(|job| {
-                job.project == j.project
-                    && job.fingerprint == j.fingerprint
-                    && job.state == State::Ready
-                    && job
-                        .output
-                        .as_ref()
-                        .is_some_and(|o| o.file.is_empty() || s.ai.output_path(o).is_ok())
-            })
-        {
-            let old = prev.id;
-            body = body.child(btn(
-                &format!("ai-reuse-{id}"),
-                &format!("Reuse result #{old} · no request"),
-                k,
-                move |s, _| {
-                    let r = s.ai_project().and_then(|p| s.ai.reuse(&p, id, old));
-                    s.ai.message = r.err().unwrap_or("Reused local result.".into());
-                },
-            ))
-        }
-        body = body.child(label("1 request · exact cost unknown. May use credits.", k));
-    }
-    if matches!(j.state, State::Review | State::Queued) {
-        body = body.child(
-            buttons()
-                .child(btn(&format!("ai-cancel-{id}"), "Cancel", k, move |s, _| {
-                    let result = s
-                        .ai_project()
-                        .and_then(|project| s.ai.change(|d| d.cancel(&project, id)));
-                    s.ai.message = result
-                        .err()
-                        .unwrap_or("Cancelled before submission.".into());
-                }))
-                .children((j.state == State::Review).then(|| {
-                    primary(&format!("ai-approve-{id}"), "Allow once", k, move |s, _| {
-                        approve(s, plan, Some(id))
-                    })
-                    .disabled(rune::is_headless())
-                })),
-        );
-    }
-    if let Some(out) = &j.output {
-        if let Some(old) = j.reused {
-            body = body.child(label(format!("Reused #{old}"), k))
-        }
-        if !out.text.is_empty() {
-            body = body.child(label(&out.text, k))
-        }
-        if !out.request_id.is_empty() {
-            body = body.child(label(format!("Request {}", out.request_id), k))
-        }
-        for (unit, n) in &out.usage {
-            body = body.child(label(format!("{n} {unit}"), k))
-        }
-        if !out.captions.is_empty() {
-            body = body.child(label("Timed captions available", k))
-        }
-        if !out.file.is_empty() && s.ai.output_path(out).is_err() {
-            body = body.child(label("The local result file is missing.", k).color(k.c.danger.fg));
-        } else if let Ok(path) = s.ai.output_path(out) {
-            body = body.child(
-                buttons()
-                    .child(
-                        label(
-                            format!("{} · {:.2} s", out.file, out.duration_ms as f64 / 1000.),
-                            k,
-                        )
-                        .grow(1.)
-                        .min_w(0.),
-                    )
-                    .child(btn(
-                        &format!("ai-open-{id}"),
-                        "Open result",
-                        k,
-                        move |s, tx| s.show_export(&path, false, tx),
-                    )),
-            );
-        }
-    }
-    body
-}
-fn plans(s: &Studio, d: &Data, project: &str, k: &Kit) -> Vec<El> {
-    let mut choices = vec![];
-    for j in d
-        .jobs
-        .iter()
-        .rev()
-        .filter(|j| j.project == project && j.plan == j.id)
-    {
-        choices.push((
-            j.plan.to_string(),
-            format!("Plan {} · {}", j.plan, j.request.capability.title()),
-        ));
-    }
-    let Some(first) = choices.first() else {
-        return vec![note(
-            "Your agent’s proposals and generated media will appear here.",
-            k,
-        )];
-    };
-    let plan =
-        s.ai.focus_plan
-            .filter(|p| d.job(*p).is_some_and(|j| j.project == project))
-            .unwrap_or_else(|| first.0.parse().unwrap());
-    let picker = select(
-        "ai-plan",
-        "Project history",
-        choices,
-        &plan.to_string(),
-        k,
-        |s, v| {
-            s.ai.focus_plan = v.parse().ok();
-            s.ai.message.clear()
-        },
-    );
-    let jobs: Vec<_> = d
-        .jobs
-        .iter()
-        .filter(|j| j.project == project && j.plan == plan)
-        .collect();
-    let waiting = jobs.iter().filter(|j| j.state == State::Review).count();
-    let mut rows = vec![
-        anchor(s, "Plans", picker, k),
-        group(
-            "Generation plan",
-            jobs.iter().map(|j| job_card(s, d, j, k)).collect(),
-            k,
-        ),
-    ];
-    if waiting > 1 {
-        rows.push(note(
-            "Approve only the pending steps shown above. Charges may apply even if interrupted.",
-            k,
-        ));
-        rows.push(
-            primary(
-                "ai-batch",
-                &format!("Approve {waiting} requests"),
-                k,
-                move |s, _| approve(s, plan, None),
-            )
-            .disabled(rune::is_headless()),
-        );
-    }
-    if waiting == 0
-        && !jobs.iter().any(|j| j.active())
-        && jobs.iter().any(|j| {
-            j.output
-                .as_ref()
-                .is_some_and(|o| !o.file.is_empty() || !o.captions.is_empty())
-        })
-    {
-        let media = jobs
-            .iter()
-            .any(|j| j.output.as_ref().is_some_and(|o| !o.file.is_empty()));
-        let locked = s.chat.is_working() || s.media.importer.waiting > 0;
-        let mut ends = std::collections::BTreeMap::new();
-        let mut preview = Vec::new();
-        for j in &jobs {
-            let Some(out) = &j.output else { continue };
-            let base = j
-                .request
-                .after
-                .and_then(|i| ends.get(&(plan + i as u64)).copied())
-                .unwrap_or(0u32);
-            let start = base.saturating_add(j.request.at_ms);
-            let end = start.saturating_add(out.duration_ms);
-            ends.insert(j.id, end);
-            if !out.file.is_empty() || !out.captions.is_empty() {
-                let name = if out.file.is_empty() {
-                    "Captions"
-                } else {
-                    &out.file
-                };
-                preview.push(label(
-                    format!("{} · start {:.3} s", name, f64::from(start) / 1000.),
-                    k,
-                ));
-            }
-        }
-        rows.push(group(
-            "Timeline preview",
-            vec![card_body().children(preview)],
-            k,
-        ));
-        let message = if locked {
-            "Wait for the agent or import to finish."
-        } else {
-            "Use completed steps only. Timeline placement includes timed captions and can be undone."
-        };
-        rows.push(label(message, k));
-        rows.push(
-            buttons()
-                .children(media.then(|| {
-                    btn("ai-add", "Add to Media", k, move |s, _| {
-                        let result = s.use_ai(plan, false);
-                        s.ai.message = result.err().unwrap_or("Sent to Media importer.".into())
-                    })
-                    .disabled(locked)
-                }))
-                .child(
-                    primary("ai-apply", "Apply to Timeline", k, move |s, _| {
-                        let result = s.use_ai(plan, true);
-                        s.ai.message = result.err().unwrap_or("Timeline import requested.".into())
-                    })
-                    .disabled(locked),
-                ),
-        );
-    }
-    rows
+    )
 }

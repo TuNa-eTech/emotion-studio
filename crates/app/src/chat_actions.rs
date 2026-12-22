@@ -9,7 +9,7 @@ use rune::TextEdit;
 
 use crate::chat::{Asking, Chats, Found, Item, Note, Working};
 use crate::pages::Page;
-use crate::request::{Message, Pick, Request};
+use crate::request::{AgentTool, Attachment, Message, Pick, Request};
 use crate::studio::Studio;
 use crate::tools;
 use crate::watch::{Read, Watcher};
@@ -25,6 +25,30 @@ pub const CHAT: &str = "chat";
 impl Studio {
     // What the person does
 
+    pub fn has_agent_tool(&self) -> bool {
+        !self.questions_left()
+            && self
+                .chat
+                .attachments
+                .iter()
+                .any(|a| matches!(a, Attachment::Tool(_)))
+    }
+
+    /// A selection and a tool such as Split or Inspect are a complete request.
+    /// Never use a tool label as script, caption text or a generation prompt.
+    pub fn tool_only_request(&self) -> bool {
+        use crate::local_tools::Op;
+        self.has_agent_tool()
+            && self.chat.attachments.iter().all(|a| match a {
+                Attachment::Tool(AgentTool::Edit(op)) => !matches!(
+                    op,
+                    Op::Title | Op::Board | Op::Captions | Op::Speak | Op::Prompt | Op::Eleven
+                ),
+                Attachment::Tool(_) => false,
+                _ => true,
+            })
+    }
+
     /// Sends what is typed: as an answer if the agent waits for one, else as a message, together
     /// with the requests that wait.
     pub fn send(&mut self) {
@@ -34,6 +58,8 @@ impl Studio {
         let mut words = self.chat.composer.text.trim().to_owned();
         if words.is_empty() && self.has_note_text() {
             words = "Apply the attached preview comments.".into();
+        } else if words.is_empty() && self.tool_only_request() {
+            words = "Use the selected tools.".into();
         }
         if words.is_empty() || !self.chat.takes_messages() {
             return;
@@ -43,6 +69,18 @@ impl Studio {
             return self.answer(words);
         }
         let mut request = self.request(words);
+        if self.has_agent_tool()
+            && self.timeline.region.is_some()
+            && !self
+                .chat
+                .attachments
+                .iter()
+                .any(|a| a.time().is_some() || matches!(a, Attachment::Track { .. }))
+        {
+            self.chat
+                .attachments
+                .push(Attachment::Timeline(Box::new(self.timeline_reference())));
+        }
         request.attachments = std::mem::take(&mut self.chat.attachments);
         request.prefer_attached_time();
         let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);

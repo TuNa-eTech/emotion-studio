@@ -94,6 +94,11 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
         {
             return area;
         }
+        if s.has_agent_tool() {
+            return area
+                .center()
+                .child(small("Your agent will use the selected tools", k).wrap());
+        }
         if !s.chat.attachments.is_empty() || !chat.waiting.is_empty() {
             return area
                 .center()
@@ -403,6 +408,12 @@ pub fn says(step: &Step) -> String {
         StepKind::Edit => format!("Edit {file}"),
         StepKind::Command => match what.strip_prefix("studio ").map(str::trim) {
             Some("check") => "Check project".into(),
+            Some("tools list") => "Find editing tools".into(),
+            Some(cmd) if cmd.starts_with("tools run ") => "Use editing tools".into(),
+            Some(cmd) if cmd.starts_with("ai generate") => "Generate audio".into(),
+            Some(cmd) if cmd.starts_with("ai wait") => "Wait for generated audio".into(),
+            Some(cmd) if cmd.starts_with("ai propose") => "Prepare audio for review".into(),
+            Some(cmd) if cmd.starts_with("ai ") => "Check audio tools and results".into(),
             Some(command) if command.starts_with("still ") => {
                 let frames = command["still ".len()..].trim();
                 let (frames, clip) = match frames.split_once(" --around ") {

@@ -106,14 +106,10 @@ fn store(root: &Path, job: &Job, o: Output) -> Answer<ResultInfo> {
             .map_err(|_| io)?;
         tmp.write_all(&bytes).map_err(|_| io)?;
         tmp.as_file().sync_all().map_err(|_| io)?;
-        let image = job.request.capability == Task::Image;
         result.duration_ms = match emotion_render::probe(tmp.path()).ok() {
-            Some(emotion_render::Probe::Audio { seconds })
-                if !image && seconds > 0. && seconds <= 86400. =>
-            {
+            Some(emotion_render::Probe::Audio { seconds }) if seconds > 0. && seconds <= 86400. => {
                 (seconds * 1000.).round() as u32
             }
-            Some(emotion_render::Probe::Image { size: [w, h] }) if image && w > 0 && h > 0 => 5000,
             _ => return Err("Invalid generated output. Check provider history.".into()),
         };
         tmp.persist_noclobber(root.join(&filename))

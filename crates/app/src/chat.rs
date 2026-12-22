@@ -717,7 +717,7 @@ mod tests {
     /// The rules must not teach an agent a document the app refuses.
     #[test]
     fn the_rules_show_a_document_that_works() {
-        let rules = crate::chat_actions::RULES;
+        let rules = emotion_library::skills::PROJECT_FORMAT;
         let json = rules.split("```json").nth(1).unwrap();
         let json = json.split("```").next().unwrap();
         let folder = std::env::temp_dir().join(format!("emotion-rules-{}", std::process::id()));

@@ -1,4 +1,4 @@
-//! The UI owns this single-writer journal. Agent commands can only propose and inspect.
+//! The UI owns this single-writer journal, including reservations for agent generation.
 use emotion_ai_core::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -42,7 +42,16 @@ pub struct Job {
     pub reason: String,
     pub output: Option<ResultInfo>,
     pub submitted: bool,
+    /// Unix seconds for reservation, dispatch or local reuse. Old journals have no date.
+    #[serde(default)]
+    pub activity_at: Option<u64>,
     pub reused: Option<u64>,
+}
+fn now() -> Option<u64> {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .map(|time| time.as_secs())
 }
 impl Job {
     pub fn connection(&self) -> &str {
@@ -92,16 +101,22 @@ impl Data {
         )
     }
     pub fn propose(&mut self, project: &str, requests: Vec<(Request, String)>) -> Answer<u64> {
-        if !(1..=32).contains(&requests.len())
-            || self
-                .jobs
-                .iter()
-                .filter(|j| j.state == State::Review)
-                .count()
-                + requests.len()
-                > 128
+        if self
+            .jobs
+            .iter()
+            .filter(|j| j.state == State::Review)
+            .count()
+            + requests.len()
+            > 128
         {
             return Err("Submit 1–32 steps. Review or dismiss pending plans first.".into());
+        }
+        self.append_plan(project, requests)
+    }
+
+    fn append_plan(&mut self, project: &str, requests: Vec<(Request, String)>) -> Answer<u64> {
+        if !(1..=32).contains(&requests.len()) {
+            return Err("Submit 1–32 steps.".into());
         }
         let plan = self.jobs.last().map_or(1, |j| j.id + 1);
         let mut jobs = vec![];
@@ -123,12 +138,77 @@ impl Data {
                 reason: String::new(),
                 output: None,
                 submitted: false,
+                activity_at: None,
                 reused: None,
             });
         }
         self.jobs.extend(jobs);
         Ok(plan)
     }
+
+    /// Only the newly submitted text-to-audio batch can reserve requests here.
+    /// Never release existing drafts or upload project files through this path.
+    pub fn generate(&mut self, project: &str, requests: Vec<(Request, String)>) -> Answer<u64> {
+        for (r, source) in &requests {
+            if !r.capability.generates_audio() || !source.is_empty() {
+                return Err("Use studio ai propose for file uploads.".into());
+            }
+            r.validate()?;
+        }
+        let start = self.jobs.len();
+        let plan = self.append_plan(project, requests)?;
+        let result = self.reserve_generation(project, plan, start);
+        if result.is_err() {
+            self.jobs.truncate(start);
+        }
+        result.map(|()| plan)
+    }
+
+    fn reserve_generation(&mut self, project: &str, plan: u64, start: usize) -> Answer<()> {
+        for i in start..self.jobs.len() {
+            let job = &self.jobs[i];
+            if job.request.fresh {
+                continue;
+            }
+            let previous = self.jobs[..start].iter().rev().find(|j| {
+                j.project == project
+                    && j.fingerprint == job.fingerprint
+                    && (j.active() || matches!(j.state, State::Unknown | State::Ready))
+            });
+            if let Some(original) = previous {
+                if original.state != State::Ready {
+                    return Err(format!(
+                        "Matching plan {} is {:?}. Check its status before requesting a fresh take.",
+                        original.plan, original.state
+                    ));
+                }
+                self.reuse(project, job.id, original.id)?;
+            }
+        }
+        if self.jobs[start..].iter().any(|j| j.state == State::Review) {
+            self.approve(project, plan, None)?;
+        }
+        Ok(())
+    }
+    /// A batch is eligible for automatic placement only once all its jobs
+    /// finish successfully. Keep partial output available for manual recovery.
+    pub fn generation_ready(&self, project: &str, plan: u64) -> Option<bool> {
+        let mut jobs = self
+            .jobs
+            .iter()
+            .filter(|j| j.project == project && j.plan == plan)
+            .peekable();
+        jobs.peek()?;
+        let mut ready = true;
+        for j in jobs {
+            if j.active() || j.state == State::Review {
+                return None;
+            }
+            ready &= j.state == State::Ready;
+        }
+        Some(ready)
+    }
+
     pub fn approve(&mut self, project: &str, plan: u64, one: Option<u64>) -> Answer<()> {
         let mut reservations = BTreeMap::<String, usize>::new();
         let mut ids = vec![];
@@ -155,7 +235,9 @@ impl Data {
             return Err("Nothing pending for this project".into());
         }
         for id in ids {
-            self.job_mut(id)?.state = State::Queued
+            let job = self.job_mut(id)?;
+            job.activity_at = now();
+            job.state = State::Queued
         }
         Ok(())
     }
@@ -236,6 +318,7 @@ impl Data {
         } else {
             j.state = State::Running;
             j.submitted = true;
+            j.activity_at = now();
         }
         Some(j.clone())
     }
@@ -290,6 +373,7 @@ impl Data {
         j.state = State::Ready;
         j.output = out;
         j.reused = Some(source);
+        j.activity_at = now();
         Ok(())
     }
 }
@@ -331,7 +415,22 @@ impl Queue {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Data::default(),
             Err(_) => return Err(IO.into()),
         };
+        // Retain receipts from earlier builds while dropping retired capabilities from discovery.
+        let config = &mut data.config;
+        for a in &mut config.accounts {
+            a.catalog.offers.retain(|o| Task::ALL.contains(&o.task));
+        }
+        config.defaults.retain(|t, _| Task::ALL.contains(t));
+        for map in config.projects.values_mut() {
+            map.retain(|t, _| Task::ALL.contains(t));
+        }
         for j in &mut data.jobs {
+            if matches!(j.state, State::Review | State::Queued)
+                && !Task::ALL.contains(&j.request.capability)
+            {
+                j.state = State::Cancelled;
+                j.reason = "This task is no longer available.".into();
+            }
             match j.state {
                 State::Running => {
                     j.state = State::Unknown;
@@ -390,7 +489,7 @@ mod tests {
                 label: id.into(),
                 revision: "v1".into(),
                 catalog: Catalog {
-                    offers: vec![Offer::new(Task::Image, "paint", false, 0)],
+                    offers: vec![Offer::new(Task::Sound, "effects", false, 0)],
                     voices: Default::default(),
                 },
                 disabled: Default::default(),
@@ -403,13 +502,14 @@ mod tests {
     fn step(id: &str) -> (Request, String) {
         (
             Request {
-                capability: Task::Image,
+                capability: Task::Sound,
                 target: Target {
                     connection: id.into(),
                     ..Default::default()
                 },
                 input: Input {
-                    text: "sky".into(),
+                    text: "wind".into(),
+                    duration_ms: 1000,
                     ..Default::default()
                 },
                 at_ms: 100,
@@ -419,6 +519,86 @@ mod tests {
             String::new(),
         )
     }
+    #[test]
+    fn previous_catalog_keeps_audio_and_blocks_retired_tasks() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ai");
+        let mut q = Queue::open(path.clone()).unwrap();
+        q.change(|d| {
+            *d = fixture();
+            d.propose("p", vec![step("one")])?;
+            let a = &mut d.config.accounts[0];
+            a.catalog
+                .offers
+                .push(Offer::new(Task::Image, "retired", false, 0));
+            d.config.defaults.insert(Task::Image, Target::default());
+            d.jobs[0].request.capability = Task::Image;
+            Ok(())
+        })
+        .unwrap();
+        drop(q);
+        let q = Queue::open(path).unwrap();
+        let d = q.data();
+        assert_eq!(d.config.accounts[0].catalog.offers.len(), 1);
+        assert!(d.config.defaults.is_empty());
+        assert_eq!(d.jobs[0].state, State::Cancelled);
+        assert!(d.jobs[0].request.validate().is_err());
+        assert!(d.config.resolve("p", step("one").0).is_ok());
+    }
+    #[test]
+    fn automatic_generation_reserves_only_the_new_batch_and_waits_for_all_outputs() {
+        let mut d = fixture();
+        let draft = d.propose("p", vec![step("one")]).unwrap();
+        let mut next = step("two");
+        next.0.after = Some(0);
+        let plan = d.generate("p", vec![step("one"), next]).unwrap();
+        assert_eq!(d.job(draft).unwrap().state, State::Review);
+        assert_eq!(d.counts("one", "p"), (1, 2));
+        assert_eq!(d.generation_ready("p", plan), None);
+        assert!(d.next("other").is_none());
+        assert_eq!(d.next("p").unwrap().id, plan);
+        assert!(d.next("p").is_none());
+        assert!(d.generate("p", vec![step("one")]).is_err());
+        d.complete(plan, Ok(ResultInfo::default())).unwrap();
+        assert_eq!(d.generation_ready("p", plan), None);
+        assert_eq!(d.next("p").unwrap().id, plan + 1);
+        d.complete(plan + 1, Ok(ResultInfo::default())).unwrap();
+        assert_eq!(d.generation_ready("p", plan), Some(true));
+        assert_eq!(d.generation_ready("other", plan), None);
+        let mut repeat = step("one");
+        repeat.0.at_ms = 900;
+        let reused = d.generate("p", vec![repeat]).unwrap();
+        assert_eq!(d.job(reused).unwrap().reused, Some(plan));
+        assert_eq!(d.counts("one", "p"), (1, 2));
+        assert_eq!(d.generation_ready("p", reused), Some(true));
+        assert!(d.next("p").is_none());
+    }
+
+    #[test]
+    fn automatic_generation_cannot_upload_exceed_caps_or_repeat_an_unknown_submission() {
+        let mut d = fixture();
+        let mut upload = step("one");
+        upload.0.capability = Task::Transcribe;
+        upload.0.input = Input {
+            asset: "asset".into(),
+            ..Default::default()
+        };
+        assert!(d.generate("p", vec![upload]).is_err());
+        d.config.project_limit = 1;
+        assert!(d.generate("p", vec![step("one"), step("two")]).is_err());
+        assert!(d.jobs.is_empty());
+        let id = d.generate("p", vec![step("one")]).unwrap();
+        d.next("p").unwrap();
+        d.complete(id, Err("timed out".into())).unwrap();
+        assert_eq!(d.generation_ready("p", id), Some(false));
+        d.config.project_limit = 0;
+        assert!(d.generate("p", vec![step("one")]).is_err());
+        assert_eq!(d.jobs.len(), 1);
+        let mut fresh = step("one");
+        fresh.0.fresh = true;
+        assert!(d.generate("p", vec![fresh]).is_ok());
+    }
+
     #[test]
     fn atomic_plan_and_budgets() {
         let mut d = fixture();

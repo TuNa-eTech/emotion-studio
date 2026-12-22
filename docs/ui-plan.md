@@ -293,7 +293,7 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 
 - `Page::Settings` thay sidebar dự án bằng danh mục. Từ 760 điểm hiển thị hai cột. Dưới ngưỡng đó dùng menu cạnh ô tìm kiếm. Mỗi nhóm có vùng cuộn riêng. Danh sách trong `settings.rs` cung cấp tên, từ khóa và đích đến cho tìm kiếm. Dữ liệu người dùng nằm ngoài chỉ mục.
 - General, Editing và Export dùng lại trạng thái của trình dựng. Mã mục gần nhất và thư mục xuất cố định dùng `settings-section` và `export-fixed-folder`. Lỗi lưu có thể thử lại. Storage đo và dọn bản xem trước bằng worker, xác minh lại từng tệp đã được duyệt trước khi xóa.
-- Chat agents chỉ kiểm tra CLI theo yêu cầu. Local models dùng chung bộ tải lúc khởi động và có thể hủy từng gói. Voice & API keys tải danh sách khi người dùng kết nối hoặc làm mới, tự mã hóa khóa trên máy và cho chọn nhiều model. Trên Mac, người dùng có thể chuyển khóa cũ từ Keychain một lần. Mỗi lượt dùng một model đang chọn. Nghe thử cần xác nhận, phát lại dùng bản tạm trên máy. Chuyển mục xóa phần khóa vừa gõ. Trở lại Review vẫn cần người dùng duyệt từng lượt.
+- Chat agents chỉ kiểm tra CLI theo yêu cầu. Local models dùng chung bộ tải lúc khởi động và có thể hủy từng gói. Voice & Audio tải danh sách khi người dùng kết nối hoặc làm mới, tự mã hóa khóa trên máy và cho chọn nhiều model. Trên Mac, người dùng có thể chuyển khóa cũ từ Keychain một lần. Mỗi lượt dùng một model đang chọn. Nghe thử cần xác nhận, phát lại dùng bản tạm trên máy. Chuyển mục xóa phần khóa vừa gõ. Trở lại Review vẫn cần người dùng duyệt từng lượt.
 - Shortcuts nhóm phím theo phạm vi. About lấy phiên bản gói khi biên dịch và mở giấy phép ngay trong ứng dụng. Xem [hướng dẫn Settings](../README.md#tùy-chỉnh-emotion-studio).
 
 ## Thứ tự và phụ thuộc

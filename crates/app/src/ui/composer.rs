@@ -167,6 +167,7 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         (true, _) => "Or type your answer",
         (false, true) => "Queue a message for later",
         _ if tools => "Add instructions or context…",
+        _ if s.has_agent_tool() => "Tell your agent what to do…",
         _ if !chat.attachments.is_empty() => "Add a comment or instructions…",
         _ if width < 336. => "Message Studio. @ files, # tools",
         _ => "Message Studio. Type @ for files, # for tools",
@@ -296,7 +297,10 @@ fn send(s: &Studio, k: &Kit) -> El {
     let chat = &s.chat;
     let answers = s.questions_left();
     let planned = !answers && !chat.chats.now().steps.is_empty();
-    let empty = !planned && chat.composer.text.trim().is_empty() && !s.has_note_text();
+    let empty = !planned
+        && chat.composer.text.trim().is_empty()
+        && !s.has_note_text()
+        && !s.tool_only_request();
     let missing = !planned && !chat.takes_messages();
     if empty && (chat.is_working() || chat.local.job.is_some()) {
         return IconButton::new(&icons::STOP)

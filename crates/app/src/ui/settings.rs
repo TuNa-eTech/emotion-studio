@@ -102,7 +102,6 @@ fn glyph(section: Section) -> &'static Icon {
         Agents => &icons::TERMINAL,
         Models => &icons::COMPUTER,
         Voice => &icons::SPEAKER,
-        Providers => &icons::SOUND,
         About => &icons::SPARKLE,
     }
 }
@@ -137,7 +136,7 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
         if let Some(title) = match i {
             0 => Some("WORKSPACE"),
             5 => Some("AI & TOOLS"),
-            9 => Some("APPLICATION"),
+            8 => Some("APPLICATION"),
             _ => None,
         } {
             list = list.child(
@@ -253,8 +252,7 @@ pub fn view(s: &Studio, (width, height): (f32, f32), k: &Kit, over: &mut Vec<El>
         match sec {
             Agents => tools::agents(s, k),
             Models => tools::models(s, k),
-            Voice => voice::content(s, k, over),
-            Providers => providers::content(s, k),
+            Voice => providers::content(s, k, over),
             _ => workspace::content(s, inner, k),
         }
     };

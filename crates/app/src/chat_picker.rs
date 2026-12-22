@@ -1,7 +1,12 @@
 //! Caret-aware composer picker. Picking binds identities, not display names.
 use crate::{
-    importer::Then, local_tools::Op, pages::Page, request::Attachment, studio::Studio,
-    timeline::timecode, timeline_refs::Reference,
+    importer::Then,
+    local_tools::Op,
+    pages::Page,
+    request::{AgentTool, Attachment},
+    studio::Studio,
+    timeline::timecode,
+    timeline_refs::Reference,
 };
 use rune::{Key, KeyEvent, Tx};
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
@@ -27,7 +32,7 @@ pub enum Action {
     Library,
     LibraryFile(String),
     Tool(Op),
-    Generate(emotion_ai_core::Task),
+    AgentTool(AgentTool),
     Workflow(usize),
     Page(usize),
     Command(&'static str),
@@ -328,27 +333,45 @@ impl Studio {
                 )
             }
         } else if sign == '#' {
-            for task in emotion_ai_core::Task::ALL {
+            let mut suggest = |tool: AgentTool, detail: &str, group: &str| {
+                let added = self.chat.attachments.contains(&Attachment::Tool(tool));
                 add(
-                    task.title(),
-                    "AI Providers · review before sending",
-                    "AI",
-                    "Create",
-                    Action::Generate(task),
-                )
+                    tool.name(),
+                    detail,
+                    if added { "Added" } else { "Agent" },
+                    group,
+                    Action::AgentTool(tool),
+                );
+            };
+            for task in emotion_ai_core::Task::ALL {
+                let detail = match task {
+                    emotion_ai_core::Task::Speech => "Text to speech · đọc lời",
+                    emotion_ai_core::Task::Dialogue => "Multiple voices · hội thoại",
+                    emotion_ai_core::Task::Music => "Background music · tạo nhạc nền",
+                    emotion_ai_core::Task::Sound => "Sound effects · hiệu ứng âm thanh",
+                    _ => "Voice & Audio · review before sending",
+                };
+                suggest(AgentTool::Audio(task), detail, "Create");
             }
+            suggest(
+                AgentTool::Gemini,
+                "Speech and dialogue · Gemini TTS",
+                "Create",
+            );
+            suggest(
+                AgentTool::ElevenLabs,
+                "Speech and dialogue · ElevenLabs TTS",
+                "Create",
+            );
             for &op in Op::ALL {
+                if op == Op::Eleven {
+                    continue;
+                }
                 let group = match op.group() {
                     "Review" | "Model" | "Service" => "More",
                     s => s,
                 };
-                add(
-                    op.label(),
-                    op.detail(),
-                    self.tool_tag(op),
-                    group,
-                    Action::Tool(op),
-                )
+                suggest(AgentTool::Edit(op), op.detail(), group);
             }
         }
         if !query.is_empty() {
@@ -591,12 +614,18 @@ impl Studio {
                 self.use_media(vec![id], Then::Mention);
                 return;
             }
-            Action::Generate(task) => {
-                self.ai.task = task;
-                self.ai.model.clear();
-                self.ai.timing = false;
-                self.ai.text = rune::TextEdit::new(self.chat.composer.text.trim().to_owned());
-                self.ai_settings(1, tx);
+            Action::AgentTool(tool) => {
+                let pin = Attachment::Tool(tool);
+                if let Some(index) = self.chat.attachments.iter().position(|a| a == &pin) {
+                    self.chat.attachments.remove(index);
+                } else if self.chat.chats.now().steps.is_empty() {
+                    self.attach(pin);
+                } else {
+                    return self
+                        .local_error("Finish or clear the manual steps before asking the agent.");
+                }
+                self.save_chats();
+                tx.scroll_to_bottom("attachments");
                 return;
             }
             Action::Tool(op) => {

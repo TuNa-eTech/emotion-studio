@@ -24,23 +24,22 @@ pub struct Ai {
     pub provider: String,
     pub label: TextEdit,
     pub secret: TextEdit,
-    pub text: TextEdit,
     pub alias: TextEdit,
     pub account: String,
     pub task: Task,
     pub model: String,
     pub voice: String,
-    pub asset: String,
-    pub timing: bool,
-    pub duration: TextEdit,
     pub limit: TextEdit,
     pub project_limit: TextEdit,
     pub confirm_delete: bool,
     pub message: String,
     pub focus_plan: Option<u64>,
+    // Only new Chat generations in this open project can insert clips automatically.
+    auto_place: std::collections::BTreeSet<u64>,
     pub loading: bool,
     pub tab: usize,
-    pub fresh: bool,
+    pub usage_days: u32,
+    pub usage_project: bool,
     tx: mpsc::Sender<Event>,
     rx: mpsc::Receiver<Event>,
 }
@@ -77,31 +76,28 @@ impl Ai {
             provider: "gemini".into(),
             label: Default::default(),
             secret: TextEdit::default().secure(),
-            text: Default::default(),
             alias: Default::default(),
             account: String::new(),
             task: Task::Speech,
             model: String::new(),
             voice: String::new(),
-            asset: String::new(),
-            timing: false,
-            duration: TextEdit::new("3000"),
             limit: Default::default(),
             project_limit,
             confirm_delete: false,
             message,
             focus_plan: None,
+            auto_place: Default::default(),
             loading: false,
             tab: 0,
-            fresh: false,
+            usage_days: 0,
+            usage_project: false,
             tx,
             rx,
         }
     }
     pub fn switch_project(&mut self) {
+        self.auto_place.clear();
         self.focus_plan = None;
-        self.text = Default::default();
-        self.asset.clear();
         self.message.clear();
         self.bridge = None;
         if self
@@ -138,7 +134,6 @@ impl Ai {
         self.confirm_delete = false;
         self.model.clear();
         self.voice.clear();
-        self.timing = false;
         let account = self.data().and_then(|d| d.config.account(&self.account));
         self.limit = TextEdit::new(account.map_or(0, |a| a.request_limit).to_string());
     }
@@ -163,6 +158,7 @@ impl Ai {
                     Ok(())
                 });
             }
+            self.provider = "gemini".into();
             if self.account == PRIMARY {
                 self.select(String::new());
             }
@@ -330,20 +326,16 @@ impl Studio {
             .clone()
             .ok_or("Cannot identify the project folder.".into())
     }
-    pub fn ai_settings(&mut self, tab: usize, tx: &mut rune::Tx) {
-        self.ai.tab = tab;
-        self.go(crate::pages::Page::Settings);
-        self.settings.focus = Some("composer".into());
-        self.visit_settings(crate::settings::Section::Providers, None, tx);
-        tx.scroll_to_y("settings-Providers", 0.);
-    }
-    pub fn propose_ai(&mut self, requests: Vec<Request>) -> Answer<u64> {
+    fn submit_ai(&mut self, requests: Vec<Request>, generate: bool) -> Answer<u64> {
         let project = self.ai_project()?;
         if requests.len() > 32 {
             return Err("Limit plans to 32 steps.".into());
         }
         let mut steps = vec![];
         for r in requests {
+            if generate && !r.capability.generates_audio() {
+                return Err("Use studio ai propose for uploads.".into());
+            }
             r.validate()?;
             let source = if r.capability.input_audio() {
                 let a = media::source(self.history.project(), &self.media.files, &r.input.asset)?;
@@ -354,68 +346,21 @@ impl Studio {
             steps.push((r, source))
         }
         let id = self.ai.change(|d| {
-            let plan = d.propose(&project, steps)?;
+            let plan = if generate {
+                d.generate(&project, steps)?
+            } else {
+                d.propose(&project, steps)?
+            };
             for j in d.jobs.iter().filter(|j| j.plan == plan) {
                 providers::find(&j.request.target.provider)?.validate(&j.request)?;
             }
             Ok(plan)
         })?;
         self.ai.focus_plan = Some(id);
-        self.ai.message = format!("Plan {id} is ready for review.");
+        if generate {
+            self.ai.auto_place.insert(id);
+        }
         Ok(id)
-    }
-    pub fn draft_ai(&mut self, tx: &mut rune::Tx) {
-        let a = &self.ai;
-        let task = a.task;
-        let mut input = Input {
-            timing: a.timing,
-            ..Default::default()
-        };
-        if task == Task::Speech {
-            input.voice = a.voice.clone()
-        }
-        if task.input_audio() {
-            input.asset = a.asset.clone()
-        }
-        if task == Task::Dialogue {
-            for line in a.text.text.lines().filter(|s| !s.trim().is_empty()) {
-                let Some((voice, text)) = line.split_once(':') else {
-                    self.ai.message = "Use one voice ID or @alias and a colon per line.".into();
-                    return;
-                };
-                input.turns.push(Turn {
-                    voice: voice.trim().into(),
-                    text: text.trim().into(),
-                });
-            }
-        } else if task != Task::Transcribe {
-            input.text = a.text.text.trim().into()
-        }
-        if matches!(task, Task::Music | Task::Sound) {
-            input.duration_ms = a.duration.text.trim().parse().unwrap_or_default()
-        }
-        let target = Target {
-            connection: a.account.clone(),
-            model: a.model.clone(),
-            ..Default::default()
-        };
-        let at_ms = (u64::from(self.timeline.playhead()) * 1000
-            / u64::from(self.history.project().fps)) as u32;
-        let request = Request {
-            capability: task,
-            input,
-            target,
-            at_ms,
-            after: None,
-            fresh: a.fresh,
-        };
-        match self.propose_ai(vec![request]) {
-            Ok(_) => {
-                self.ai.tab = 2;
-                tx.scroll_to_y("settings-Providers", 0.);
-            }
-            Err(e) => self.ai.message = e,
-        }
     }
     pub fn poll_ai(&mut self, tx: &mut rune::Tx) -> bool {
         let mut news = self.poll_bridge();
@@ -466,6 +411,49 @@ impl Studio {
             });
             tx.wake_after(std::time::Duration::from_millis(100));
         }
+        // The agent watcher owns project.json during a turn. Let it finish
+        // before importing assets, then place one complete batch per undo step.
+        if !self.ai.auto_place.is_empty()
+            && !self.chat.is_working()
+            && self.media.importer.waiting == 0
+            && self.chat.local.job.is_none()
+            && let Some((plan, ready)) = self.ai.next_placement(project)
+        {
+            self.ai.auto_place.remove(&plan);
+            if ready && self.projects.verify_trust_folder() {
+                match self.use_ai(plan, true) {
+                    Ok(()) => {
+                        if self.ai.focus_plan == Some(plan) {
+                            self.ai.focus_plan = None;
+                        }
+                    }
+                    Err(e) => {
+                        self.media.complain(e.clone());
+                        self.ai.message = e;
+                    }
+                }
+            } else {
+                self.ai.focus_plan = Some(plan);
+                self.chat.local.notice =
+                    Some("Audio incomplete. Check the failed steps in Chat.".into());
+            }
+            tx.wake_after(std::time::Duration::from_millis(100));
+            news = true;
+        }
         news
+    }
+}
+
+impl Ai {
+    pub fn placing(&self, plan: u64) -> bool {
+        self.auto_place.contains(&plan)
+    }
+
+    fn next_placement(&self, project: &str) -> Option<(u64, bool)> {
+        let data = self.data()?;
+        self.auto_place.iter().find_map(|&plan| {
+            data.generation_ready(project, plan)
+                .map(|ready| (plan, ready))
+        })
     }
 }
