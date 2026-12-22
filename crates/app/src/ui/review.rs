@@ -4,10 +4,7 @@ use crate::annotation::{Annotation, COLORS, Line, Pen, scale};
 use crate::canvas::{Fit, timecode};
 use crate::review::{Gesture, Mode};
 use crate::studio::Studio;
-use rune::{
-    Color, El, Key, PopupItem, PopupMenu, Shape, SurfaceFit, Tx, col, el, icon, row, text,
-    text_input,
-};
+use rune::{Color, El, Key, PopupItem, PopupMenu, Shape, SurfaceFit, Tx, col, el, row, text};
 use rune_kit::Kit;
 
 fn link(
@@ -16,17 +13,13 @@ fn link(
     k: &Kit,
     f: impl Fn(&mut Studio, &mut Tx) + 'static,
 ) -> El {
-    let title = title.into();
-    k.interactive(row())
-        .key(id.into())
-        .role("button")
-        .label(title.clone())
-        .h(27.)
-        .radius(6.)
-        .center()
-        .px(7.)
-        .child(text(title).font(k.ty.small).color(k.c.text_base))
+    rune_kit::Button::new(title.into())
+        .variant(rune_kit::ButtonVariant::Ghost)
+        .control_size(rune_kit::ControlSize::Small)
         .on_press(f)
+        .build(k)
+        .key(id.into())
+        .h(26.)
 }
 pub fn chip(s: &Studio, n: &Annotation, index: Option<usize>, k: &Kit) -> El {
     let note = n.clone();
@@ -117,30 +110,29 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
     ];
     let choices = modes.map(|(mode, glyph, tip)| {
         let active = s.review.mode == mode;
-        let tint = if active {
-            k.c.icon_accent
-        } else {
-            k.c.text_base
+        let choose = move |s: &mut Studio, tx: &mut Tx| {
+            s.choose_tool(mode);
+            tx.focus("stage", false);
         };
-        let key = format!("preview-{}", mode.name().to_lowercase());
-        let b = k
-            .interactive(row())
-            .key(key)
-            .role("button")
+        let button = if width >= 466. {
+            rune_kit::Button::new(mode.name())
+                .variant(rune_kit::ButtonVariant::Ghost)
+                .icon(glyph)
+                .pressed(active)
+                .on_press(choose)
+                .build(k)
+        } else {
+            rune_kit::IconButton::new(glyph)
+                .variant(rune_kit::IconButtonVariant::Ghost)
+                .pressed(active)
+                .side(if width < 270. { 26. } else { 30. })
+                .on_press(choose)
+                .build(k)
+        };
+        button
+            .key(format!("preview-{}", mode.name().to_lowercase()))
             .label(mode.name())
             .help(tip)
-            .center()
-            .px(if width < 270. { 5. } else { 8. })
-            .gap(5.)
-            .h(29.)
-            .radius(7.)
-            .child(icon(glyph, 16.).color(tint))
-            .children((width >= 466.).then(|| text(mode.name()).font(k.ty.small).color(tint)))
-            .on_press(move |s: &mut Studio, tx: &mut Tx| {
-                s.choose_tool(mode);
-                tx.focus("stage", false);
-            });
-        if active { b.fill(k.c.pressed) } else { b }
     });
     let focus = action(
         "focus-preview",
@@ -561,21 +553,15 @@ fn editor(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> El {
     let sketch = s.review.sketch.as_ref().unwrap();
     let mark = &sketch.note;
     let w = (stage[0] - 12.).min(294.);
-    let [x, y] = beside(mark.at, fit, stage, w, 115.);
-    let edit = text_input(&sketch.text, k.ty.ui_compact)
-        .key("comment-body")
+    const HEIGHT: f32 = 121.;
+    let [x, y] = beside(mark.at, fit, stage, w, HEIGHT);
+    let edit = rune_kit::TextArea::new(&sketch.text)
+        .width(None)
+        .auto_grow(2, 2)
         .label("Comment")
-        .w_full()
-        .h(46.)
-        .px(6.)
-        .py(4.)
-        .placeholder("What should change?", k.c.text_muted)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
-        .border(1., k.c.border_base)
-        .radius(5.)
+        .placeholder("What should change?")
         .on_edit_opt(|s: &mut Studio| s.review.sketch.as_mut().map(|e| &mut e.text))
-        .on_input_key(|s: &mut Studio, e, tx: &mut Tx| match e.key {
+        .on_key(|s: &mut Studio, e, tx: &mut Tx| match e.key {
             Key::Escape => {
                 if !s.hold_review(crate::review::Leave::Dismiss) {
                     s.review.reset();
@@ -588,7 +574,9 @@ fn editor(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> El {
             }
             _ => false,
         })
-        .on_submit(save_note);
+        .on_submit(save_note)
+        .build(k)
+        .key("comment-body");
     let region = s
         .timeline
         .region
@@ -623,7 +611,8 @@ fn editor(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> El {
             .help("Apply to the loop range"),
         );
     }
-    panel("comment-editor", w, 115., x, y, k)
+    panel("comment-editor", w, HEIGHT, x, y, k)
+        .gap(4.)
         .child(
             row()
                 .center_y()
@@ -814,14 +803,18 @@ fn paint_tools(s: &Studio, stage: [f32; 2], k: &Kit) -> El {
     let color = s.review.color;
     controls = controls
         .child(
-            k.interactive(el())
-                .key("ink-color")
-                .role("button")
-                .label("Stroke color")
-                .size(19., 19.)
-                .radius(10.)
-                .fill(Color::srgb(COLORS[color]))
-                .on_press(move |s: &mut Studio| s.review.color = (color + 1) % COLORS.len()),
+            rune_kit::IconButton::from_el(
+                el().size(16., 16.)
+                    .radius(8.)
+                    .fill(Color::srgb(COLORS[color])),
+            )
+            .variant(rune_kit::IconButtonVariant::Ghost)
+            .side(22.)
+            .help("Stroke color")
+            .on_press(move |s: &mut Studio| s.review.color = (color + 1) % COLORS.len())
+            .build(k)
+            .key("ink-color")
+            .label("Stroke color"),
         )
         .child(
             link("ink-width", ["2", "4", "7"][s.review.weight], k, |s, _| {

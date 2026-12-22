@@ -3,16 +3,11 @@ use super::icons;
 use crate::canvas::timecode;
 use crate::export::{End, Level, QUALITIES, SIZES, audio_in, megabytes};
 use crate::studio::Studio;
-use rune::{
-    El, PopupItem, PopupMenu, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input,
-};
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, Dialog, IconButton, IconButtonVariant, Kit, Progress,
 };
 
-fn control(k: &Kit) -> El {
-    k.focus_ring(k.interactive(row()).focusable(true), 2., 1.)
-}
 fn small(words: impl Into<String>, k: &Kit) -> El {
     text(words.into()).font(k.ty.small).color(k.c.text_muted)
 }
@@ -199,19 +194,16 @@ fn summary(s: &Studio, k: &Kit, width: f32, short: bool, narrow: bool, editing: 
         "Entire timeline".into()
     };
     let can_pick = editing && (s.timeline.region.is_some() || e.draft.range.is_some());
-    let pick = control(k)
-        .key("export-range")
-        .role("button")
-        .label(range.clone())
-        .center_y()
-        .gap(8.)
-        .h(32.)
-        .px(9.)
-        .radius(8.)
-        .fill(k.c.pressed)
-        .disabled(!can_pick)
-        .child(label(range, k))
-        .children(can_pick.then(|| icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted)))
+    let pick = Button::new(range)
+        .variant(ButtonVariant::Outline)
+        .control_size(ControlSize::Large)
+        .disabled(!can_pick);
+    let pick = if can_pick {
+        pick.trailing(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
+    } else {
+        pick
+    };
+    let pick = pick
         .on_press(|s: &mut Studio, tx: &mut Tx| {
             let part = s.exporter.draft.range.is_some();
             let menu = PopupMenu::new()
@@ -229,7 +221,9 @@ fn summary(s: &Studio, k: &Kit, width: f32, short: bool, narrow: bool, editing: 
                 };
                 s.export_picture();
             });
-        });
+        })
+        .build(k)
+        .key("export-range");
     side = side.child(
         row()
             .w_full()
@@ -282,100 +276,87 @@ fn summary(s: &Studio, k: &Kit, width: f32, short: bool, narrow: bool, editing: 
 
 fn form(s: &Studio, k: &Kit, short: bool) -> El {
     let e = &s.exporter;
-    let input = k
-        .focus_ring(text_input(&e.draft.name, k.ty.ui), 1., 3.)
-        .key("export-name")
+    let input = rune_kit::TextInput::new(&e.draft.name)
         .label("File name")
-        .single_line()
-        .grow(1.)
-        .min_w(0.)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .width(None)
+        .height(if short { 34. } else { 38. })
         .on_edit(|s: &mut Studio| &mut s.exporter.draft.name)
         .on_submit(|s: &mut Studio, _: &mut Tx| s.start_export());
-    let field = || {
-        row()
-            .w_full()
-            .center_y()
-            .h(if short { 34. } else { 38. })
-            .px(11.)
-            .gap(8.)
-            .fill(k.c.page)
-            .radius(9.)
-            .border(1., k.c.border_base)
+    let input = if e.draft.has_extension() {
+        input
+    } else {
+        input.trailing(small(".mp4", k))
     };
-    let name = field()
-        .child(input)
-        .children((!e.draft.has_extension()).then(|| small(".mp4", k)));
+    let name = input.build(k).key("export-name");
     let path = e
         .draft
         .folder
         .as_ref()
         .map(|d| d.display().to_string())
         .unwrap_or_else(|| "Choose folder".into());
-    let folder = field()
-        .child(icon(&icons::FOLDER_OPEN, 16.).color(k.c.text_muted))
+    let folder = row()
+        .w_full()
+        .center_y()
+        .gap(8.)
         .child(
-            control(k)
-                .grow(1.)
-                .min_w(0.)
-                .center_y()
-                .gap(6.)
-                .h_full()
+            Button::new(path.clone())
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Large)
+                .icon(&icons::FOLDER_OPEN)
+                .trailing(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
+                .label_with({
+                    let path = path.clone();
+                    move |font, color| {
+                        text(path)
+                            .font(font)
+                            .color(color)
+                            .grow(1.)
+                            .min_w(0.)
+                            .truncate_middle()
+                    }
+                })
+                .on_press(recent)
+                .build(k)
                 .key("export-folders")
-                .role("button")
+                .help(path)
                 .label("Recent export folders")
-                .help(path.clone())
-                .child(label(path, k).min_w(0.).grow(1.).truncate_middle())
-                .child(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
-                .on_press(recent),
+                .grow(1.)
+                .min_w(0.),
         )
-        .child(
-            control(k)
-                .key("export-browse")
-                .role("button")
-                .label("Browse…")
-                .h_full()
-                .center_y()
-                .child(label("Browse…", k).color(k.c.icon_accent))
-                .on_press(Studio::browse_export),
-        );
-    let sizes = SIZES.iter().map(|&(name, resolution)| {
-        let on = resolution == e.choice.resolution;
-        let name = if resolution == 2160
+        .child(button(
+            "export-browse",
+            "Browse…",
+            k,
+            false,
+            Studio::browse_export,
+        ));
+    let sizes = SIZES.map(|(name, resolution)| {
+        if resolution == 2160
             && matches!(
                 s.history.project().size,
                 emotion_project::Size::Square | emotion_project::Size::Feed
-            ) {
+            )
+        {
             "2160p"
         } else {
             name
-        };
-        let mut b = control(k)
-            .key(format!("export-size-{resolution}"))
-            .role("button")
-            .label(name)
-            .grow(1.)
-            .min_w(0.)
-            .center()
-            .radius(7.)
-            .h(29.)
-            .px(3.)
-            .child(label(name, k).color(if on { k.c.text_base } else { k.c.text_muted }))
-            .on_press(move |s: &mut Studio| s.set_choice(|c| c.resolution = resolution));
-        if on {
-            b = b.fill(k.c.text_base.alpha(0.14))
         }
-        b
     });
-    let resolution = row()
-        .w_full()
-        .padding(3.)
-        .radius(9.)
-        .gap(1.)
-        .fill(k.c.page)
-        .children(sizes);
-    let options = QUALITIES.iter().enumerate().map(|(i, &(title, quality))| {
+    let selected = SIZES.iter().position(|&(_, r)| r == e.choice.resolution);
+    let mut resolution = rune_kit::SegmentedControl::new(&sizes, selected)
+        .label("Resolution")
+        .key("export-resolution")
+        .width(None)
+        .on_pick(|s: &mut Studio, i, _| s.set_choice(|c| c.resolution = SIZES[i].1));
+    for (i, (_, r)) in SIZES.iter().enumerate() {
+        resolution = resolution.segment_key(i, format!("export-size-{r}"));
+    }
+    let mut options = rune_kit::RadioGroup::new()
+        .label("Quality")
+        .hide_label()
+        .key("export-quality")
+        .gap(if short { 7. } else { 12. });
+    for (i, &(title, quality)) in QUALITIES.iter().enumerate() {
         let level = Level::ALL[i];
         let active = level == e.choice.quality;
         let how = emotion_render::Export {
@@ -383,56 +364,30 @@ fn form(s: &Studio, k: &Kit, short: bool) -> El {
             ..e.choice.how()
         };
         let rate = format!("{:.1} Mbps", how.bitrate(s.history.project()) as f64 / 1e6);
-        let color = if active {
-            k.c.icon_accent
-        } else {
-            k.c.text_muted
-        };
-        let b = control(k)
-            .key(format!("export-quality-{i}"))
-            .role("button")
-            .label(format!("{title} · {rate}"))
-            .help(
-                [
-                    "Small file for review",
-                    "Balanced size and detail",
-                    "Higher bitrate for more detail",
-                ][i],
-            )
-            .w_full()
-            .h(if short { 36. } else { 42. })
-            .radius(9.)
-            .px(12.)
-            .gap(9.)
-            .center_y()
-            .child(
-                el().size(13., 13.)
-                    .radius(7.)
-                    .border(if active { 4. } else { 1. }, color),
-            )
-            .child(label(title, k))
-            .child(space())
-            .child(small(rate, k).color(color))
-            .on_press(move |s: &mut Studio| s.set_choice(|c| c.quality = level));
-        if active {
-            b.fill(color.alpha(0.08)).border(1., color.alpha(0.55))
-        } else {
-            b.border(1., k.c.border_base)
-        }
-    });
+        let hint = [
+            "Small file for review",
+            "Balanced size and detail",
+            "Higher bitrate for more detail",
+        ][i];
+        options = options.item(
+            rune_kit::RadioItem::new(format!("{title} · {rate}"), active)
+                .key(format!("export-quality-{i}"))
+                .description(hint)
+                .on_select(move |s: &mut Studio| s.set_choice(|c| c.quality = level)),
+        );
+    }
     let group = |title: &str, control: El| {
-        col()
-            .w_full()
-            .gap(if short { 5. } else { 8. })
-            .child(label(title, k))
-            .child(control)
+        rune_kit::Field::new()
+            .label(title.to_owned())
+            .control(control)
+            .build(k)
     };
     col()
         .gap(if short { 10. } else { 17. })
         .child(group("File name", name))
         .child(group("Save to", folder))
-        .child(group("Resolution", resolution))
-        .child(group("Quality", col().w_full().gap(6.).children(options)))
+        .child(group("Resolution", resolution.build(k)))
+        .child(group("Quality", options.build(k)))
 }
 
 fn recent(s: &mut Studio, tx: &mut Tx) {

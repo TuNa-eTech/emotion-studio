@@ -1,5 +1,6 @@
 //! The settings rail replaces the project rail while the editor stays mounted in Studio.
 mod tools;
+mod voice;
 mod workspace;
 use super::{
     card, icons,
@@ -9,7 +10,7 @@ use crate::{
     settings::{Confirm, Section, results},
     studio::Studio,
 };
-use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Icon, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Dialog, Kit};
 
 fn control(k: &Kit) -> El {
@@ -104,40 +105,21 @@ fn glyph(section: Section) -> &'static Icon {
     }
 }
 fn search(s: &Studio, k: &Kit) -> El {
-    let field = text_input(&s.settings.search, k.ty.ui_compact)
-        .key("search-settings")
+    let search = rune_kit::TextInput::new(&s.settings.search)
+        .width(None)
+        .large()
         .label("Search settings")
-        .placeholder("Search settings", k.c.text_muted)
-        .single_line()
-        .grow(1.)
-        .min_w(0.)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .placeholder("Search settings")
+        .leading_icon(&icons::SEARCH)
         .on_edit(|s: &mut Studio| &mut s.settings.search)
         .on_submit(Studio::pick_result)
-        .on_input_key(|s: &mut Studio, event, tx| s.settings_key(event, tx));
-    row()
-        .center_y()
-        .gap(7.)
-        .w_full()
-        .h(38.)
-        .px(10.)
-        .fill(k.c.bg_base)
-        .radius(10.)
-        .border(1., k.c.border_base)
-        .child(icon(&icons::SEARCH, 16.).color(k.c.text_muted))
-        .child(k.focus_ring(field, 1., 3.))
-        .children((!s.settings.search.text.is_empty()).then(|| {
-            control(k)
-                .role("button")
-                .label("Clear search")
-                .key("settings-clear")
-                .child(icon(&icons::CLEAR, 16.).color(k.c.text_muted))
-                .on_press(|s: &mut Studio, t: &mut Tx| {
-                    s.visit_settings(s.settings.section, None, t);
-                    t.focus("search-settings", false)
-                })
-        }))
+        .on_key(|s: &mut Studio, event, tx| s.settings_key(event, tx));
+    let search = if s.settings.search.text.is_empty() {
+        search
+    } else {
+        search.clear_button()
+    };
+    search.build(k).key("search-settings")
 }
 fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
     let mut list = col()
@@ -165,23 +147,13 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
             );
         }
         let on = section == s.settings.section && s.settings.search.text.trim().is_empty();
-        let color = if on { k.c.icon_accent } else { k.c.text_base };
-        let mut entry = control(k)
-            .key(format!("nav-{section:?}"))
-            .role("button")
-            .label(section.title())
-            .center_y()
-            .w_full()
-            .h(if short { 31. } else { 40. })
-            .px(11.)
-            .gap(11.)
-            .radius(9.)
-            .child(icon(glyph(section), 18.).color(color))
-            .child(text(section.title()).font(k.ty.ui_compact).color(color))
-            .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(section, None, t));
-        if on {
-            entry = entry.fill(color.alpha(0.14))
-        }
+        let entry = rune_kit::SidebarRow::new(section.title())
+            .icon(glyph(section))
+            .selected(on)
+            .height(if short { 31. } else { 40. })
+            .on_select(move |s: &mut Studio, t| s.visit_settings(section, None, t))
+            .build(k)
+            .key(format!("nav-{section:?}"));
         list = list.child(entry);
     }
     col()
@@ -239,30 +211,13 @@ fn matches(s: &Studio, k: &Kit) -> Vec<El> {
     }
     let mut list = col().w_full().gap(5.);
     for (i, item) in hits.into_iter().enumerate() {
-        let mut hit = control(k)
+        let hit = rune_kit::ListRow::new(item.1)
             .key(format!("setting-result-{i}"))
-            .role("button")
-            .label(item.1)
-            .w_full()
-            .center_y()
-            .gap(12.)
-            .px(14.)
-            .py(12.)
-            .radius(9.)
-            .child(icon(glyph(item.0), 17.).color(k.c.text_muted))
-            .child(
-                text(item.1)
-                    .font(k.ty.ui_compact)
-                    .color(k.c.text_base)
-                    .min_w(0.)
-                    .grow(1.)
-                    .wrap(),
-            )
-            .child(small(item.0.title(), k).color(k.c.icon_accent))
-            .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(item.0, Some(item.1), t));
-        if s.settings.marked == i {
-            hit = hit.fill(k.c.icon_accent.alpha(0.13))
-        }
+            .leading(icon(glyph(item.0), 17.).color(k.c.text_muted))
+            .trailing_accessory(small(item.0.title(), k).color(k.c.icon_accent))
+            .selected(s.settings.marked == i)
+            .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(item.0, Some(item.1), t))
+            .build(k);
         list = list.child(hit);
     }
     vec![list]
@@ -296,7 +251,7 @@ pub fn view(s: &Studio, (width, height): (f32, f32), k: &Kit, over: &mut Vec<El>
         match sec {
             Agents => tools::agents(s, k),
             Models => tools::models(s, k),
-            Voice => tools::voice(s, k),
+            Voice => voice::content(s, k, over),
             _ => workspace::content(s, inner, k),
         }
     };
@@ -374,6 +329,16 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
             "Restore the sizes and visibility of editor panels. Project edits and chat history stay intact.".into(),
             "Reset layout",
         ),
+        Confirm::Speech => (
+            "Generate a voice preview?",
+            format!(
+                "Send this sample to ElevenLabs using {} and {}. One request will use credits.\n\n{}",
+                s.chat.choice.access.model_name(),
+                s.chat.choice.access.voice_name(),
+                s.chat.local.eleven.sample.text.trim()
+            ),
+            "Generate & play",
+        ),
         Confirm::RemoveKey => (
             "Remove the ElevenLabs key?",
             "Delete this credential from your macOS Keychain. Your voice settings will be kept.".into(),
@@ -395,6 +360,7 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         s.settings.confirm = None;
         s.settings.after_dialog = Some(match action {
             Confirm::Layout => "reset-layout".into(),
+            Confirm::Speech => "preview-voice".into(),
             Confirm::RemoveKey => "remove-key".into(),
             Confirm::Cache => "review-cache".into(),
             Confirm::Licenses => "licenses".into(),
@@ -411,6 +377,7 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                     s.panels = Default::default();
                     s.save_panels()
                 }
+                Confirm::Speech => s.service_action(crate::services::ServiceAction::Preview),
                 Confirm::RemoveKey => s.service_action(crate::services::ServiceAction::Remove),
                 Confirm::Forget(i) => {
                     s.forget_model(i);

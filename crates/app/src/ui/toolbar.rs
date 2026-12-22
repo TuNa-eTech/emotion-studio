@@ -143,25 +143,20 @@ pub fn view(s: &Studio, width: f32, height: f32, k: &Kit) -> El {
             } else {
                 format!("Add to chat · {}", s.timeline_reference().help())
             };
-            let b = k
-                .interactive(row())
-                .key("timeline-chat")
-                .role("button")
-                .label("Add to chat")
-                .center()
-                .h(28.)
-                .px(7.)
-                .gap(4.)
-                .radius(6.)
-                .fill(k.c.pressed)
-                .help(help)
-                .on_press(Studio::attach_time)
-                .child(rune::icon(&icons::PLUS, 16.).color(k.c.icon_accent));
-            if width >= 820. {
-                b.child(text("Add to chat").font(k.ty.small).color(k.c.icon_accent))
+            let button = if width >= 820. {
+                rune_kit::Button::new("Add to chat")
+                    .variant(rune_kit::ButtonVariant::Ghost)
+                    .icon(&icons::PLUS)
+                    .on_press(Studio::attach_time)
+                    .build(k)
             } else {
-                b
-            }
+                IconButton::new(&icons::PLUS)
+                    .variant(IconButtonVariant::Ghost)
+                    .side(28.)
+                    .on_press(Studio::attach_time)
+                    .build(k)
+            };
+            button.key("timeline-chat").label("Add to chat").help(help)
         })
         .child(
             IconButton::new(&icons::CHAT)

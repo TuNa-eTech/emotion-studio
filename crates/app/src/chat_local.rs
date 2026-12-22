@@ -18,6 +18,7 @@ pub struct Options {
     pub eleven: bool,
     pub voice: String,
     pub fast_voice: bool,
+    pub speech: crate::services::eleven::Speech,
     // Executable paths come only from the installer, never serialized preferences.
     #[serde(skip)]
     pub runtimes: [Option<PathBuf>; 2],
@@ -29,8 +30,10 @@ pub struct Options {
     pub sizes: std::collections::BTreeMap<String, u64>,
 }
 impl Options {
-    pub fn voice_model(&self) -> &'static str {
-        if self.fast_voice {
+    pub fn voice_model(&self) -> &str {
+        if let Some(id) = self.speech.selected.first() {
+            id
+        } else if self.fast_voice {
             "eleven_flash_v2_5"
         } else {
             "eleven_multilingual_v2"
@@ -95,8 +98,7 @@ pub struct Local {
     pub page: usize,
     pub key: TextEdit,
     pub voice: TextEdit,
-    pub service_status: String,
-    pub credentials: Option<std::sync::mpsc::Receiver<crate::services::CredentialResult>>,
+    pub eleven: crate::services::Panel,
     pub needs_key: bool,
     pub last_result: Option<Product>,
     pub import_sources: Vec<Arc<tempfile::TempDir>>,

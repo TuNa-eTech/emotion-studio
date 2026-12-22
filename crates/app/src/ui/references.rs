@@ -68,51 +68,31 @@ pub(super) fn show(
         let on = g == active;
         let count = menu.counts[i];
         let name = g.title();
-        let mut button = k
-            .interactive(row())
-            .key(format!("ref-section-{i}"))
-            .role("button")
-            .label(format!("{name} ({count})"))
-            .help(format!("{name} · {} · {count}", hint(g)))
-            .w_full()
-            .h(if narrow {
-                26.
-            } else if on {
-                46.
+        let choose = move |s: &mut Studio, t: &mut Tx| s.select_section(g, t);
+        let button = if narrow {
+            IconButton::new(section_icon(g))
+                .variant(IconButtonVariant::Ghost)
+                .pressed(on)
+                .side(26.)
+                .on_press(choose)
+                .build(k)
+                .label(format!("{name} ({count})"))
+        } else {
+            let entry = rune_kit::SidebarRow::new(name)
+                .icon(section_icon(g))
+                .detail(count.to_string())
+                .selected(on)
+                .on_select(choose);
+            let entry = if on {
+                entry.subtitle(hint(g)).height(46.)
             } else {
-                33.
-            })
-            .radius(7.)
-            .center_y()
-            .gap(6.)
-            .px(8.)
-            .child(icon(section_icon(g), 16.).color(if on {
-                k.c.icon_accent
-            } else {
-                k.c.text_muted
-            }))
-            .on_press(move |s: &mut Studio, t: &mut Tx| s.select_section(g, t));
-        if !narrow {
-            button = button
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(3.)
-                        .child(
-                            text(name)
-                                .font(k.ty.ui_compact)
-                                .color(k.c.text_base)
-                                .truncate(),
-                        )
-                        .children(on.then(|| small(hint(g), k).truncate())),
-                )
-                .child(small(count.to_string(), k));
-        }
-        if on {
-            button = button.fill(fill)
-        }
+                entry.height(33.)
+            };
+            entry.build(k)
+        };
         button
+            .key(format!("ref-section-{i}"))
+            .help(format!("{name} · {} · {count}", hint(g)))
     });
     let rail = col()
         .w(rail_width)

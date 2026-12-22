@@ -290,30 +290,27 @@ fn work(s: &Studio, first: usize, items: &[Item], end: usize, k: &Kit) -> El {
         true => &icons::SMALL_DOWN,
         false => &icons::SMALL_RIGHT,
     };
-    let head = k
-        .interactive(row())
-        .key(format!("steps-{first}"))
-        .role("button")
-        .label(title.clone())
-        .expanded(open)
-        .h(24.0)
-        .px(4.0)
-        .gap(6.0)
-        .radius(6.0)
-        .center_y()
+    let head = rune_kit::Button::new(title.clone())
+        .variant(rune_kit::ButtonVariant::Ghost)
+        .control_size(rune_kit::ControlSize::Small)
+        .icon(chevron)
+        .label_with(move |font, color| {
+            text(title)
+                .font(font)
+                .color(color)
+                .min_w(0.)
+                .shrink()
+                .truncate()
+        })
         .on_press(move |s: &mut Studio| {
             if !s.chat.unfolded.remove(&first) {
                 s.chat.unfolded.insert(first);
             }
         })
-        .child(icon(chevron, 12.0).color(k.c.icon_faint))
-        .child(
-            text(title)
-                .min_w(0.0)
-                .truncate()
-                .font(k.ty.small)
-                .color(k.c.text_muted),
-        );
+        .build(k)
+        .key(format!("steps-{first}"))
+        .expanded(open)
+        .h(24.);
     let lines = open.then(|| {
         col()
             .w_full()

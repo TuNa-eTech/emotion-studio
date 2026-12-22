@@ -1,5 +1,7 @@
 //! The only direct provider transport. No provider key passes through a chat
 //! request, CLI argument, child environment or preferences.
+pub mod eleven;
+mod preview;
 use crate::{chat_local::Options, studio::Studio};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::{sync::mpsc, time::Duration};
@@ -69,15 +71,15 @@ fn failure(e: ureq::Error) -> String {
 }
 pub fn validate(opt: &Options) -> Result<(), String> {
     if !opt.eleven {
-        return Err("Enable ElevenLabs in Settings first.".into());
+        return Err("Connect ElevenLabs in Settings first.".into());
     }
-    if !(4..=80).contains(&opt.voice.len())
-        || !opt
-            .voice
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+    if !eleven::valid_id(&opt.voice) {
+        return Err("Select an ElevenLabs voice in Settings.".into());
+    }
+    if !eleven::valid_id(opt.voice_model())
+        || (!opt.speech.models.is_empty() && opt.speech.model(opt.voice_model()).is_none())
     {
-        return Err("Set a valid voice ID in Settings.".into());
+        return Err("Choose a text-to-speech model in Settings.".into());
     }
     Ok(())
 }
@@ -141,70 +143,117 @@ fn synthesize(opt: &Options, words: &str, key: &str) -> Result<(Vec<u8>, String)
         })?;
     Ok((bytes, reference))
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ServiceAction {
-    Save,
+    Connect,
+    Refresh,
     Remove,
-    Test,
+    Preview,
 }
-pub struct CredentialResult {
-    message: String,
-    needs_key: Option<bool>,
+enum Reply {
+    Loaded(eleven::Catalog),
+    Removed,
+    Audio(preview::Audio),
+}
+type Answer = Result<Reply, String>;
+
+struct Pending {
+    action: ServiceAction,
+    receiver: mpsc::Receiver<Answer>,
+}
+#[derive(Default)]
+pub struct Panel {
+    pending: Option<Pending>,
+    pub voices: Vec<eleven::Voice>,
+    pub expanded: bool,
+    pub manage_key: bool,
+    pub manual: bool,
+    pub sample: TextEdit,
+    pub error: Option<String>,
+    pub warning: Option<String>,
+    pub message: Option<String>,
+    pub audio: Option<preview::Audio>,
+    pub preview_error: Option<String>,
+    discard: bool,
+}
+impl Panel {
+    pub fn new() -> Self {
+        Self {
+            sample: TextEdit::new("Hello, welcome to Emotion Studio.".to_owned()),
+            ..Default::default()
+        }
+    }
+    pub fn busy(&self) -> Option<ServiceAction> {
+        self.pending.as_ref().map(|p| p.action)
+    }
+    pub fn stop_preview(&mut self) {
+        self.discard = true;
+        self.audio = None;
+        self.preview_error = None;
+    }
+    pub fn toggle_playback(&mut self) {
+        if let Some(audio) = self.audio.as_mut() {
+            if audio.playing() {
+                audio.stop()
+            } else {
+                self.preview_error = audio.play().err()
+            }
+        }
+    }
 }
 
-fn credential(
-    action: ServiceAction,
+fn connect(
     input: &str,
+    load: impl FnOnce(&str) -> Result<eleven::Catalog, String>,
     save: impl FnOnce(&str) -> Result<(), String>,
-    remove: impl FnOnce() -> Result<(), String>,
-    read: impl FnOnce() -> Result<String, String>,
-    test: impl FnOnce(String) -> Result<(), String>,
-) -> CredentialResult {
-    let result = match action {
-        ServiceAction::Save if input.trim().is_empty() => Err("Enter a key first.".to_owned()),
-        ServiceAction::Save => {
-            save(input.trim()).map(|_| "Key saved in Keychain. No request sent.")
+) -> Answer {
+    let key = input.trim();
+    if key.is_empty() {
+        return Err("Paste your API key first.".into());
+    }
+    let catalog = load(key)?;
+    save(key)?;
+    Ok(Reply::Loaded(catalog))
+}
+pub const MAX_SAMPLE: usize = 240;
+pub fn can_preview(options: &Options, words: &str) -> bool {
+    validate(options).is_ok() && (1..=MAX_SAMPLE).contains(&words.trim().chars().count())
+}
+fn perform(action: ServiceAction, key: &str, access: &Options, sample: &str) -> Answer {
+    use ServiceAction::*;
+    match action {
+        Connect => connect(key, eleven::load, vault::put),
+        Refresh => eleven::load(&vault::get()?).map(Reply::Loaded),
+        Remove => vault::remove().map(|_| Reply::Removed),
+        Preview => {
+            if !can_preview(access, sample) {
+                return Err("Check your model, voice and preview text.".into());
+            }
+            let (bytes, _) = voice(
+                access,
+                sample.trim(),
+                &std::sync::atomic::AtomicBool::default(),
+            )?;
+            preview::Audio::new(&bytes).map(Reply::Audio).map_err(|_| {
+                "Audio received but local storage failed. Check available disk space.".into()
+            })
         }
-        ServiceAction::Remove => remove().map(|_| "Key removed."),
-        ServiceAction::Test => read().and_then(test).map(|_| "Connected."),
-    };
-    let needs_key = match &result {
-        Ok(_) => Some(matches!(action, ServiceAction::Remove)),
-        Err(e) if key_error(e) => Some(true),
-        _ => None,
-    };
-    CredentialResult {
-        message: result.map(String::from).unwrap_or_else(|e| e),
-        needs_key,
     }
 }
 impl Studio {
     pub fn access_locked(&self) -> bool {
         self.chat.is_working()
-            || self.chat.local.credentials.is_some()
+            || self.chat.local.eleven.busy().is_some()
             || self.chat.local.job.is_some()
     }
     pub fn set_access(&mut self, change: impl FnOnce(&mut Options)) {
         if self.access_locked() {
-            self.chat.local.service_status = "Finish the active request first.".into();
             return;
         }
-        let a = &mut self.chat.choice.access;
-        change(a);
-        if !a.eleven {
-            self.chat.local.key = TextEdit::default().secure();
+        change(&mut self.chat.choice.access);
+        if !self.chat.choice.access.eleven {
+            self.wipe_secret();
         }
-        if !a.eleven
-            && self
-                .chat
-                .local
-                .review
-                .as_ref()
-                .is_some_and(|r| r.plan.jobs.contains(&crate::local_tools::Op::Eleven))
-        {
-            self.stop_local();
-        }
-        self.chat.local.service_status.clear();
         self.remember_choice()
     }
     pub fn choose_scratch(&mut self, tx: &mut Tx) {
@@ -269,70 +318,112 @@ impl Studio {
         });
     }
     pub fn service_action(&mut self, action: ServiceAction) {
-        let access = &self.chat.choice.access;
-        if self.chat.local.credentials.is_some()
-            || !matches!(action, ServiceAction::Remove) && !access.eleven
+        use ServiceAction::*;
+        if self.access_locked() {
+            return;
+        }
+        let access = self.chat.choice.access.clone();
+        let local = &mut self.chat.local;
+        let panel = &mut local.eleven;
+        let sample = panel.sample.text.trim().to_owned();
+        if action == Preview
+            && (!can_preview(&access, &sample) || !local.key.text.is_empty() || local.needs_key)
         {
             return;
         }
-        let input = std::mem::replace(&mut self.chat.local.key, TextEdit::default().secure());
+        let input = std::mem::replace(&mut local.key, TextEdit::default().secure());
         let (send, rx) = mpsc::channel();
-        self.chat.local.credentials = Some(rx);
-        self.chat.local.service_status = "Working…".into();
+        panel.pending = Some(Pending {
+            action,
+            receiver: rx,
+        });
+        panel.error = None;
+        panel.stop_preview();
+        panel.discard = false;
         let wake = self.chat.waker();
         std::thread::spawn(move || {
-            let result = credential(
-                action,
-                &input.text,
-                vault::put,
-                vault::remove,
-                vault::get,
-                |k| {
-                    client()
-                        .get("https://api.elevenlabs.io/v1/user")
-                        .header("xi-api-key", k.as_str())
-                        .call()
-                        .map_err(failure)
-                        .and_then(|r| {
-                            if r.status().is_success() {
-                                Ok(())
-                            } else {
-                                Err("Could not verify access.".into())
-                            }
-                        })
-                },
-            );
+            let result = perform(action, &input.text, &access, &sample);
             let _ = send.send(result);
             if let Some(w) = wake {
                 w()
             }
         });
     }
+
     pub fn poll_service(&mut self) -> bool {
-        let l = &mut self.chat.local;
-        if let Some(rx) = &l.credentials {
-            let msg = match rx.try_recv() {
-                Ok(v) => v,
-                Err(mpsc::TryRecvError::Empty) => return false,
-                Err(_) => CredentialResult {
-                    message: "Keychain operation interrupted.".to_string(),
-                    needs_key: None,
-                },
-            };
-            if let Some(missing) = msg.needs_key {
-                l.needs_key = missing;
-                if !missing && l.notice.as_deref().is_some_and(key_error) {
-                    l.notice = None;
-                }
+        use ServiceAction::*;
+        let local = &mut self.chat.local;
+        let panel = &mut local.eleven;
+        if let Some(success) = panel.audio.as_mut().and_then(preview::Audio::poll) {
+            if !success {
+                panel.preview_error =
+                    Some("Playback failed. Check the audio output on this Mac.".into());
             }
-            l.service_status = msg.message;
-            l.credentials = None;
             return true;
         }
-        false
+        let Some(pending) = &panel.pending else {
+            return false;
+        };
+        let action = pending.action;
+        let answer = match pending.receiver.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return false,
+            Err(_) => Err("Request interrupted. Check your account before retrying.".to_string()),
+        };
+        panel.pending = None;
+        match answer {
+            Ok(Reply::Loaded(catalog)) => {
+                let access = &mut self.chat.choice.access;
+                access.apply_catalog(&catalog, action == Connect);
+                local.voice = TextEdit::new(access.voice.clone());
+                local.needs_key = false;
+                if local.notice.as_deref().is_some_and(key_error) {
+                    local.notice = None
+                }
+                panel.message = Some(format!(
+                    "Connected · {} models · {} voices",
+                    catalog.models.len(),
+                    catalog.voices.len()
+                ));
+                panel.voices = catalog.voices;
+                panel.warning = catalog.warning;
+                panel.manual = panel.voices.is_empty();
+                panel.expanded = false;
+                panel.manage_key = false;
+                self.remember_choice();
+            }
+            Ok(Reply::Removed) => {
+                *panel = Panel::new();
+                panel.message = Some("API key removed. Connect again to use ElevenLabs.".into());
+                local.needs_key = true;
+                self.chat.choice.access.eleven = false;
+                self.remember_choice();
+            }
+            Ok(Reply::Audio(audio)) => {
+                if !panel.discard {
+                    panel.audio = Some(audio);
+                    panel.toggle_playback()
+                }
+            }
+            Err(error) => {
+                if action != Connect && key_error(&error) {
+                    local.needs_key = true;
+                    panel.message = None;
+                }
+                if action == Preview {
+                    panel.preview_error = Some(error)
+                } else {
+                    panel.error = Some(if action == Connect {
+                        format!("{error} Saved key unchanged.")
+                    } else {
+                        error
+                    })
+                }
+            }
+        }
+        true
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,42 +433,31 @@ mod tests {
     };
 
     #[test]
-    fn managing_keys_only_tests_the_account_on_request() {
-        use ServiceAction::*;
-        let fake = std::cell::RefCell::new(None::<String>);
-        let calls = Cell::new(0);
-        let run = |action, input: &str| {
-            credential(
-                action,
-                input,
-                |v| {
-                    fake.replace(Some(v.into()));
-                    Ok(())
-                },
-                || {
-                    fake.replace(None);
-                    Ok(())
-                },
-                || fake.borrow().clone().ok_or(NO_KEY.to_owned()),
-                |v| {
-                    calls.set(calls.get() + 1);
-                    if v == "valid" {
-                        Ok(())
-                    } else {
-                        Err(REJECTED.into())
-                    }
-                },
-            )
+    fn failed_connection_never_replaces_a_working_key() {
+        let writes = Cell::new(0);
+        let store = |_: &str| {
+            writes.set(writes.get() + 1);
+            Ok(())
         };
-        assert_eq!(run(Test, "").needs_key, Some(true));
-        assert_eq!(run(Save, "example").needs_key, Some(false));
-        assert_eq!(calls.get(), 0);
-        assert_eq!(run(Test, "").needs_key, Some(true));
-        assert!(!run(Save, "valid").message.contains("valid"));
-        assert_eq!(run(Test, "").needs_key, Some(false));
-        assert_eq!(run(Remove, "").needs_key, Some(true));
-        assert!(fake.borrow().is_none());
-        assert_eq!(calls.get(), 2);
+        assert!(connect(" ", |_| panic!(), store).is_err());
+        assert!(connect("bad", |_| Err(REJECTED.into()), store).is_err());
+        assert_eq!(writes.get(), 0);
+        assert!(
+            connect(
+                " test ",
+                |k| {
+                    assert_eq!(k, "test");
+                    Ok(eleven::Catalog {
+                        models: vec![Default::default()],
+                        voices: vec![],
+                        warning: None,
+                    })
+                },
+                store
+            )
+            .is_ok()
+        );
+        assert_eq!(writes.get(), 1);
     }
 
     #[test]

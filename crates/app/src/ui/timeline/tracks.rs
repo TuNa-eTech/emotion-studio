@@ -3,9 +3,7 @@ use crate::studio::Studio;
 use crate::timeline::Camera;
 use crate::ui::icons;
 use emotion_project::{Project, Track};
-use rune::{
-    Color, Drag, El, Icon, Key, Phase, PopupItem, PopupMenu, Tx, col, el, row, text, text_input,
-};
+use rune::{Color, Drag, El, Icon, Key, Phase, PopupItem, PopupMenu, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
 // Track names
@@ -49,31 +47,25 @@ pub(super) fn headers(
                 .px(6.)
                 .gap(2.)
                 .child(
-                    k.interactive(row())
-                        .key("density")
-                        .role("button")
-                        .center_y()
-                        .h(26.)
-                        .help("Cycle track height")
+                    rune_kit::Button::new(format!("{:?}", s.timeline.switches.density))
+                        .variant(rune_kit::ButtonVariant::Ghost)
+                        .control_size(rune_kit::ControlSize::Small)
+                        .icon(&icons::RULES)
                         .on_press(|s: &mut Studio| s.switch(|v| v.density = v.density.next()))
-                        .child(rune::icon(&icons::RULES, 13.).color(k.c.text_muted))
-                        .gap(4.)
-                        .child(
-                            text(format!("{:?}", s.timeline.switches.density))
-                                .font(k.ty.small)
-                                .color(k.c.text_muted),
-                        ),
+                        .build(k)
+                        .key("density")
+                        .help("Cycle track height"),
                 )
                 .child(el().grow(1.))
                 .children(s.timeline.region.as_ref().map(|_| {
-                    k.interactive(row())
-                        .key("clear-loop")
-                        .role("button")
-                        .center()
-                        .h(26.)
-                        .help("Clear loop")
+                    rune_kit::Button::new("I/O ×")
+                        .variant(rune_kit::ButtonVariant::Ghost)
+                        .control_size(rune_kit::ControlSize::Small)
                         .on_press(|s: &mut Studio| s.set_region(None))
-                        .child(text("I/O ×").font(k.ty.small).color(k.c.icon_accent))
+                        .build(k)
+                        .key("clear-loop")
+                        .help("Clear loop")
+                        .label("Clear loop")
                 })),
         )
         .child(
@@ -103,14 +95,10 @@ fn track_header(s: &Studio, track: &Track, y: f32, header: f32, height: f32, k: 
         .border_sides([0.0, 0.0, 1.0, 0.0], k.c.border_weak);
     if let Some((_, edit)) = s.timeline.renaming.as_ref().filter(|(r, _)| r == id) {
         return base.child(
-            text_input(edit, k.ty.ui_compact)
-                .single_line()
-                .key("rename-track")
+            rune_kit::TextInput::new(edit)
+                .width(None)
+                .height(24.)
                 .label("Track name")
-                .grow(1.0)
-                .min_w(0.0)
-                .color(k.c.text_base)
-                .caret(k.c.text_base, k.selection())
                 .on_edit_opt(|s: &mut Studio| s.timeline.renaming.as_mut().map(|(_, e)| e))
                 .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_renaming_track())
                 .on_focus_change(|s: &mut Studio, focused, _: &mut Tx| {
@@ -118,13 +106,17 @@ fn track_header(s: &Studio, track: &Track, y: f32, header: f32, height: f32, k: 
                         s.finish_renaming_track();
                     }
                 })
-                .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+                .on_key(|s: &mut Studio, event, _: &mut Tx| {
                     let cancel = event.key == Key::Escape;
                     if cancel {
                         s.timeline.renaming = None;
                     }
                     cancel
-                }),
+                })
+                .build(k)
+                .key("rename-track")
+                .grow(1.)
+                .min_w(0.),
         );
     }
     let (eye, eye_help) = match track.hidden {

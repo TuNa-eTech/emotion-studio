@@ -4,7 +4,6 @@
 use emotion_project::{Content, Size};
 use rune::{
     Color, Cursor, Drag, El, Icon, Key, Phase, Shape, SurfaceFit, Tx, col, el, hex, row, text,
-    text_input,
 };
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
@@ -364,18 +363,9 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
         .children(asking.map(|edit| ask_row(edit, k)));
     let bar = bar.children(writing.map(|(_, edit, _)| {
         line().key("words-row").child(
-            text_input(edit, k.ty.ui)
-                .single_line()
-                .key("words")
+            rune_kit::TextInput::new(edit)
+                .width(None)
                 .label("Text content")
-                .grow(1.0)
-                .min_w(0.0)
-                .py(4.0)
-                .radius(6.0)
-                .border(1.0, k.c.border_strong)
-                .px(8.0)
-                .color(k.c.text_base)
-                .caret(k.c.text_base, k.selection())
                 .on_edit_opt(|s: &mut Studio| s.canvas.writing.as_mut().map(|w| &mut w.1))
                 .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_writing())
                 .on_focus_change(|s: &mut Studio, focused, _: &mut Tx| {
@@ -383,13 +373,17 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
                         s.finish_writing();
                     }
                 })
-                .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+                .on_key(|s: &mut Studio, event, _: &mut Tx| {
                     let cancel = event.key == Key::Escape;
                     if cancel {
                         s.cancel_writing();
                     }
                     cancel
-                }),
+                })
+                .build(k)
+                .key("words")
+                .grow(1.)
+                .min_w(0.),
         )
     }));
     Some(bar.children(palette_of.map(|content| palette(s, content, width, k))))
@@ -412,29 +406,24 @@ fn beside(rect: [f32; 4], [width, height]: [f32; 2], stage: [f32; 2]) -> [f32; 2
 
 /// The field for what the agent should do with the elements.
 fn ask_row(edit: &rune::TextEdit, k: &Kit) -> El {
-    let input = text_input(edit, k.ty.ui)
-        .single_line()
-        .key("ask-words")
+    let input = rune_kit::TextInput::new(edit)
+        .width(None)
         .label("What to change")
-        .placeholder("What should change?", k.c.text_muted)
-        .grow(1.0)
-        .min_w(0.0)
-        .py(4.0)
-        .radius(6.0)
-        .border(1.0, k.c.border_strong)
-        .px(8.0)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .placeholder("What should change?")
         .on_edit_opt(|s: &mut Studio| s.canvas.asking.as_mut())
         .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_asking(true))
-        .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+        .on_key(|s: &mut Studio, event, _: &mut Tx| {
             match event.key {
                 Key::Enter if event.mods.cmd => s.finish_asking(false),
                 Key::Escape => s.canvas.asking = None,
                 _ => return false,
             }
             true
-        });
+        })
+        .build(k)
+        .key("ask-words")
+        .grow(1.)
+        .min_w(0.);
     line()
         .key("ask-row")
         .child(input)
@@ -600,20 +589,16 @@ fn palette(s: &Studio, content: &Content, width: f32, k: &Kit) -> El {
     });
     // Only where a whole code fits.
     let code = (width >= 250.0).then(|| {
-        text_input(&s.canvas.color, k.ty.small)
-            .single_line()
-            .key("color-code")
+        rune_kit::TextInput::new(&s.canvas.color)
+            .width(None)
+            .height(26.)
             .label("Color code")
-            .grow(1.0)
-            .min_w(0.0)
-            .py(4.0)
-            .radius(6.0)
-            .border(1.0, k.c.border_strong)
-            .px(6.0)
-            .color(k.c.text_base)
-            .caret(k.c.text_base, k.selection())
             .on_edit(|s: &mut Studio| &mut s.canvas.color)
             .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_color())
+            .build(k)
+            .key("color-code")
+            .grow(1.)
+            .min_w(0.)
     });
     line().key("palette-row").children(swatches).children(code)
 }

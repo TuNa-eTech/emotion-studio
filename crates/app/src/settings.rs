@@ -46,7 +46,7 @@ impl Section {
             Shortcuts => "Search by action or key combination.",
             Agents => "Check your command-line agents. Choose an agent and model beside + in Chat.",
             Models => "Run captions, edit suggestions and image cutouts on this Mac.",
-            Voice => "Manage voiceover services and credentials.",
+            Voice => "Choose a voice and test how it sounds before using it in Chat.",
             About => "Emotion Studio for macOS",
         }
     }
@@ -110,6 +110,12 @@ pub const ITEMS: &[Item] = &[
         "ElevenLabs",
         "voice id api key tts khoa dich vu giong noi",
     ),
+    Item(
+        Voice,
+        "Models and voices",
+        "elevenlabs model chon giong doc",
+    ),
+    Item(Voice, "Voice preview", "elevenlabs nghe thu test voice"),
     Item(Voice, "System Keychain", "remove key xoa khoa"),
     Item(About, "Version", "build phien ban"),
     Item(About, "Licenses", "open source giay phep"),
@@ -196,6 +202,7 @@ pub fn results(query: &str) -> Vec<Item> {
 pub enum Confirm {
     Layout,
     RemoveKey,
+    Speech,
     Forget(usize),
     Cache,
     Licenses,
@@ -209,6 +216,8 @@ pub struct Settings {
     pub restore_scroll: bool,
     pub after_dialog: Option<String>,
     pub search: TextEdit,
+    pub model_picker: rune_kit::SelectState,
+    pub voice_picker: rune_kit::ComboboxState,
     pub last_query: String,
     pub marked: usize,
     pub target: Option<&'static str>,
@@ -273,6 +282,10 @@ impl Studio {
     }
 
     pub fn wipe_secret(&mut self) {
+        self.settings.model_picker = Default::default();
+        self.settings.voice_picker = Default::default();
+        self.chat.local.eleven.manage_key = false;
+        self.chat.local.eleven.stop_preview();
         self.chat.local.key = TextEdit::default().secure()
     }
     pub fn visit_settings(&mut self, section: Section, target: Option<&'static str>, tx: &mut Tx) {
@@ -281,10 +294,15 @@ impl Studio {
         self.settings.last_query.clear();
         self.settings.restore_scroll = false;
         self.settings.section = section;
-        self.settings.target = target;
+        self.settings.target = match target {
+            Some("Models and voices" | "Voice preview") if !self.chat.choice.access.eleven => {
+                Some("ElevenLabs")
+            }
+            _ => target,
+        };
         self.settings.marked = 0;
         self.remember("settings-section", &section);
-        if let Some(name) = target {
+        if let Some(name) = self.settings.target {
             tx.scroll_center_in_instant(section.scope(), format!("pref-{name}"));
             tx.focus(format!("pref-{name}"), false)
         } else {

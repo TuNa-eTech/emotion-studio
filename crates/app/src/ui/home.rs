@@ -3,10 +3,10 @@
 use std::time::SystemTime;
 
 use emotion_library::Entry;
-use rune::{El, Icon, Tx, col, el, icon, row, text, text_input};
+use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use super::page::{GAP, grid, heading, muted, room, sheet, small, tile, title};
+use super::page::{GAP, grid, heading, muted, room, sheet, small, title};
 use super::{icons, sidebar};
 use crate::pages::Page;
 use crate::projects::age;
@@ -81,23 +81,17 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
 /// The field for a new video.
 fn idea(s: &Studio, k: &Kit) -> El {
     let empty = s.pages.idea.text.trim().is_empty();
-    let field = text_input(&s.pages.idea, k.ty.ui)
-        .key("idea")
+    let field = rune_kit::TextArea::new(&s.pages.idea)
+        .width(None)
+        .plain()
+        .auto_grow(3, 7)
         .label("What to make")
-        .placeholder(
-            "A 15 second intro for my coffee shop, warm colors",
-            k.c.text_muted,
-        )
-        .w_full()
-        .min_h(64.0)
-        .max_h(160.0)
-        .px(16.0)
-        .pt(14.0)
-        .pb(4.0)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .placeholder("A 15 second intro for my coffee shop, warm colors")
         .on_edit(|s: &mut Studio| &mut s.pages.idea)
-        .on_submit(|s: &mut Studio, _: &mut Tx| s.start_idea());
+        .on_submit(|s: &mut Studio, _: &mut Tx| s.start_idea())
+        .build(k)
+        .key("idea")
+        .max_h(160.);
     let go = Button::new("Make it")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
@@ -130,17 +124,14 @@ fn start(
     k: &Kit,
     press: fn(&mut Studio, &mut Tx),
 ) -> El {
-    k.interactive(tile(k))
+    rune_kit::ListRow::new(title)
         .key(key)
-        .role("button")
-        .label(title)
-        .px(16.0)
-        .py(14.0)
-        .gap(4.0)
+        .description(hint)
+        .leading(icon(glyph, 18.).color(k.c.icon_accent))
         .on_press(press)
-        .child(icon(glyph, 18.0).color(k.c.icon_accent).a11y_hidden())
-        .child(heading(title, k).mt(4.0))
-        .child(small(hint, k).wrap())
+        .build(k)
+        .border(1., k.c.border_base)
+        .radius(10.)
 }
 
 /// Projects as pictures.

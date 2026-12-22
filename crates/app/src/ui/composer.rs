@@ -2,7 +2,7 @@
 //! the choice of agent.
 
 use emotion_agent::{About, Agent, Model, Question};
-use rune::{El, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text, text_input};
+use rune::{El, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
@@ -17,7 +17,6 @@ const FIELD: &str = "composer";
 /// Below this the buttons under the field say less, so that the one that sends has room.
 const NARROW: f32 = 340.0;
 /// The field grows with what is typed up to here, then it scrolls.
-const TALLEST: f32 = 120.0;
 /// And the list of what is not sent yet up to here.
 const UNSENT: f32 = 180.0;
 /// The field without the elements over it.
@@ -172,23 +171,17 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         _ if width < 336. => "Message Studio. @ files, # tools",
         _ => "Message Studio. Type @ for files, # for tools",
     };
-    let input = text_input(&chat.composer, k.ty.ui)
-        .key(FIELD)
+    let input = rune_kit::TextArea::new(&chat.composer)
+        .width(None)
+        .plain()
+        .auto_grow(2, if compact_input { 2 } else { 5 })
         .label("Chat message")
-        .placeholder(
-            placeholder,
-            k.c.text_base.alpha(if k.dark { 0.82 } else { 0.68 }),
-        )
-        .w_full()
-        .min_h(40.0)
-        .px(14.0)
-        .pt(2.)
-        .pb(5.)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .placeholder(placeholder)
         .on_edit(|s: &mut Studio| &mut s.chat.composer)
         .on_submit(|s: &mut Studio, tx: &mut Tx| submit(s, tx))
-        .on_input_key(|s: &mut Studio, event, tx: &mut Tx| key(s, event, tx));
+        .on_key(|s: &mut Studio, event, tx: &mut Tx| key(s, event, tx))
+        .build(k)
+        .key(FIELD);
     let attach = IconButton::from_el(icon(&icons::PLUS, 16.).color(k.c.text_base))
         .variant(IconButtonVariant::Ghost)
         .side(30.0)
@@ -276,19 +269,7 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         .pb(8.)
         .children(about.filter(|_| !picking && !tools))
         .children(attachments.filter(|_| !picking))
-        .child(
-            col().w_full().pt(10.).min_h(50.).shrink().child(
-                col()
-                    .key("composer-scroll")
-                    .w_full()
-                    .min_h(40.)
-                    // Leave room for the picker and expanded steps on short windows.
-                    .max_h(if compact_input { 64. } else { TALLEST })
-                    .shrink()
-                    .scroll(ScrollSpec::default())
-                    .child(input),
-            ),
-        )
+        .child(col().w_full().px(6.).shrink().child(input))
         .child(bar)
 }
 
@@ -346,41 +327,56 @@ fn send(s: &Studio, k: &Kit) -> El {
     } else {
         "Send (Enter)"
     };
-    if empty || missing {
-        return row()
-            .key("send")
-            .role("button")
-            .label(help)
-            .help(help)
-            .disabled(true)
-            .size(32., 32.)
-            .radius(16.)
-            .center()
-            .fill(k.c.text_base.alpha(if k.dark { 0.075 } else { 0.055 }))
-            .child(icon(&icons::SEND, 16.).color(k.c.text_muted));
-    }
-    IconButton::from_el(icon(&icons::SEND, 16.).color(k.c.bg_base))
+    let disabled = empty || missing;
+    IconButton::new(&icons::SEND)
         .variant(IconButtonVariant::Submit)
         .side(32.)
         .help(help)
+        .disabled(disabled)
         .on_press(submit)
         .build(k)
         .label(help)
         .key("send")
         .radius(16.)
-        .fill(k.c.text_base)
 }
 
 // The choice
 
 const MODEL: &str = "model";
 
-fn selector(key: &'static str, label: &str, help: &str, busy: bool, narrow: bool, k: &Kit) -> El {
+fn selector(
+    key: &'static str,
+    label: &str,
+    help: &str,
+    busy: bool,
+    narrow: bool,
+    k: &Kit,
+    open: fn(&mut Studio, &mut Tx),
+) -> El {
     let agent = key == "agent";
-    k.interactive(row())
+    let label = label.to_owned();
+    let title = format!("Choose {key} · {label}");
+
+    Button::new(title)
+        .variant(ButtonVariant::Ghost)
+        .control_size(if narrow {
+            ControlSize::Small
+        } else {
+            ControlSize::Regular
+        })
+        .label_with(move |font, color| {
+            text(label)
+                .font(font)
+                .color(color)
+                .min_w(0.)
+                .shrink()
+                .truncate_middle()
+        })
+        .trailing(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
+        .disabled(busy)
+        .on_press(open)
+        .build(k)
         .key(key)
-        .role("button")
-        .label(format!("Choose {key} · {label}"))
         .help(
             if busy {
                 "Wait for the agent to finish"
@@ -389,23 +385,11 @@ fn selector(key: &'static str, label: &str, help: &str, busy: bool, narrow: bool
             }
             .to_owned(),
         )
-        .disabled(busy)
         .h(28.)
-        .min_w(if agent { 52. } else { 56. })
+        .px(if narrow { 3. } else { 6. })
+        .gap(3.)
+        .min_w(if agent { 60. } else { 56. })
         .shrink_by(if agent { 1. } else { 4. })
-        .center_y()
-        .radius(8.)
-        .px(if narrow { 3. } else { 5. })
-        .gap(if narrow { 3. } else { 5. })
-        .child(
-            text(label.to_owned())
-                .font(k.ty.ui_compact)
-                .color(if agent { k.c.text_base } else { k.c.text_muted })
-                .min_w(0.)
-                .shrink()
-                .truncate_middle(),
-        )
-        .child(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
 }
 
 fn agent(s: &Studio, narrow: bool, k: &Kit) -> El {
@@ -416,8 +400,8 @@ fn agent(s: &Studio, narrow: bool, k: &Kit) -> El {
         s.chat.is_working(),
         narrow,
         k,
+        agents,
     )
-    .on_press(agents)
 }
 
 fn model_name(model: &Model) -> &str {
@@ -446,8 +430,22 @@ fn model_button(s: &Studio, narrow: bool, k: &Kit) -> El {
     } else {
         "Check models for this agent. Its CLI may contact the provider.".into()
     };
-    let label = if narrow { name } else { &detail };
-    selector(MODEL, label, &help, chat.is_working(), narrow, k).on_press(open_models)
+    let label = if narrow && name == "Default model" {
+        "Default"
+    } else if narrow {
+        name
+    } else {
+        &detail
+    };
+    selector(
+        MODEL,
+        label,
+        &help,
+        chat.is_working(),
+        narrow,
+        k,
+        open_models,
+    )
 }
 
 fn agents(s: &mut Studio, tx: &mut Tx) {
@@ -679,39 +677,34 @@ fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit
     let options = question.options.iter().map(|(name, meaning)| {
         let ticked = asking.ticked.contains(name);
         let answer = name.clone();
-        let line = k
-            .interactive(row())
-            .key(format!("option-{name}"))
-            .role(if several { "checkbox" } else { "button" })
-            .label(name.clone())
-            .w_full()
-            .px(10.0)
-            .py(7.0)
-            .gap(8.0)
-            .radius(10.0)
-            .border(1.0, k.c.border_base)
-            .center_y()
-            .on_press(move |s: &mut Studio| {
-                if !several {
-                    return s.answer(answer.clone());
-                }
-                if let Some(asking) = &mut s.chat.asking
-                    && !asking.ticked.remove(&answer)
-                {
-                    asking.ticked.insert(answer.clone());
-                }
-            })
-            .child(
-                col()
-                    .grow(1.0)
-                    .min_w(0.0)
-                    .child(text(name).wrap().font(k.ty.ui_compact).color(k.c.text_base))
-                    .children((!meaning.is_empty()).then(|| small(meaning.as_str(), k).wrap())),
-            )
-            .children(ticked.then(|| icon(&icons::CHECK, 14.0).color(k.c.icon_accent)));
-        match several {
-            true => line.checked(ticked),
-            false => line,
+        let key = format!("option-{name}");
+        if several {
+            let check = rune_kit::Checkbox::new(ticked)
+                .label(name.clone())
+                .wrap_anywhere()
+                .on_toggle(move |s: &mut Studio| {
+                    if let Some(asking) = &mut s.chat.asking
+                        && !asking.ticked.remove(&answer)
+                    {
+                        asking.ticked.insert(answer.clone());
+                    }
+                });
+            let check = if meaning.is_empty() {
+                check
+            } else {
+                check.description(meaning.clone())
+            };
+            check.build(k).key(key).w_full().padding(6.)
+        } else {
+            let item = rune_kit::ListRow::new(name.clone())
+                .key(key)
+                .on_press(move |s: &mut Studio| s.answer(answer.clone()));
+            let item = if meaning.is_empty() {
+                item
+            } else {
+                item.description(meaning.clone())
+            };
+            item.build(k)
         }
     });
     let done = several.then(|| {

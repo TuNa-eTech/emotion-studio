@@ -1,6 +1,6 @@
 //! The list that Command K opens: projects and commands by name.
 
-use rune::{El, Key, ScrollSpec, Tx, col, icon, row, text, text_input};
+use rune::{El, Key, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{Dialog, Kit};
 
 use super::page::small;
@@ -15,18 +15,14 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
     let Some(palette) = &s.pages.palette else {
         return;
     };
-    let field = text_input(&palette.query, k.ty.ui)
-        .single_line()
-        .key("command-field")
+    let field = rune_kit::TextInput::new(&palette.query)
+        .width(None)
+        .plain()
         .label("Find a project or run a command")
-        .placeholder("Find a project or run a command", k.c.text_muted)
-        .grow(1.0)
-        .min_w(0.0)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
+        .placeholder("Find a project or run a command")
         .on_edit_opt(|s: &mut Studio| s.pages.palette.as_mut().map(|p| &mut p.query))
         .on_submit(|s: &mut Studio, tx: &mut Tx| s.choose_command(None, tx))
-        .on_input_key(|s: &mut Studio, event, tx: &mut Tx| {
+        .on_key(|s: &mut Studio, event, tx: &mut Tx| {
             match event.key {
                 Key::Down => s.mark_command(1, tx),
                 Key::Up => s.mark_command(-1, tx),
@@ -35,7 +31,11 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                 _ => return false,
             }
             true
-        });
+        })
+        .build(k)
+        .key("command-field")
+        .grow(1.)
+        .min_w(0.);
     let mut index = 0;
     let mut groups = Vec::new();
     for (title, commands) in s.commands() {

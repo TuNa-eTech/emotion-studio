@@ -245,6 +245,16 @@ impl Studio {
     /// Follows playback. The playhead is live, so moving it does not rebuild the view.
     pub fn poll(&mut self, now: f64, tx: &mut Tx) -> bool {
         self.poll_settings(tx);
+        if self
+            .chat
+            .local
+            .eleven
+            .audio
+            .as_ref()
+            .is_some_and(|p| p.playing())
+        {
+            tx.wake_after(Duration::from_millis(150));
+        }
         if self.theme_shown != Some(self.theme) {
             self.theme_shown = Some(self.theme);
             tx.set_color_scheme(self.theme.into());

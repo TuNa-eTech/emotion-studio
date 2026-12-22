@@ -515,6 +515,7 @@ impl Chat {
         Self {
             local: Local {
                 key: rune::TextEdit::default().secure(),
+                eleven: crate::services::Panel::new(),
                 voice: rune::TextEdit::new(choice.access.voice.clone()),
                 ..Default::default()
             },

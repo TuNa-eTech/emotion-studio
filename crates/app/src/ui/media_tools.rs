@@ -9,7 +9,7 @@ use crate::studio::Studio;
 use emotion_project::MediaFolders;
 use rune::{
     DragPayload, El, FileDialogOptions, Icon, Key, PayloadHoverPhase, PopupItem, PopupMenu, Tx,
-    col, icon, row, text, text_input,
+    col, icon, row, text,
 };
 use rune_kit::{IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput};
 
@@ -31,16 +31,11 @@ pub fn action(
 }
 fn link(name: impl Into<String>, k: &Kit, f: impl Fn(&mut Studio, &mut Tx) + 'static) -> El {
     let name = name.into();
-    k.interactive(row())
-        .role("button")
-        .key(name.clone())
-        .label(name.clone())
-        .center()
-        .h(26.)
-        .px(6.)
-        .radius(6.)
+    rune_kit::Button::new(name.clone())
+        .variant(rune_kit::ButtonVariant::Ghost)
         .on_press(f)
-        .child(text(name).font(k.ty.small).color(k.c.text_base))
+        .build(k)
+        .key(name)
 }
 
 pub fn sources(s: &Studio, wide: bool, k: &Kit) -> El {
@@ -60,34 +55,28 @@ pub fn sources(s: &Studio, wide: bool, k: &Kit) -> El {
             .min_w(0.),
         );
     }
+    let font = k.ty.small;
     let entries = MediaSource::ALL.map(|item| {
         let glyph = match item {
             Project => &icons::MEDIA,
             Library => &icons::PROJECTS,
             Catalog => &icons::LOGO,
         };
-        let e = k
-            .interactive(col())
+        rune_kit::Button::new(item.name())
+            .variant(rune_kit::ButtonVariant::Ghost)
+            .pressed(item == source)
+            .label_with(move |_, color| {
+                col()
+                    .center()
+                    .gap(4.)
+                    .child(icon(glyph, 19.).color(color))
+                    .child(text(item.name()).font(font).color(color))
+            })
+            .on_press(move |s: &mut Studio, tx: &mut Tx| s.media.browser.switch(item, tx))
+            .build(k)
             .key(format!("source-{}", item.name()))
-            .label(item.name())
-            .role("tab")
             .w_full()
             .h(56.)
-            .gap(4.)
-            .center()
-            .radius(8.)
-            .child(icon(glyph, 19.).color(if source == item {
-                k.c.icon_accent
-            } else {
-                k.c.text_muted
-            }))
-            .child(text(item.name()).font(k.ty.small).color(k.c.text_base))
-            .on_press(move |s: &mut Studio, tx: &mut Tx| s.media.browser.switch(item, tx));
-        if item == source {
-            e.fill(k.c.pressed)
-        } else {
-            e
-        }
     });
     col()
         .key("sources")
@@ -246,19 +235,9 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
     };
     let mut sub = row().w_full().center_y().h(28.);
     if b.source == Catalog {
-        let category = k
-            .interactive(row())
-            .key("catalog-group")
-            .role("button")
-            .label("Category")
-            .center_y()
-            .gap(6.)
-            .px(8.)
-            .h(26.)
-            .radius(6.)
-            .fill(k.c.pressed)
-            .child(text(GROUPS[q.group]).font(k.ty.small).color(k.c.text_base))
-            .child(icon(&icons::DOWN, 12.).color(k.c.text_muted))
+        let category = rune_kit::Button::new(GROUPS[q.group])
+            .variant(rune_kit::ButtonVariant::Outline)
+            .trailing(icon(&icons::DOWN, 12.).color(k.c.text_muted))
             .on_press(|s: &mut Studio, tx: &mut Tx| {
                 let menu = PopupMenu::new().items(GROUPS.map(|g| {
                     PopupItem::new(g, g).checked(g == GROUPS[s.media.browser.query().group])
@@ -270,7 +249,10 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
                         tx.scroll_to("media-list", 0., 0.);
                     }
                 });
-            });
+            })
+            .build(k)
+            .key("catalog-group")
+            .label("Category");
         sub = sub.gap(8.).child(category);
     }
     let label = match b.source {
@@ -368,25 +350,25 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
             }));
         }
         if let Some(n) = &b.naming {
-            let field = text_input(&n.edit, k.ty.ui_compact)
-                .single_line()
-                .key("media-folder-name")
+            let field = rune_kit::TextInput::new(&n.edit)
+                .width(None)
+                .height(28.)
                 .label("Folder name")
-                .placeholder("Folder name", k.c.text_muted)
-                .grow(1.)
-                .min_w(0.)
-                .color(k.c.text_base)
-                .caret(k.c.text_base, k.selection())
+                .placeholder("Folder name")
                 .on_edit_opt(|s: &mut Studio| s.media.browser.naming.as_mut().map(|n| &mut n.edit))
                 .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_folder())
-                .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+                .on_key(|s: &mut Studio, event, _: &mut Tx| {
                     if event.key == Key::Escape {
                         s.media.browser.naming = None;
                         true
                     } else {
                         false
                     }
-                });
+                })
+                .build(k)
+                .key("media-folder-name")
+                .grow(1.)
+                .min_w(0.);
             all = all.child(
                 row()
                     .w_full()

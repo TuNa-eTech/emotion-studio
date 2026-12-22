@@ -28,41 +28,15 @@ fn segments(
     k: &Kit,
     f: impl Fn(&mut Studio, usize, &mut Tx) + Clone + 'static,
 ) -> El {
-    let items = names.iter().enumerate().map(|(i, &name)| {
-        let action = f.clone();
-        let button = control(k)
-            .key(format!("{id}-{i}"))
-            .role("button")
-            .label(name.to_owned())
-            .center()
-            .h(28.)
-            .grow(1.)
-            .min_w(0.)
-            .radius(7.)
-            .child(
-                text(name.to_owned())
-                    .font(k.ty.ui_compact)
-                    .color(if i == on {
-                        k.c.text_base
-                    } else {
-                        k.c.text_muted
-                    }),
-            )
-            .on_press(move |s: &mut Studio, tx: &mut Tx| action(s, i, tx));
-        if i == on {
-            button.fill(k.c.text_base.alpha(0.14))
-        } else {
-            button
-        }
-    });
-    row()
+    let mut group = rune_kit::SegmentedControl::new(names, Some(on))
         .key(id)
-        .w(width)
-        .padding(3.)
-        .gap(2.)
-        .radius(9.)
-        .fill(k.c.page)
-        .children(items)
+        .label(id.replace('-', " "))
+        .width(Some(width))
+        .on_pick(f);
+    for i in 0..names.len() {
+        group = group.segment_key(i, format!("{id}-{i}"));
+    }
+    group.build(k)
 }
 fn general(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
     let modes = Theme::ALL
@@ -202,26 +176,18 @@ fn general(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
 }
 
 pub(super) fn toggle(
-    id: &'static str,
-    title: &'static str,
+    id: impl Into<String>,
+    title: &str,
     on: bool,
     k: &Kit,
     f: impl Fn(&mut Studio) + 'static,
 ) -> El {
-    let knob = el().size(15., 15.).radius(8.).fill(k.c.bg_base);
-    control(k)
-        .key(id)
-        .label(format!("{title} · {}", if on { "On" } else { "Off" }))
-        .role("switch")
-        .w(36.)
-        .h(21.)
-        .center_y()
-        .px(3.)
-        .radius(12.)
-        .fill(if on { k.c.icon_accent } else { k.c.text_muted })
-        .children(on.then(|| el().grow(1.)))
-        .child(knob)
-        .on_press(f)
+    rune_kit::Switch::new(on)
+        .label(title.to_owned())
+        .hide_label()
+        .on_toggle(f)
+        .build(k)
+        .key(id.into())
 }
 fn editing(s: &Studio, k: &Kit) -> Vec<El> {
     let look = s.canvas.look;

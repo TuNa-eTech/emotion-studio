@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 use emotion_library::Entry;
 use rune::{
     Color, DragPayload, El, Icon, Key, PayloadHoverPhase, PopupAnchor, PopupItem, PopupMenu,
-    ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text, text_input,
+    ScrollSpec, SurfaceFit, Tx, col, el, icon, row, text,
 };
 use rune_kit::{HoverCard, IconButton, IconButtonVariant, Kit, Placement, Spinner};
 
@@ -113,50 +113,40 @@ fn workspace(open: bool, k: &Kit) -> El {
         .center()
         .child(icon(&icons::COMPUTER, 14.0).color(k.c.bg_base))
         .a11y_hidden();
-    let names = open.then(|| {
-        col()
-            .grow(1.0)
-            .min_w(0.0)
-            .child(
-                text("My workspace")
-                    .w_full()
-                    .truncate()
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-            )
-            .child(text("On this Mac").font(k.ty.small).color(k.c.text_muted))
-    });
-    let button = k
-        .interactive(row())
-        .key("workspace")
-        .role("button")
-        .label("Workspace")
-        .h(40.0)
-        .px(if open { PAD } else { 4.0 })
-        .gap(8.0)
-        .radius(8.0)
-        .center_y()
-        .on_press(|_: &mut Studio, tx: &mut Tx| {
-            let menu = PopupMenu::new()
-                .item(PopupItem::new("here", "On this Mac").checked(true))
-                .separator()
-                .item(PopupItem::new("sign-in", "Sign in… (not available yet)").enabled(false))
-                .item(PopupItem::new("invite", "Invite people… (not available yet)").enabled(false))
-                .separator()
-                .item(PopupItem::new("settings", "Settings…"));
-            tx.popup_menu(menu, "workspace", |s: &mut Studio, picked, _| {
-                if picked == Some("settings") {
-                    s.go(Page::Settings);
-                    s.settings.focus = Some("workspace".into());
-                }
-            });
-        })
-        .child(badge)
-        .children(names);
+    let choose = |_: &mut Studio, tx: &mut Tx| {
+        let menu = PopupMenu::new()
+            .item(PopupItem::new("here", "On this Mac").checked(true))
+            .separator()
+            .item(PopupItem::new("sign-in", "Sign in… (not available yet)").enabled(false))
+            .item(PopupItem::new("invite", "Invite people… (not available yet)").enabled(false))
+            .separator()
+            .item(PopupItem::new("settings", "Settings…"));
+        tx.popup_menu(menu, "workspace", |s: &mut Studio, picked, _| {
+            if picked == Some("settings") {
+                s.go(Page::Settings);
+                s.settings.focus = Some("workspace".into());
+            }
+        });
+    };
     if open {
-        button.grow(1.0).min_w(0.0)
+        rune_kit::SidebarRow::new("My workspace")
+            .subtitle("On this Mac")
+            .avatar(badge.size(16., 16.).radius(4.))
+            .height(40.)
+            .on_select(choose)
+            .build(k)
+            .key("workspace")
+            .grow(1.)
+            .min_w(0.)
     } else {
-        button.help("Workspace")
+        IconButton::from_el(badge)
+            .variant(IconButtonVariant::Ghost)
+            .side(32.)
+            .help("Workspace")
+            .on_press(choose)
+            .build(k)
+            .key("workspace")
+            .label("Workspace")
     }
 }
 
@@ -170,40 +160,25 @@ fn line(
     press: impl Fn(&mut Studio, &mut Tx) + 'static,
 ) -> El {
     let name = name.into();
-    let color = if current {
-        k.c.text_base
+    if open {
+        rune_kit::SidebarRow::new(name)
+            .icon(glyph)
+            .selected(current)
+            .height(ROW)
+            .on_select(press)
+            .build(k)
+            .key(key)
     } else {
-        k.c.text_muted
-    };
-    let base = k.interactive(row());
-    let base = if current {
-        base.fill(k.c.pressed)
-    } else {
-        base
-    };
-    let line = base
-        .focusable(true)
-        .key(key)
-        .role("button")
-        .label(name.clone())
-        .h(ROW)
-        .px(PAD)
-        .gap(10.0)
-        .radius(8.0)
-        .center_y()
-        .on_press(move |s: &mut Studio, tx: &mut Tx| press(s, tx))
-        .child(icon(glyph, 16.0).color(color).a11y_hidden());
-    if !open {
-        return line.help(name);
+        IconButton::new(glyph)
+            .variant(IconButtonVariant::Ghost)
+            .side(ROW)
+            .pressed(current)
+            .help(name.clone())
+            .on_press(press)
+            .build(k)
+            .key(key)
+            .label(name)
     }
-    line.w_full().child(
-        text(name)
-            .grow(1.0)
-            .min_w(0.0)
-            .truncate()
-            .font(k.ty.ui_compact)
-            .color(k.c.text_base),
-    )
 }
 
 fn place(s: &Studio, page: Page, open: bool, k: &Kit) -> El {
@@ -380,14 +355,10 @@ fn target(
 /// The name of a project or folder while it is typed.
 fn naming(s: &Studio, id: &str, k: &Kit) -> Option<El> {
     let (_, edit) = s.projects.renaming.as_ref().filter(|(r, _)| r == id)?;
-    let field = text_input(edit, k.ty.ui_compact)
-        .single_line()
-        .key("rename")
+    let field = rune_kit::TextInput::new(edit)
+        .width(None)
+        .plain()
         .label("Name")
-        .grow(1.0)
-        .min_w(0.0)
-        .color(k.c.text_base)
-        .caret(k.c.text_base, k.selection())
         .on_edit_opt(|s: &mut Studio| s.projects.renaming.as_mut().map(|(_, e)| e))
         .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_renaming())
         .on_focus_change(|s: &mut Studio, focused, _: &mut Tx| {
@@ -395,13 +366,17 @@ fn naming(s: &Studio, id: &str, k: &Kit) -> Option<El> {
                 s.finish_renaming();
             }
         })
-        .on_input_key(|s: &mut Studio, event, _: &mut Tx| {
+        .on_key(|s: &mut Studio, event, _: &mut Tx| {
             let cancel = event.key == Key::Escape;
             if cancel {
                 s.projects.renaming = None;
             }
             cancel
-        });
+        })
+        .build(k)
+        .key("rename")
+        .grow(1.)
+        .min_w(0.);
     Some(
         row()
             .key(format!("name-{id}"))

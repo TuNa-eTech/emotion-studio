@@ -185,25 +185,23 @@ pub fn time_card(
     };
     let help = t.help();
     let reference = t.clone();
-    let jump = k
-        .interactive(row())
-        .role("button")
-        .label(label.clone())
-        .help(help)
-        .h(26.)
-        .min_w(0.)
-        .grow(1.)
-        .center_y()
-        .px(7.)
-        .child(
+    let jump = rune_kit::Button::new(label.clone())
+        .variant(rune_kit::ButtonVariant::Ghost)
+        .control_size(rune_kit::ControlSize::Small)
+        .label_with(move |font, color| {
             text(label)
-                .font(k.ty.small)
-                .color(k.c.text_base)
+                .font(font)
+                .color(color)
                 .truncate()
                 .min_w(0.)
-                .grow(1.),
-        )
-        .on_press(move |s: &mut Studio| s.revisit(&reference));
+                .grow(1.)
+        })
+        .on_press(move |s: &mut Studio| s.revisit(&reference))
+        .build(k)
+        .help(help)
+        .min_w(0.)
+        .grow(1.)
+        .h(26.);
     let mut card = row()
         .w_full()
         .h(28.)

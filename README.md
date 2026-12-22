@@ -106,7 +106,16 @@ Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chư
 - Lần mở đầu trên macOS, Studio cũng tải và cài hai runtime riêng vào thư mục `models`. **Media runtime** gồm Python 3.12, pywhispercpp, FFmpeg, NumPy, Pillow và ONNX Runtime cho tạo phụ đề, xử lý âm thanh và xóa nền. **Language runtime** dùng llama.cpp cho model GGUF. Các gói được ghim phiên bản và SHA-256, không cần quyền quản trị hay Python hệ thống. Studio kiểm tra trong sandbox chặn mạng trước khi thay bản cũ. Trong **Settings → Local models**, chọn **Retry** nếu cài lỗi hoặc **Reinstall** để cài lại. Headless và benchmark không tự cài.
 - Trong Chat, chọn **Plan an edit** và nhập yêu cầu như “Tắt tiếng clip”. Qwen chỉ nhận văn bản, có thể đề xuất tối đa 12 bước từ 11 công cụ (chia clip, cắt đầu/cuối, nhân đôi, âm lượng, tắt tiếng, hạ nhạc, fade in/out, kiểm tra dự án, xem thông tin clip). Duyệt danh sách và chỉnh đích, vị trí hoặc thông số trước khi áp dụng. Model không phân tích nội dung video hoặc tự sửa timeline.
 - **Storage → Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án.
-- Để dùng giọng ElevenLabs, bật dịch vụ trong **Settings → Voice & API keys**, chọn model, đặt Voice ID và lưu key trong Keychain của macOS. **Test connection** gửi một yêu cầu kiểm tra tài khoản. **# ElevenLabs voice** chỉ gửi văn bản đã duyệt trực tiếp tới ElevenLabs sau **Allow once**. Nếu dừng hoặc bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần. Dùng công tắc **ElevenLabs** để tắt dịch vụ. **Remove key** cần xác nhận và vẫn dùng được khi dịch vụ đã tắt hoặc khi offline.
+
+### ElevenLabs
+
+1. Mở **Settings → Voice & API keys**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs, sau đó lưu khóa trong Keychain trên Mac. Nếu đã lưu từ trước, bấm **Use saved key** hoặc **Refresh**.
+2. Mở **Select models…** để chọn nhiều model cho Chat. Bấm **Use** hoặc chọn **Active model** để đặt model cho lần tạo tiếp theo. Studio nhớ lựa chọn khi mở lại. **Voice** cho phép chọn giọng theo tên. Bấm **Refresh** để lấy lại danh sách giọng, hoặc **Enter voice ID** nếu khóa thiếu quyền đọc giọng.
+3. Sửa câu mẫu trong **Voice preview** (tối đa 240 ký tự). **Generate & play…** hiển thị nội dung, model và giọng để duyệt. Xác nhận gửi một yêu cầu có thể tính phí. **Stop** dừng phát và **Replay** phát lại bản tạm trên máy. Rời mục này sẽ xóa bản tạm.
+4. Chọn **# ElevenLabs voice** trong Chat. Dùng **Switch model…** nếu đã chọn nhiều model. Kiểm tra giọng cùng nội dung rồi nhấn **Allow once** cho từng lần gửi. Khi bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần.
+
+**Manage key…** cho phép thay hoặc gỡ khóa. Khóa mới chỉ thay khóa cũ sau khi tải thành công danh sách model đọc văn bản. Có thể tắt ElevenLabs mà vẫn giữ khóa. **Voiceover** của macOS vẫn chạy cục bộ.
+
 
 ## Cài đặt
 

@@ -71,25 +71,27 @@ pub fn start(k: &Kit) -> El {
         ('/', "Run a workflow"),
     ] {
         list = list.child(
-            k.interactive(row())
-                .key(format!("start-{sign}"))
-                .role("button")
-                .label(label)
-                .w_full()
-                .h(27.)
-                .px(10.)
-                .gap(10.)
-                .radius(8.)
-                .center_y()
-                .fill(k.c.pressed)
-                .child(
+            Button::new(label)
+                .variant(ButtonVariant::Outline)
+                .leading(
                     text(sign.to_string())
                         .font(k.ty.ui_medium)
                         .color(k.c.icon_accent)
                         .w(16.),
                 )
-                .child(text(label).font(k.ty.ui_compact).color(k.c.text_base))
-                .on_press(move |s: &mut Studio, t: &mut Tx| s.insert_trigger(sign, t)),
+                .label_with(move |font, color| {
+                    text(label)
+                        .font(font)
+                        .color(color)
+                        .grow(1.)
+                        .min_w(0.)
+                        .truncate()
+                })
+                .on_press(move |s: &mut Studio, t: &mut Tx| s.insert_trigger(sign, t))
+                .build(k)
+                .key(format!("start-{sign}"))
+                .w_full()
+                .h(27.),
         )
     }
     list
@@ -119,30 +121,29 @@ pub(super) fn belt(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     };
     for (i, step) in steps.iter().take(visible).enumerate() {
         let label = step.name();
-        let name = k
-            .interactive(row())
-            .key(format!("compact-tool-{i}"))
-            .role("button")
-            .label(label.clone())
-            .help(format!("{label} · Options and target"))
-            .h_full()
-            .center_y()
-            .pl(8.)
-            .gap(5.)
-            .min_w(0.)
-            .shrink()
-            .child(icon(tool_icon(step.op), 14.).color(k.c.text_base))
-            .child(
-                text(label)
-                    .font(k.ty.small)
-                    .color(k.c.text_base)
-                    .min_w(0.)
-                    .shrink()
-                    .truncate_middle(),
-            )
+        let name = Button::new(label.clone())
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .icon(tool_icon(step.op))
+            .label_with({
+                let label = label.clone();
+                move |font, color| {
+                    text(label)
+                        .font(font)
+                        .color(color)
+                        .min_w(0.)
+                        .shrink()
+                        .truncate_middle()
+                }
+            })
             .on_press(move |s: &mut Studio, t: &mut Tx| {
                 step_options(s, i, format!("compact-tool-{i}"), t)
-            });
+            })
+            .build(k)
+            .key(format!("compact-tool-{i}"))
+            .help(format!("{label} · Options and target"))
+            .min_w(0.)
+            .shrink();
         let remove = glyph(
             &icons::CLOSE,
             format!("remove-tool-{i}"),
@@ -182,19 +183,10 @@ pub(super) fn belt(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
             "Show all tools and reorder"
         };
         belt = belt.child(
-            k.interactive(row())
-                .key("tool-overflow")
-                .role("button")
-                .label(help)
-                .help(help)
-                .px(8.)
-                .h(28.)
-                .radius(14.)
-                .center()
-                .gap(4.)
-                .fill(k.c.text_base.alpha(0.075))
-                .children(title.map(|title| small(title, k)))
-                .child(
+            Button::new(title.unwrap_or_default())
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .trailing(
                     icon(if expanded { &icons::UP } else { &icons::DOWN }, 11.)
                         .color(k.c.text_muted),
                 )
@@ -204,7 +196,12 @@ pub(super) fn belt(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
                         t.scroll_to_bottom("tool-stack");
                     }
                     t.focus("composer", false);
-                }),
+                })
+                .build(k)
+                .key("tool-overflow")
+                .help(help)
+                .label(help)
+                .h(28.),
         )
     }
     col()
@@ -224,30 +221,32 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
         _ => "Commands",
     };
     let start = m.start;
-    let tabs = m.tabs.iter().enumerate().map(|(i, &n)| {
-        let selected = i == m.tab;
-        let tab = k
-            .interactive(row())
-            .key(format!("filter-{i}"))
-            .label(n)
-            .role("button")
-            .h(24.)
-            .px(5.)
-            .radius(6.)
-            .center()
-            .child(text(n).font(k.ty.small).color(if selected {
-                k.c.icon_accent
-            } else {
-                k.c.text_muted
-            }))
-            .on_press(move |s: &mut Studio, tx: &mut Tx| {
+    let tabs = (!m.tabs.is_empty()).then(|| {
+        let mut tabs = rune_kit::SegmentedControl::new(m.tabs, Some(m.tab))
+            .key("chat-filters")
+            .label(title)
+            .width(None)
+            .on_pick(|s: &mut Studio, i, tx| {
                 s.chat.local.page = 0;
                 s.chat.local.filter = i;
                 s.chat.marked = 0;
                 tx.scroll_to("chat-options", 0., 0.);
                 tx.focus("composer", false)
             });
-        if selected { tab.fill(k.c.pressed) } else { tab }
+        for i in 0..m.tabs.len() {
+            tabs = tabs.segment_key(i, format!("filter-{i}"));
+        }
+        // The tool picker fits five labels in the narrowest chat panel.
+        let mut compact = k.clone();
+        compact.segments_fit_labels = true;
+        compact.metrics.segmented = Some(rune_kit::SegmentedMetrics {
+            height: 24.,
+            padding_x: 3.,
+            ..k.metrics
+                .segmented
+                .unwrap_or_else(|| rune_kit::SegmentedMetrics::kit(k))
+        });
+        tabs.build(&compact)
     });
     let total = m.rows.len();
     let marked = s.chat.marked.min(total.saturating_sub(1));
@@ -330,7 +329,7 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
                     },
                 )),
         )
-        .child(row().center_y().gap(1.).children(tabs))
+        .children(tabs)
         .child(
             col()
                 .key("chat-options")
@@ -361,29 +360,26 @@ fn stack(s: &Studio, k: &Kit) -> El {
             .center_y()
             .fill(k.c.pressed);
         r = r.child(
-            k.interactive(row())
-                .grow(1.)
-                .min_w(0.)
-                .h_full()
-                .center_y()
-                .gap(5.)
-                .px(6.)
-                .key(format!("tool-{i}"))
-                .label(label.clone())
-                .role("button")
-                .help("Options and target")
-                .child(
+            Button::new(label.clone())
+                .variant(ButtonVariant::Ghost)
+                .control_size(ControlSize::Small)
+                .label_with(move |font, color| {
                     text(label)
-                        .font(k.ty.small)
-                        .color(k.c.icon_accent)
-                        .truncate_middle()
+                        .font(font)
+                        .color(color)
+                        .min_w(0.)
                         .grow(1.)
-                        .min_w(0.),
-                )
-                .child(icon(&icons::SMALL_DOWN, 10.).color(k.c.icon_muted))
+                        .truncate_middle()
+                })
+                .trailing(icon(&icons::SMALL_DOWN, 10.).color(k.c.icon_muted))
                 .on_press(move |s: &mut Studio, tx: &mut Tx| {
                     step_options(s, i, format!("tool-{i}"), tx)
-                }),
+                })
+                .build(k)
+                .grow(1.)
+                .min_w(0.)
+                .key(format!("tool-{i}"))
+                .help("Options and target"),
         );
         for (ok, by, g, name) in [
             (i > 0, -1, &icons::UP, "Move up"),
@@ -589,7 +585,36 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         content = content.child(detail(reason, k));
     } else if external {
         let o = &s.chat.choice.access;
-        content=content.child(detail(format!("ElevenLabs · {} · voice {}. Only the entered text leaves this Mac. One request, cost unknown. A submitted request may be billed even if cancelled.",o.voice_model(),o.voice),k));
+        content=content.child(detail(format!("ElevenLabs · {} · {}. One request sends the approved text and may use credits even if cancelled.",o.model_name(),o.voice_name()),k));
+        if o.speech.selected.len() > 1 {
+            content = content.child(
+                key("Switch model…", "review-voice-model", k, |s, t| {
+                    let a = &s.chat.choice.access;
+                    let menu = PopupMenu::new().items(
+                        a.speech
+                            .selected
+                            .iter()
+                            .filter_map(|id| a.speech.model(id))
+                            .map(|m| {
+                                PopupItem::new(m.id.clone(), m.name.clone())
+                                    .checked(m.id == a.voice_model())
+                            }),
+                    );
+                    t.popup_menu(menu, "review-voice-model", |s: &mut Studio, id, _| {
+                        if let Some(id) = id {
+                            s.set_access(|a| a.speech.select(id, true))
+                        }
+                    });
+                })
+                .disabled(s.access_locked()),
+            );
+        }
+        content = content.child(
+            key("Voice settings…", "review-voice-settings", k, |s, t| {
+                s.chat_settings(Some(Op::Eleven), t)
+            })
+            .disabled(s.access_locked()),
+        );
     } else if !r.plan.edits.is_empty() {
         content = content.child(small(
             format!("{} edits · one Undo step", r.plan.edits.len()),
@@ -675,6 +700,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
                 })
             } else {
                 action(launch, "apply-tools", k, Studio::apply_review)
+                    .disabled(external && local.eleven.busy().is_some())
             })
     };
     Some(
@@ -922,18 +948,18 @@ pub(super) fn pinned(s: &Studio, pin: &crate::request::Attachment, i: usize, k: 
         Attachment::Project { id, .. } => ("Project", id.clone()),
         _ => return small(pin.name(), k).grow(1.).min_w(0.).truncate_middle(),
     };
-    k.interactive(row())
-        .key(format!("open-pin-{i}"))
-        .role("button")
-        .label(pin.name())
-        .grow(1.)
-        .min_w(0.)
-        .child(
-            small(format!("{kind} · {}", pin.name()), k)
+    let title = format!("{kind} · {}", pin.name());
+    Button::new(title.clone())
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .label_with(move |font, color| {
+            text(title)
+                .font(font)
+                .color(color)
                 .min_w(0.)
                 .grow(1.)
-                .truncate_middle(),
-        )
+                .truncate_middle()
+        })
         .on_press(move |s: &mut Studio, tx: &mut Tx| match kind {
             "Media" => {
                 s.media
@@ -953,4 +979,8 @@ pub(super) fn pinned(s: &Studio, pin: &crate::request::Attachment, i: usize, k: 
             )),
             _ => s.local_error("Missing or changed. Locate the file in Media or pin it again."),
         })
+        .build(k)
+        .key(format!("open-pin-{i}"))
+        .grow(1.)
+        .min_w(0.)
 }
