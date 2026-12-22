@@ -1,6 +1,7 @@
 //! The project list: what the sidebar shows and does.
 
 use std::collections::HashMap;
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -9,12 +10,26 @@ use emotion_library::{Entry, Library};
 use emotion_project::{Files, Project};
 use rune::TextEdit;
 use rune::image::{Pixels, png_rgba_bytes};
+use sha2::{Digest, Sha256};
 
 use crate::saver::{Done, Saver};
 use crate::shelf::{self, Shelf};
 
 /// Puts the library somewhere else, for tests.
 const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
+
+// A copied project (even with the same id in another library) must ask again.
+// Use the directory, since saving edits replaces project.json.
+fn trust_key(library: &Library, id: &str) -> Option<String> {
+    let folder = library.folder(id);
+    let info = folder.symlink_metadata().ok()?;
+    if !info.is_dir() {
+        return None;
+    }
+    let path = folder.canonicalize().ok()?;
+    let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
+    Some(format!("chat-trust-{hash:x}-{}", info.ino()))
+}
 
 pub struct Projects {
     library: Library,
@@ -24,6 +39,7 @@ pub struct Projects {
     pub shelf: Shelf,
     /// Id of the project in the editor.
     pub open: String,
+    pub trust_key: Option<String>,
     /// The project or folder whose name is being typed.
     pub renaming: Option<(String, TextEdit)>,
     thumbnails: HashMap<String, Pixels>,
@@ -53,6 +69,7 @@ impl Projects {
             }
         };
         let mut projects = Self {
+            trust_key: trust_key(&library, &open),
             saver: Saver::spawn(library.clone()),
             library,
             entries: Vec::new(),
@@ -155,6 +172,7 @@ impl Projects {
         let project = self.library.load(id);
         let project = self.tell("Couldn't open the project", project)?;
         self.open = id.into();
+        self.trust_key = trust_key(&self.library, id);
         self.shelf.opened(id, shelf::now());
         Some(project)
     }
@@ -191,6 +209,14 @@ impl Projects {
 
     pub fn library(&self) -> &Library {
         &self.library
+    }
+
+    /// If the folder has been replaced, require approval until the project is reopened.
+    pub fn verify_trust_folder(&mut self) -> bool {
+        if self.trust_key.is_some() && self.trust_key != trust_key(&self.library, &self.open) {
+            self.trust_key = None;
+        }
+        self.trust_key.is_some()
     }
 
     /// Where the files of the open project are.
@@ -305,6 +331,37 @@ pub fn short_age(since: SystemTime, now: SystemTime) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trust_stays_on_this_machine_and_with_the_original_project_folder() {
+        use rune::prefs::Prefs;
+        let tmp = tempfile::tempdir().unwrap();
+        let prefs = tmp.path().join("prefs.json");
+        let library = Library::open(tmp.path().join("library")).unwrap();
+        let other = Library::open(tmp.path().join("other")).unwrap();
+        let id = library.create(&Project::new("First")).unwrap();
+        let key = trust_key(&library, &id).unwrap();
+        let trusted = |library: &Library, id: &str| {
+            trust_key(library, id)
+                .and_then(|key| Prefs::at(&prefs).get::<bool>(&key))
+                .unwrap_or(false)
+        };
+        assert!(!trusted(&library, &id));
+        Prefs::at(&prefs).set(&key, &true).unwrap();
+        library.save(&id, &Project::new("Renamed")).unwrap();
+        assert!(trusted(&Library::open(library.root()).unwrap(), &id));
+        let copy = library.create(&Project::new("Renamed")).unwrap();
+        assert!(!trusted(&library, &copy));
+        std::fs::create_dir(other.folder(&id)).unwrap();
+        assert!(!trusted(&other, &id));
+        std::fs::rename(library.folder(&id), library.folder("original")).unwrap();
+        std::fs::create_dir(library.folder(&id)).unwrap();
+        assert!(!trusted(&library, &id));
+        std::fs::remove_dir(library.folder(&id)).unwrap();
+        std::fs::rename(library.folder("original"), library.folder(&id)).unwrap();
+        Prefs::at(&prefs).set(&key, &false).unwrap();
+        assert!(!trusted(&library, &id));
+    }
 
     #[test]
     fn ages_use_one_unit() {

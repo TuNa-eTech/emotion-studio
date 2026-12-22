@@ -68,7 +68,43 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
 
 pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
     let items = Agent::ALL.map(|a| agent(s, a, k)).into();
+    let trusted = s.project_trusted();
+    let title = &s.history.project().title;
+    let status = if s.projects.trust_key.is_none() {
+        format!("Cannot verify the folder for “{title}”. Each message needs approval.")
+    } else if trusted {
+        format!("Trusted on this Mac. Messages in “{title}” go directly to the agent you choose.")
+    } else {
+        format!(
+            "Ask before each message in “{title}”. Trust skips this prompt for all agents you choose, even after reopening the project."
+        )
+    };
     vec![
+        group(
+            "Message approval",
+            vec![setting(
+                s,
+                "Trust this project",
+                label(status, k),
+                btn(
+                    "project-trust",
+                    if trusted {
+                        "Revoke trust"
+                    } else {
+                        "Trust project"
+                    },
+                    k,
+                    move |s, _| s.set_project_trusted(!trusted),
+                )
+                .disabled(s.projects.trust_key.is_none()),
+                k,
+            )],
+            k,
+        ),
+        note(
+            "Agents may edit project files and send data to their providers. Charges may apply. Trust keeps each agent’s permission checks in place.",
+            k,
+        ),
         group("Command-line tools", items, k),
         group(
             "Using Chat",
@@ -85,10 +121,7 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
             )],
             k,
         ),
-        note(
-            "Checking a CLI may contact its provider. Sending a message requires your approval for that turn.",
-            k,
-        ),
+        note("Checking a CLI may contact its provider.", k),
     ]
 }
 pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {

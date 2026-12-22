@@ -44,7 +44,7 @@ impl Section {
             Export => "Choose starting values for your next export.",
             Storage => "Manage project locations and temporary files.",
             Shortcuts => "Search by action or key combination.",
-            Agents => "Check your command-line agents. Choose an agent and model beside + in Chat.",
+            Agents => "Manage project trust and check your command-line agents.",
             Models => "Run captions, edit suggestions and image cutouts on this Mac.",
             Voice => "Choose a voice and test how it sounds before using it in Chat.",
             About => "Emotion Studio for macOS",
@@ -91,6 +91,11 @@ pub const ITEMS: &[Item] = &[
         Storage,
         "Disk usage",
         "cache cleanup clear proxies dung luong don dep",
+    ),
+    Item(
+        Agents,
+        "Trust this project",
+        "allow once approval permissions revoke tin cay quyen",
     ),
     Item(Agents, "Claude", "anthropic cli"),
     Item(Agents, "Codex", "openai cli"),
@@ -468,6 +473,7 @@ mod tests {
             ("PHU DE", "Whisper"),
             ("2k", "Resolution"),
             ("api key", "ElevenLabs"),
+            ("tin cậy", "Trust this project"),
             ("cmd+k", "Find a project or run a command"),
         ] {
             assert_eq!(results(q)[0].1, first);

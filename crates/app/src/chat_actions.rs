@@ -63,6 +63,9 @@ impl Studio {
             self.chat.chats.now_mut().waiting.extend(message.0);
         } else {
             self.chat.local.outgoing = Some(message);
+            if self.project_trusted() && self.projects.verify_trust_folder() {
+                return self.allow_agent_turn();
+            }
         }
         self.save_chats();
     }
@@ -75,6 +78,15 @@ impl Studio {
         self.chat.queue.push_back(message);
         self.save_chats();
         self.start_next();
+    }
+
+    pub fn trust_and_send(&mut self) {
+        if self.chat.local.outgoing.is_some() {
+            self.set_project_trusted(true);
+            if self.project_trusted() {
+                self.allow_agent_turn();
+            }
+        }
     }
 
     /// The words with what is selected and shown now, which can have changed when an agent gets to

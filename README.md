@@ -69,11 +69,15 @@ Dừng video, dùng `,` và `.` để đi từng khung. Đồng hồ hiển th�
 - **Draw** (`D`) vẽ bút tự do, mũi tên, chữ nhật hoặc ellipse. Bấm chấm màu hoặc số cạnh nó để đổi màu và độ dày. Dùng tẩy để bỏ từng nét, `⌘Z` và `⇧⌘Z` để hoàn tác hoặc làm lại. Bấm **Add to chat** để gom các nét vào một thẻ.
 - Bấm ghim, dấu trên thanh tua hoặc thẻ trong Chat để xem lại. **Notes** liệt kê góp ý theo thời gian và lọc những việc chưa xử lý. Có thể sửa nội dung, đánh dấu đã xử lý, mở lại hoặc xóa. Nút × ở thẻ nháp chỉ gỡ thẻ khỏi tin sắp gửi.
 
-Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Để giữ góp ý trên máy, lưu trong **Notes**. Để nhờ agent xử lý, gửi tin kèm góp ý và xác nhận **Allow once**. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
+Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Để giữ góp ý trên máy, lưu trong **Notes**. Để nhờ agent xử lý, gửi tin kèm góp ý qua Chat. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
 
 ## Chat
 
-Chọn **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **+** trong ô nhập. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. Mỗi tin nhắn cần một agent. Xem lại nội dung rồi chọn **Allow once** để gửi. CLI có thể liên hệ nhà cung cấp và sửa tệp dự án. Timeline khóa trong lúc agent chỉnh sửa.
+Chọn **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **+** trong ô nhập. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. CLI có thể sửa tệp dự án và gửi dữ liệu đến nhà cung cấp, có thể phát sinh phí. Timeline khóa trong lúc agent chỉnh sửa.
+
+Mặc định, **Allow once** chỉ duyệt một lượt. Chọn **Trust this project** để gửi tin hiện tại và bỏ qua bước duyệt cho các tin tiếp theo với bất kỳ agent nào bạn chọn trong dự án này. Studio nhớ quyền trên máy khi mở lại dự án. Bản sao và dự án khác vẫn hỏi riêng. Các giới hạn của CLI và bước duyệt ElevenLabs vẫn giữ nguyên.
+
+Vào **Settings → Chat agents → Trust this project** để bật quyền hoặc chọn **Revoke trust** để hỏi lại từng lượt. Khi thu hồi quyền, tin chưa chạy sẽ trở về danh sách chờ. Lượt đang chạy vẫn tiếp tục cho đến khi hoàn tất hoặc bạn nhấn **Stop**.
 
 Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
 

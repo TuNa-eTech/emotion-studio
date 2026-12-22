@@ -777,6 +777,30 @@ impl Studio {
         self.remember(SHELF, &self.projects.shelf.clone());
     }
 
+    pub fn project_trusted(&self) -> bool {
+        self.projects
+            .trust_key
+            .as_deref()
+            .and_then(|key| self.prefs.get::<bool>(key))
+            == Some(true)
+    }
+
+    pub fn set_project_trusted(&mut self, trusted: bool) {
+        if trusted && !self.projects.verify_trust_folder() {
+            return;
+        }
+        let Some(key) = &self.projects.trust_key else {
+            return;
+        };
+        self.settings.save(&mut self.prefs, key, &trusted);
+        if self.settings.failed.contains_key(key) {
+            self.local_error("Trust changed for this session only. Retry saving in Settings.");
+        }
+        if !trusted {
+            self.give_back_queue();
+        }
+    }
+
     pub fn remember<T: serde::Serialize + ?Sized>(&mut self, key: &str, value: &T) {
         self.settings.save(&mut self.prefs, key, value)
     }

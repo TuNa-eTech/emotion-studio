@@ -550,17 +550,46 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     }
     if let Some(m) = &local.outgoing {
         let agent = s.chat.choice.agent.name();
-        return Some(section("Send to agent?",k)
-            .child(scroll().child(detail(format!("{agent} may read and edit project files, and send project data to its provider. Cost unknown. One turn, including follow-up checks."),k))
-                .child(detail(m.told(),k)))
-            .child(row().gap(5.).child(key("Cancel","deny-agent",k,|s,_|s.cancel_outgoing())).child(action("Allow once","allow-agent",k,|s,_|s.allow_agent_turn()))));
+        let mut review = scroll().child(detail(
+            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges."),
+            k,
+        ));
+        let trust = s.projects.trust_key.is_some() && !s.project_trusted();
+        if trust {
+            review = review.child(detail(
+                "Trust sends this message and remembers your approval for all agents in this project on this Mac. Revoke in Settings → Chat agents.",
+                k,
+            ));
+        }
+        return Some(
+            section("Send to agent?", k)
+                .child(review.child(detail(m.told(), k)))
+                .child(
+                    row()
+                        .w_full()
+                        .gap(3.)
+                        .child(key("Cancel", "deny-agent", k, |s, _| s.cancel_outgoing()))
+                        .child(rune::el().grow(1.))
+                        .child(action("Allow once", "allow-agent", k, |s, _| {
+                            s.allow_agent_turn()
+                        }))
+                        .children(trust.then(|| {
+                            Button::new("Trust this project")
+                                .variant(ButtonVariant::Outline)
+                                .control_size(ControlSize::Small)
+                                .on_press(Studio::trust_and_send)
+                                .build(k)
+                                .key("trust-project")
+                        })),
+                ),
+        );
     }
     if local.workflows {
         return Some(workflows(s, k));
     }
     if local.help {
         return Some(section("Chat shortcuts",k)
-        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Pick a tool. Open its chip to set parameters. Arrows reorder the steps.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Messages go to your selected agent after approval. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
+        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Pick a tool. Open its chip to set parameters. Arrows reorder the steps.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
         .child(action("Back to chat","dismiss-help",k,|s,t|{s.chat.local.help=false;t.focus("composer",false)})));
     }
     if local.background {
