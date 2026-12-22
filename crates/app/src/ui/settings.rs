@@ -1,4 +1,5 @@
 //! The settings rail replaces the project rail while the editor stays mounted in Studio.
+mod providers;
 mod tools;
 mod voice;
 mod workspace;
@@ -101,6 +102,7 @@ fn glyph(section: Section) -> &'static Icon {
         Agents => &icons::TERMINAL,
         Models => &icons::COMPUTER,
         Voice => &icons::SPEAKER,
+        Providers => &icons::SOUND,
         About => &icons::SPARKLE,
     }
 }
@@ -135,7 +137,7 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
         if let Some(title) = match i {
             0 => Some("WORKSPACE"),
             5 => Some("AI & TOOLS"),
-            8 => Some("APPLICATION"),
+            9 => Some("APPLICATION"),
             _ => None,
         } {
             list = list.child(
@@ -252,6 +254,7 @@ pub fn view(s: &Studio, (width, height): (f32, f32), k: &Kit, over: &mut Vec<El>
             Agents => tools::agents(s, k),
             Models => tools::models(s, k),
             Voice => voice::content(s, k, over),
+            Providers => providers::content(s, k),
             _ => workspace::content(s, inner, k),
         }
     };

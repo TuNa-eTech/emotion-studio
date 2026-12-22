@@ -666,6 +666,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "emotion-ai-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "emotion-ai-runtime"
+version = "0.1.0"
+dependencies = [
+ "emotion-ai-core",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+]
+
+[[package]]
 name = "emotion-library"
 version = "0.1.0"
 dependencies = [
@@ -704,7 +724,10 @@ name = "emotion-studio"
 version = "0.1.0"
 dependencies = [
  "aws-lc-rs",
+ "base64 0.22.1",
  "emotion-agent",
+ "emotion-ai-core",
+ "emotion-ai-runtime",
  "emotion-library",
  "emotion-project",
  "emotion-render",

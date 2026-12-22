@@ -254,6 +254,7 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
         let selected = i == marked;
         let ico = match &item.action {
             Action::Tool(op) => tool_icon(*op),
+            Action::Generate(_) => &icons::SPARKLE,
             Action::Clips(_) => &icons::DEMO,
             Action::Asset(_) => &icons::MEDIA,
             Action::Note(_) => &icons::CHAT,
@@ -748,7 +749,13 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
 pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
     let local = &s.chat.local;
     let pending = &s.chat.chats.now().pending;
-    if pending.is_empty() && local.notice.is_none() && local.last_result.is_none() {
+    let ai = s.ai.data().and_then(|d| {
+        d.jobs.iter().rev().find(|j| {
+            Some(&j.project) == s.projects.trust_key.as_ref()
+                && (j.state == emotion_ai_runtime::State::Review || Some(j.plan) == s.ai.focus_plan)
+        })
+    });
+    if ai.is_none() && pending.is_empty() && local.notice.is_none() && local.last_result.is_none() {
         return None;
     }
     let mut list = col()
@@ -760,6 +767,33 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
         .max_h(99.)
         .shrink()
         .scroll(ScrollSpec::default());
+    if let Some(job) = ai {
+        let plan = job.plan;
+        list = list.child(
+            row()
+                .w_full()
+                .center_y()
+                .child(key(
+                    &format!("AI plan {plan} · {:?}  →", job.state),
+                    "ai-review",
+                    k,
+                    move |s, t| {
+                        s.ai.focus_plan = Some(plan);
+                        s.ai_settings(2, t)
+                    },
+                ))
+                .child(rune::el().grow(1.))
+                .children((job.state != emotion_ai_runtime::State::Review).then(|| {
+                    glyph(
+                        &icons::CLOSE,
+                        "dismiss-ai-plan".into(),
+                        "Dismiss",
+                        k,
+                        |s, _| s.ai.focus_plan = None,
+                    )
+                })),
+        );
+    }
     if let Some(t) = &local.notice {
         list = list.child(
             row()

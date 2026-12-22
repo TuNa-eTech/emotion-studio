@@ -170,6 +170,18 @@ impl Studio {
         }
         let mut clips = Vec::new();
         let mentions = then == Then::Mention;
+        if let Then::Generated(ref items) = then {
+            if !failed.is_empty() {
+                return;
+            }
+            match crate::ai::place(project, &ids, items, &mut edits) {
+                Ok(selected) => clips = selected,
+                Err(e) => {
+                    self.media.complain(e);
+                    return;
+                }
+            }
+        }
         if let Then::Add { track, at } = then {
             // Where a clip goes depends on those before it.
             let mut draft = Project::clone(project);

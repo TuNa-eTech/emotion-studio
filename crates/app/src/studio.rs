@@ -51,6 +51,7 @@ pub struct Studio {
     pub projects: Projects,
     pub pages: Pages,
     pub settings: crate::settings::Settings,
+    pub ai: crate::ai::Ai,
     pub timeline: Timeline,
     pub canvas: Canvas,
     pub exporter: Exporter,
@@ -174,6 +175,7 @@ impl Studio {
             projects,
             pages: Pages::default(),
             theme: prefs.get(THEME).unwrap_or_default(),
+            ai: crate::ai::Ai::new(),
             settings: crate::settings::Settings {
                 section: prefs.get("settings-section").unwrap_or_default(),
                 ..Default::default()
@@ -195,6 +197,9 @@ impl Studio {
             rendered,
             waker,
         };
+        studio
+            .ai
+            .sync_primary(&studio.chat.choice.access, &studio.chat.local.eleven);
         studio.exporter.fixed = studio.prefs.get("export-fixed-folder").unwrap_or_default();
         studio.exporter.recent = studio.prefs.get("export-folders").unwrap_or_default();
         if has_flag("--timeline-test") {
@@ -303,6 +308,7 @@ impl Studio {
         redraw |= self.poll_finder();
         redraw |= self.poll_downloads();
         redraw |= self.poll_chat();
+        redraw |= self.poll_ai(tx);
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
             tx.wake_after(Duration::from_secs(1));
@@ -751,6 +757,7 @@ impl Studio {
     /// Starts over with another document.
     fn show(&mut self, project: Project) {
         let project = Arc::new(project);
+        self.ai.switch_project();
         self.media.importer.stop();
         self.media.open(self.projects.files(), &project);
         self.media.browser.used = self.prefs.get("catalog-usage").unwrap_or_default();

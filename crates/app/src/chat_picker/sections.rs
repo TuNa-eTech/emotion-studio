@@ -266,6 +266,15 @@ impl Studio {
                 Action::CaptionStyle(i as i32),
             );
         }
+        for task in emotion_ai_core::Task::ALL {
+            add(
+                Tools,
+                task.title(),
+                "AI Providers · review before sending",
+                "AI",
+                Action::Generate(task),
+            );
+        }
         for &op in Op::ALL {
             let group = match op {
                 Op::Speak | Op::Eleven => Some(Voices),

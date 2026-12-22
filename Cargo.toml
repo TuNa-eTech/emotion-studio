@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/project", "crates/library", "crates/render", "crates/agent", "crates/app", "xtask"]
+members = ["crates/ai-core", "crates/ai-runtime", "crates/project", "crates/library", "crates/render", "crates/agent", "crates/app", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,6 +8,8 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+emotion-ai-core = { path = "crates/ai-core" }
+emotion-ai-runtime = { path = "crates/ai-runtime" }
 emotion-agent = { path = "crates/agent" }
 emotion-project = { path = "crates/project" }
 emotion-library = { path = "crates/library" }

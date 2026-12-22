@@ -17,12 +17,13 @@ pub enum Section {
     Agents,
     Models,
     Voice,
+    Providers,
     About,
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 9] = [
-        General, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, About,
+    pub const ALL: [Self; 10] = [
+        General, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, Providers, About,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -34,6 +35,7 @@ impl Section {
             Agents => "Chat agents",
             Models => "Local models",
             Voice => "Voice & API keys",
+            Providers => "AI Providers",
             About => "About",
         }
     }
@@ -47,6 +49,7 @@ impl Section {
             Agents => "Manage project trust and check your command-line agents.",
             Models => "Run captions, edit suggestions and image cutouts on this Mac.",
             Voice => "Choose a voice and test how it sounds before using it in Chat.",
+            Providers => "Connect accounts, generate media and review agent requests.",
             About => "Emotion Studio for macOS",
         }
     }
@@ -122,6 +125,17 @@ pub const ITEMS: &[Item] = &[
     ),
     Item(Voice, "Voice preview", "elevenlabs nghe thu test voice"),
     Item(Voice, "Local key storage", "remove key keychain xoa khoa"),
+    Item(
+        Providers,
+        "Connections",
+        "gemini elevenlabs ai providers accounts budget",
+    ),
+    Item(
+        Providers,
+        "Generate",
+        "speech image sound music dialogue analysis",
+    ),
+    Item(Providers, "Plans", "review usage timeline"),
     Item(About, "Version", "build phien ban"),
     Item(About, "Licenses", "open source giay phep"),
 ];
@@ -229,7 +243,7 @@ pub struct Settings {
     pub marked: usize,
     pub target: Option<&'static str>,
     pub confirm: Option<Confirm>,
-    pub offsets: [Rc<Cell<f32>>; 9],
+    pub offsets: [Rc<Cell<f32>>; 10],
     pub failed: BTreeMap<String, serde_json::Value>,
     pub folder_error: Option<String>,
     pub model_errors: [Option<String>; 3],
@@ -289,6 +303,8 @@ impl Studio {
     }
 
     pub fn wipe_secret(&mut self) {
+        self.ai.secret = TextEdit::default().secure();
+        self.ai.confirm_delete = false;
         self.settings.model_picker = Default::default();
         self.settings.voice_picker = Default::default();
         self.chat.local.eleven.manage_key = false;
@@ -301,6 +317,15 @@ impl Studio {
         self.settings.last_query.clear();
         self.settings.restore_scroll = false;
         self.settings.section = section;
+        if section == Providers
+            && let Some(name) = target
+        {
+            self.ai.tab = match name {
+                "Generate" => 1,
+                "Plans" => 2,
+                _ => 0,
+            };
+        }
         self.settings.target = match target {
             Some("Models and voices" | "Voice preview") if !self.chat.choice.access.eleven => {
                 Some("ElevenLabs")

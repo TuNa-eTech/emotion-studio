@@ -8,6 +8,9 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+emotion-ai-core.workspace = true
+emotion-ai-runtime.workspace = true
+base64 = "0.22"
 aws-lc-rs = { version = "1.20", default-features = false, features = ["non-fips"] }
 zeroize = "1"
 emotion-agent.workspace = true

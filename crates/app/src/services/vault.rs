@@ -1,4 +1,4 @@
-//! Local, passwordless ElevenLabs storage. A copy of the encrypted record alone is
+//! Local, passwordless provider credentials. A copy of the encrypted record alone is
 //! insufficient to recover the API key. A process with access to both files can.
 use super::NO_KEY;
 use crate::studio::APP_ID;
@@ -19,7 +19,7 @@ const MAX_RECORD: u64 = 16 * 1024;
 
 struct Store(PathBuf);
 
-fn local() -> io::Result<Store> {
+pub(crate) fn app_dir() -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     let base = std::env::home_dir().map(|p| p.join("Library/Application Support"));
     #[cfg(windows)]
@@ -32,11 +32,47 @@ fn local() -> io::Result<Store> {
     let base = base
         .filter(|p| p.is_absolute())
         .ok_or(io::ErrorKind::NotFound)?;
-    Ok(Store(base.join(APP_ID).join("credentials")))
+    Ok(base.join(APP_ID))
+}
+
+fn local() -> io::Result<Store> {
+    Ok(Store(app_dir()?.join("credentials")))
+}
+
+pub(crate) const PRIMARY: &str = "elevenlabs-primary";
+fn scoped(id: &str) -> io::Result<Store> {
+    if id == PRIMARY {
+        return local();
+    }
+    if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    Ok(Store(app_dir()?.join("accounts").join(id)))
+}
+pub(crate) fn revision(id: &str) -> Result<String, String> {
+    scoped(id)
+        .and_then(|s| read_file(&s.record()))
+        .map(|data| emotion_ai_core::digest(&data))
+        .map_err(|_| "Account no longer available".into())
+}
+pub(crate) fn read_account(id: &str) -> Result<Zeroizing<String>, String> {
+    scoped(id)
+        .and_then(|s| s.read())
+        .map_err(|_| "Cannot read this account. Reconnect in AI Providers.".into())
+}
+pub(crate) fn save_account(id: &str, key: &str) -> Result<(), String> {
+    scoped(id)
+        .and_then(|s| s.save(key))
+        .map_err(|_| SAVE_ERROR.into())
+}
+pub(crate) fn delete_account(id: &str) -> Result<(), String> {
+    scoped(id)
+        .and_then(|s| s.remove())
+        .map_err(|_| "Cannot remove this local key.".into())
 }
 
 pub(super) fn present() -> bool {
-    local().is_ok_and(|s| s.0.join(RECORD).is_file())
+    local().is_ok_and(|s| s.record().is_file())
 }
 
 pub(super) fn get() -> Result<Zeroizing<String>, String> {
@@ -112,14 +148,40 @@ impl Store {
         Ok(lock)
     }
 
+    fn record(&self) -> PathBuf {
+        self.0.join(if self.0.ends_with("credentials") {
+            RECORD
+        } else {
+            "secret.enc"
+        })
+    }
+    fn master(&self) -> PathBuf {
+        self.0.join(if self.0.ends_with("credentials") {
+            KEY
+        } else {
+            "secret.key"
+        })
+    }
+    fn aad(&self) -> Vec<u8> {
+        let mut data = HEADER.to_vec();
+        if let Some(id) = self
+            .0
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|v| *v != "credentials")
+        {
+            data.extend_from_slice(id.as_bytes());
+        }
+        data
+    }
     fn cipher(&self) -> io::Result<RandomizedNonceKey> {
-        let key = read_file(&self.0.join(KEY))?;
+        let key = read_file(&self.master())?;
         RandomizedNonceKey::new(&AES_256_GCM, &key).map_err(|_| io::ErrorKind::InvalidData.into())
     }
 
     fn read(&self) -> io::Result<Zeroizing<String>> {
         private(&self.0, true)?;
-        let mut data = read_file(&self.0.join(RECORD))?;
+        let mut data = read_file(&self.record())?;
         let invalid = io::ErrorKind::InvalidData;
         if !data.starts_with(HEADER) || data.len() < HEADER.len() + NONCE_LEN {
             return Err(invalid.into());
@@ -128,7 +190,7 @@ impl Store {
         let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| invalid)?;
         let bytes = self
             .cipher()?
-            .open_in_place(nonce, Aad::from(HEADER), ciphertext)
+            .open_in_place(nonce, Aad::from(self.aad()), ciphertext)
             .map_err(|_| invalid)?;
         let key = std::str::from_utf8(bytes).map_err(|_| invalid)?;
         Ok(Zeroizing::new(key.to_owned()))
@@ -140,8 +202,8 @@ impl Store {
     }
 
     fn write(&self, key: &str) -> io::Result<()> {
-        let record = self.0.join(RECORD);
-        let master = self.0.join(KEY);
+        let record = self.record();
+        let master = self.master();
         if key.is_empty()
             || key.len() + HEADER.len() + NONCE_LEN + AES_256_GCM.tag_len() > MAX_RECORD as usize
         {
@@ -160,7 +222,7 @@ impl Store {
         let mut ciphertext = Zeroizing::new(key.as_bytes().to_vec());
         let nonce = self
             .cipher()?
-            .seal_in_place_append_tag(Aad::from(HEADER), &mut *ciphertext)
+            .seal_in_place_append_tag(Aad::from(self.aad()), &mut *ciphertext)
             .map_err(|_| io::ErrorKind::Other)?;
         let mut tmp = NamedTempFile::new_in(&self.0)?;
         tmp.write_all(HEADER)?;
@@ -173,8 +235,8 @@ impl Store {
 
     fn remove(&self) -> io::Result<()> {
         let _guard = self.lock()?;
-        for name in [RECORD, KEY] {
-            if let Err(e) = fs::remove_file(self.0.join(name))
+        for name in [self.record(), self.master()] {
+            if let Err(e) = fs::remove_file(name)
                 && e.kind() != io::ErrorKind::NotFound
             {
                 return Err(e);
@@ -186,7 +248,7 @@ impl Store {
     #[cfg(any(target_os = "macos", test))]
     fn migrate(&self, key: &str, delete_old: impl FnOnce() -> bool) -> io::Result<bool> {
         let _guard = self.lock()?;
-        if !self.0.join(RECORD).try_exists()? {
+        if !self.record().try_exists()? {
             self.write(key)?;
         }
         // Allow retry after interrupted cleanup, but never overwrite a different local key.
@@ -337,5 +399,25 @@ mod tests {
         assert!(store.save("replacement").is_err());
         store.remove().unwrap();
         assert!(other.exists());
+    }
+}
+
+#[cfg(test)]
+mod account_tests {
+    use super::*;
+    #[test]
+    fn swapping_account_directories_fails_authentication() {
+        let temp = tempfile::tempdir().unwrap();
+        let a = Store(temp.path().join("a"));
+        let b = Store(temp.path().join("b"));
+        a.save("fake-a").unwrap();
+        b.save("fake-b").unwrap();
+        assert_eq!(b.read().unwrap().as_str(), "fake-b");
+        fs::copy(a.record(), b.record()).unwrap();
+        fs::copy(a.master(), b.master()).unwrap();
+        assert!(b.read().is_err());
+        assert!(scoped("../fake").is_err());
+        b.remove().unwrap();
+        assert!(a.read().is_ok())
     }
 }

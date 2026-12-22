@@ -31,8 +31,13 @@ pub fn can_import(path: &Path) -> bool {
 pub enum Then {
     #[default]
     Nothing,
+    Generated(Vec<crate::ai::Placement>),
+    GeneratedMedia(Vec<crate::ai::Placement>),
     /// Put them on the timeline one after another: on a track, or where there is room.
-    Add { track: Option<String>, at: u32 },
+    Add {
+        track: Option<String>,
+        at: u32,
+    },
     /// Name them in the message being typed.
     Mention,
 }
@@ -255,6 +260,25 @@ impl Importer {
     }
 }
 
+/// Verify cached AI files on the import worker, never on the UI thread.
+fn verified_output(path: &Path, expected: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    if !path.is_file() {
+        return false;
+    }
+    let Ok(file) = std::fs::File::options()
+        .read(true)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
+        .open(path)
+    else {
+        return false;
+    };
+    let mut hash = Sha256::new();
+    std::io::copy(&mut file.take(64_000_001), &mut hash).is_ok_and(|n| n <= 64_000_000)
+        && format!("{:x}", hash.finalize()) == expected
+}
+
 fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::Sender<Done>) {
     let tell = |what| drop(report.send(what));
     let dropped = || shared.round.load(Ordering::Relaxed) != round;
@@ -269,10 +293,28 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
         } => {
             let (mut assets, mut failed, mut folders) =
                 (Vec::new(), Vec::new(), MediaFolders::default());
+            let mut checksums = match &then {
+                Then::Generated(items) | Then::GeneratedMedia(items) => Some(
+                    items
+                        .iter()
+                        .filter(|i| !i.checksum.is_empty())
+                        .map(|i| &i.checksum),
+                ),
+                _ => None,
+            };
             let mut todo: Vec<_> = paths.into_iter().rev().map(|p| (p, base.clone())).collect();
             while let Some((path, folder)) = todo.pop() {
                 if dropped() {
                     break;
+                }
+                if let Some(expected) = &mut checksums {
+                    let valid = expected
+                        .next()
+                        .is_some_and(|hash| verified_output(&path, hash));
+                    if !valid {
+                        failed.push((name(&path), "generated output changed before import".into()));
+                        continue;
+                    }
                 }
                 if path.is_symlink() {
                     failed.push((name(&path), "symbolic link skipped".into()));

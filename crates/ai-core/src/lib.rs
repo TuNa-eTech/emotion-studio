@@ -1,0 +1,383 @@
+//! Serializable contracts shared by desktop, CLI, adapters and the queue. No secrets.
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub type Answer<T> = Result<T, String>;
+pub fn digest(data: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(data))
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Task {
+    #[serde(rename = "speech.generate.v1")]
+    Speech,
+    #[serde(rename = "dialogue.generate.v1")]
+    Dialogue,
+    #[serde(rename = "sound.generate.v1")]
+    Sound,
+    #[serde(rename = "music.generate.v1")]
+    Music,
+    #[serde(rename = "image.generate.v1")]
+    Image,
+    #[serde(rename = "audio.analyze.v1")]
+    Analyze,
+    #[serde(rename = "audio.transcribe.v1")]
+    Transcribe,
+    #[serde(rename = "audio.align.v1")]
+    Align,
+}
+impl Task {
+    pub const ALL: [Self; 8] = [
+        Self::Speech,
+        Self::Dialogue,
+        Self::Sound,
+        Self::Music,
+        Self::Image,
+        Self::Analyze,
+        Self::Transcribe,
+        Self::Align,
+    ];
+    pub fn title(self) -> &'static str {
+        match self {
+            Self::Speech => "Generate speech",
+            Self::Dialogue => "Generate dialogue",
+            Self::Sound => "Sound effects",
+            Self::Music => "Generate music",
+            Self::Image => "Generate image",
+            Self::Analyze => "Analyze audio",
+            Self::Transcribe => "Transcribe audio",
+            Self::Align => "Align transcript",
+        }
+    }
+    pub fn input_audio(self) -> bool {
+        matches!(self, Self::Analyze | Self::Transcribe | Self::Align)
+    }
+    pub fn schema(self) -> &'static str {
+        match self {
+            Self::Speech => "text, voice (voice ID or @alias), optional timing",
+            Self::Dialogue => "turns: [{voice, text}, ...], optional timing",
+            Self::Sound => "text, duration_ms 500..30000",
+            Self::Music => "text, duration_ms 3000..600000",
+            Self::Image => "text",
+            Self::Analyze => "asset (project audio ID), text (question)",
+            Self::Transcribe => "asset (project audio ID)",
+            Self::Align => "asset (project audio ID), text (exact transcript)",
+        }
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct Target {
+    pub provider: String,
+    pub connection: String,
+    pub model: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Turn {
+    pub voice: String,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Input {
+    pub text: String,
+    pub voice: String,
+    pub turns: Vec<Turn>,
+    pub asset: String,
+    pub duration_ms: u32,
+    pub timing: bool,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Request {
+    pub capability: Task,
+    pub input: Input,
+    #[serde(default)]
+    pub target: Target,
+    #[serde(default)]
+    pub at_ms: u32,
+    #[serde(default)]
+    pub after: Option<usize>,
+    #[serde(default)]
+    pub fresh: bool,
+}
+impl Request {
+    pub fn validate(&self) -> Answer<()> {
+        let i = &self.input;
+        let t = self.capability;
+        if i.text.len() > 32_000
+            || i.turns.len() > 100
+            || self.at_ms > 86_400_000
+            || i.turns
+                .iter()
+                .any(|x| x.text.trim().is_empty() || x.text.len() > 8000 || x.voice.is_empty())
+            || i.turns.iter().map(|x| x.text.len()).sum::<usize>() > 32_000
+            || (t == Task::Dialogue) == i.turns.is_empty()
+            || matches!(t, Task::Dialogue | Task::Transcribe) != i.text.trim().is_empty()
+            || (t == Task::Speech) == i.voice.is_empty()
+            || t.input_audio() == i.asset.is_empty()
+            || (i.timing && !matches!(t, Task::Speech | Task::Dialogue))
+            || match t {
+                Task::Sound => !(500..=30000).contains(&i.duration_ms),
+                Task::Music => !(3000..=600000).contains(&i.duration_ms),
+                _ => i.duration_ms != 0,
+            }
+        {
+            return Err(format!("{} needs {}", t.title(), t.schema()));
+        }
+        Ok(())
+    }
+    pub fn estimate(&self) -> String {
+        let i = &self.input;
+        match self.capability {
+            Task::Sound | Task::Music => format!("{} ms", i.duration_ms),
+            Task::Image => "1 image".into(),
+            t if t.input_audio() => "1 audio upload".into(),
+            _ => format!(
+                "{} characters",
+                i.text.chars().count()
+                    + i.turns
+                        .iter()
+                        .map(|x| x.text.chars().count())
+                        .sum::<usize>()
+            ),
+        }
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Offer {
+    pub task: Task,
+    pub model: String,
+    pub timing: bool,
+    pub max_speakers: usize,
+}
+impl Offer {
+    pub fn new(task: Task, model: &str, timing: bool, max_speakers: usize) -> Self {
+        Self {
+            task,
+            model: model.into(),
+            timing,
+            max_speakers,
+        }
+    }
+}
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Catalog {
+    pub offers: Vec<Offer>,
+    pub voices: BTreeMap<String, String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Account {
+    pub provider: String,
+    pub id: String,
+    pub label: String,
+    pub catalog: Catalog,
+    pub disabled: BTreeSet<Task>,
+    pub enabled: bool,
+    /// Revision of this connection, never derived from key material.
+    pub revision: String,
+    pub request_limit: u32,
+}
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Binding {
+    pub connection: String,
+    pub voice: String,
+}
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub accounts: Vec<Account>,
+    pub defaults: BTreeMap<Task, Target>,
+    pub projects: BTreeMap<String, BTreeMap<Task, Target>>,
+    pub characters: BTreeMap<String, Binding>,
+    pub project_limit: u32,
+}
+impl Config {
+    pub fn account(&self, id: &str) -> Option<&Account> {
+        self.accounts.iter().find(|a| a.id == id)
+    }
+    pub fn resolve(&self, project: &str, mut req: Request) -> Answer<(Request, String)> {
+        req.validate()?;
+        let task = req.capability;
+        let mut pinned = req.target.connection.clone();
+        for voice in std::iter::once(&mut req.input.voice)
+            .chain(req.input.turns.iter_mut().map(|x| &mut x.voice))
+        {
+            if let Some(name) = voice.strip_prefix('@') {
+                let b = self.characters.get(name).ok_or("Unknown character voice")?;
+                if !pinned.is_empty() && pinned != b.connection {
+                    return Err("Conflicting voice accounts".into());
+                }
+                pinned.clone_from(&b.connection);
+                voice.clone_from(&b.voice);
+            }
+        }
+        let voices: BTreeSet<_> = std::iter::once(req.input.voice.as_str())
+            .chain(req.input.turns.iter().map(|x| x.voice.as_str()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        let explicit = req.target != Target::default() || !pinned.is_empty();
+        let target = if explicit {
+            &req.target
+        } else {
+            self.projects
+                .get(project)
+                .and_then(|m| m.get(&task))
+                .or_else(|| self.defaults.get(&task))
+                .unwrap_or(&req.target)
+        };
+        let mut choices = Vec::new();
+        for a in &self.accounts {
+            if !a.enabled
+                || a.disabled.contains(&task)
+                || (!pinned.is_empty() && a.id != pinned)
+                || (!target.connection.is_empty() && target.connection != a.id)
+                || (!target.provider.is_empty() && target.provider != a.provider)
+                || voices.iter().any(|v| !a.catalog.voices.contains_key(*v))
+            {
+                continue;
+            }
+            for o in &a.catalog.offers {
+                if o.task == task
+                    && (!req.input.timing || o.timing)
+                    && voices.len() <= o.max_speakers
+                    && (target.model.is_empty() || target.model == o.model)
+                {
+                    choices.push((a, o));
+                    break;
+                }
+            }
+        }
+        if !voices.is_empty()
+            && choices.len() > 1
+            && target.connection.is_empty()
+            && pinned.is_empty()
+        {
+            return Err("Ambiguous voice. Select a connection or pin a character.".into());
+        }
+        let (a, o) = choices
+            .first()
+            .ok_or("No compatible enabled account, model or voice. Check AI Providers.")?;
+        req.target = Target {
+            provider: a.provider.clone(),
+            connection: a.id.clone(),
+            model: o.model.clone(),
+        };
+        Ok((req, a.revision.clone()))
+    }
+}
+
+pub struct Audio {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+#[derive(Default)]
+pub struct Output {
+    pub file: Option<(&'static str, Vec<u8>)>,
+    pub text: String,
+    pub captions: String,
+    pub usage: BTreeMap<String, u64>,
+    pub request_id: String,
+}
+pub trait Adapter: Sync {
+    fn id(&self) -> &'static str;
+    fn title(&self) -> &'static str;
+    fn discover(&self, key: &str) -> Answer<Catalog>;
+    fn validate(&self, req: &Request) -> Answer<()> {
+        req.validate()
+    }
+    fn generate(&self, key: &str, req: &Request, audio: Option<Audio>) -> Answer<Output>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    fn account(id: &str, timing: bool) -> Account {
+        Account {
+            provider: "demo".into(),
+            id: id.into(),
+            label: "Same label".into(),
+            enabled: true,
+            revision: id.into(),
+            disabled: Default::default(),
+            request_limit: 0,
+            catalog: Catalog {
+                offers: vec![Offer::new(Task::Speech, "model", timing, 1)],
+                voices: BTreeMap::from([("voice".into(), "Lan".into())]),
+            },
+        }
+    }
+    fn request() -> Request {
+        serde_json::from_value(
+            json!({"capability":"speech.generate.v1","input":{"voice":"voice","text":"Xin chào!"}}),
+        )
+        .unwrap()
+    }
+    #[test]
+    fn routing_respects_scopes_character_and_required_features() {
+        let mut c = Config {
+            accounts: vec![account("a", false), account("b", true)],
+            ..Default::default()
+        };
+        assert!(c.resolve("film", request()).is_err());
+        let dest = |id: &str| Target {
+            connection: id.into(),
+            ..Default::default()
+        };
+        c.defaults.insert(Task::Speech, dest("a"));
+        c.projects
+            .insert("film".into(), BTreeMap::from([(Task::Speech, dest("b"))]));
+        assert_eq!(
+            c.resolve("another", request()).unwrap().0.target.connection,
+            "a"
+        );
+        assert_eq!(
+            c.resolve("film", request()).unwrap().0.target.connection,
+            "b"
+        );
+        let mut r = request();
+        r.target = dest("a");
+        r.input.timing = true;
+        assert!(c.resolve("film", r.clone()).is_err());
+        c.characters.insert(
+            "Lan".into(),
+            Binding {
+                connection: "b".into(),
+                voice: "voice".into(),
+            },
+        );
+        r.input.voice = "@Lan".into();
+        assert!(c.resolve("film", r.clone()).is_err());
+        r.target = Target::default();
+        assert_eq!(
+            c.resolve("another", r.clone()).unwrap().0.input.voice,
+            "voice"
+        );
+        c.accounts[1].disabled.insert(Task::Speech);
+        assert!(c.resolve("film", r).is_err())
+    }
+    #[test]
+    fn strict_input_has_no_key_url_path_or_approval() {
+        for key in ["api_key", "url", "approved", "file", "shell"] {
+            let mut v = serde_json::to_value(request()).unwrap();
+            v[key] = json!("no");
+            assert!(serde_json::from_value::<Request>(v).is_err());
+        }
+        let mut r = request();
+        r.input.asset = "id".into();
+        assert!(r.validate().is_err());
+        r.capability = Task::Sound;
+        r.input = Input {
+            text: "rain".into(),
+            duration_ms: 499,
+            ..Default::default()
+        };
+        assert!(r.validate().is_err());
+        r.input.duration_ms = 500;
+        assert!(r.validate().is_ok());
+    }
+}

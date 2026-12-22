@@ -12,6 +12,7 @@ use emotion_project::{Content, Files, Project};
 pub const NAME: &str = "studio";
 
 const HELP: &str = "\
+studio ai list         lists available AI tasks. Use studio ai describe TASK and studio ai propose JSON.
 studio skill           lists the built-in skill
 studio skill fframes-video   reads the bundled fframes guide
 studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
@@ -32,12 +33,13 @@ const PATIENCE: Duration = Duration::from_secs(20);
 ///
 /// A copy, because the sandboxes of agents refuse links into the person's home. Outside the
 /// project, as an agent may write there, and new for every turn, as some may write here too.
-pub fn install() -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join("emotion-agent");
-    std::fs::create_dir_all(&folder)?;
-    let new = folder.join(format!("{NAME}-{}", std::process::id()));
-    std::fs::copy(std::env::current_exe()?, &new)?;
-    std::fs::rename(new, folder.join(NAME))?;
+pub fn install() -> std::io::Result<tempfile::TempDir> {
+    let folder = tempfile::Builder::new()
+        .prefix("emotion-agent-")
+        .tempdir_in("/tmp")?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))?;
+    std::fs::copy(std::env::current_exe()?, folder.path().join(NAME))?;
     Ok(folder)
 }
 
@@ -64,6 +66,7 @@ pub fn run() -> Option<ExitCode> {
 
 fn command(args: &[&str], folder: &Path) -> Result<String, String> {
     match args {
+        ["ai", rest @ ..] => crate::ai::bridge::command(rest, folder),
         ["skill"] => Ok("studio skill fframes-video".into()),
         ["skill", "fframes-video"] => Ok(emotion_library::skills::FFRAMES_VIDEO.into()),
         ["skill", _] => Err("Unknown skill. Use studio skill fframes-video.".into()),

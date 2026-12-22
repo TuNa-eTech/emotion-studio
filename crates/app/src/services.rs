@@ -2,7 +2,7 @@
 //! request, CLI argument, child environment or preferences.
 pub mod eleven;
 mod preview;
-mod vault;
+pub(crate) mod vault;
 use crate::{chat_local::Options, studio::Studio};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::{sync::mpsc, time::Duration};
@@ -24,7 +24,7 @@ pub fn key_error(error: &str) -> bool {
     matches!(error, NO_KEY | REJECTED)
 }
 
-fn failure(e: ureq::Error) -> String {
+pub(crate) fn failure(e: ureq::Error) -> String {
     match e {
         ureq::Error::StatusCode(401 | 403) => REJECTED.into(),
         ureq::Error::StatusCode(429) => "Usage or rate limit reached. No automatic retry.".into(),
@@ -80,33 +80,7 @@ fn with_permission(
     Ok((bytes, id))
 }
 fn synthesize(opt: &Options, words: &str, key: &str) -> Result<(Vec<u8>, String), String> {
-    let url = format!(
-        "https://api.elevenlabs.io/v1/text-to-speech/{}?output_format=mp3_44100_128",
-        opt.voice
-    );
-    let mut response = client()
-        .post(url)
-        .header("xi-api-key", key)
-        .send_json(serde_json::json!({"text":words,"model_id":opt.voice_model()}))
-        .map_err(failure)?;
-    if !response.status().is_success() {
-        return Err("Provider declined the request.".into());
-    }
-    let reference = response
-        .headers()
-        .get("request-id")
-        .and_then(|s| s.to_str().ok())
-        .unwrap_or("unavailable")
-        .to_owned();
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(32_000_000)
-        .read_to_vec()
-        .map_err(|_| {
-            format!("Could not read audio · request {reference}. Do not resubmit automatically.")
-        })?;
-    Ok((bytes, reference))
+    crate::ai::providers::legacy_speech(key, opt.voice_model(), &opt.voice, words)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ServiceAction {
@@ -225,6 +199,8 @@ impl Studio {
         if !self.chat.choice.access.eleven {
             self.wipe_secret();
         }
+        self.ai
+            .sync_primary(&self.chat.choice.access, &self.chat.local.eleven);
         self.remember_choice()
     }
     pub fn choose_scratch(&mut self, tx: &mut Tx) {
@@ -363,6 +339,8 @@ impl Studio {
                 panel.manual = panel.voices.is_empty();
                 panel.expanded = false;
                 panel.manage_key = false;
+                self.ai
+                    .sync_primary(&self.chat.choice.access, &self.chat.local.eleven);
                 self.remember_choice();
             }
             Ok(Reply::Removed) => {
@@ -370,6 +348,8 @@ impl Studio {
                 panel.message = Some("API key removed. Connect again to use ElevenLabs.".into());
                 local.needs_key = true;
                 self.chat.choice.access.eleven = false;
+                self.ai
+                    .sync_primary(&self.chat.choice.access, &self.chat.local.eleven);
                 self.remember_choice();
             }
             Ok(Reply::Audio(audio)) => {

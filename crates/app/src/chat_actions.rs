@@ -320,10 +320,17 @@ impl Studio {
         if let Err(error) = emotion_library::keep_before(&folder, &before) {
             tracing::warn!(%error, "the agent cannot compare with the document before");
         }
-        let command = tools::install().unwrap_or_else(|error| {
-            tracing::warn!(%error, "the agent gets no commands");
-            std::env::temp_dir()
-        });
+        let command = match tools::install() {
+            Ok(dir) => {
+                let path = dir.path().to_owned();
+                self.ai.bridge = Some(crate::ai::bridge::Bridge::open(dir, folder.clone()));
+                path
+            }
+            Err(error) => {
+                tracing::warn!(%error, "the agent gets no commands");
+                std::env::temp_dir().join("studio-tools-unavailable")
+            }
+        };
         let (model, effort) = self.chat.model();
         let (model, effort) = (model.and_then(|m| m.id.clone()), effort.map(Into::into));
         let chat = self.chat.chats.now();
@@ -599,6 +606,7 @@ impl Studio {
         while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_chat();
+            self.poll_bridge();
         }
     }
 }

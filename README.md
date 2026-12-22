@@ -121,6 +121,15 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 - Trong Chat, chọn **Plan an edit** và nhập yêu cầu như “Tắt tiếng clip”. Qwen chỉ nhận văn bản, có thể đề xuất tối đa 12 bước từ 11 công cụ (chia clip, cắt đầu/cuối, nhân đôi, âm lượng, tắt tiếng, hạ nhạc, fade in/out, kiểm tra dự án, xem thông tin clip). Duyệt danh sách và chỉnh đích, vị trí hoặc thông số trước khi áp dụng. Model không phân tích nội dung video hoặc tự sửa timeline.
 - **Storage → Temporary files** cho chọn thư mục cục bộ dùng khi chạy công cụ, mặc định là cache của dự án.
 
+### AI Providers
+
+Mở **Settings → AI Providers**. Trong **Connections**, chọn Google Gemini hoặc ElevenLabs, đặt tên tài khoản, dán key và bấm **Connect**. Mỗi tài khoản có danh mục riêng. Khóa ElevenLabs đã kết nối ở **Voice & API keys** tiếp tục dùng được. Chọn tài khoản trong **Access and usage** để bật từng tác vụ và đặt trần số lượt gửi của tài khoản hoặc mỗi project. Số 0 nghĩa là không giới hạn. Các trần này chỉ áp dụng cho AI plans. Preview và công cụ cũ `#elevenlabs` vẫn có bước duyệt riêng.
+
+- **Generate** hoặc dấu `#` trong Chat mở tác vụ. Chọn tài khoản, model, giọng. **Pin voice** gắn giọng với tên nhân vật dùng được giữa các project. Với hội thoại, nhập mỗi lượt một dòng theo mẫu `@Lan: Chào chị!`. Có thể đặt mặc định theo tác vụ cho app hoặc project. Chọn Auto và đặt lại mặc định để xóa lựa chọn. Chế độ Auto dùng model tương thích đầu tiên.
+- Hỏi agent tạo một kế hoạch, ví dụ “Dùng Gemini tạo ảnh nền và ElevenLabs tạo tiếng chuông cửa 2 giây ở giây thứ 5”. Agent có thể đề xuất qua `studio ai propose`. Bấm thông báo trong Chat hoặc mở **Plans**. Xem từng đầu vào, tài khoản và model, đặc biệt tệp âm thanh gửi nguyên bản. Chọn **Allow once** hoặc duyệt cả nhóm đang chờ. Trust không tự duyệt AI. App không tự gửi lại khi chưa rõ kết quả.
+- Mở kết quả để kiểm tra. **Reuse result** dùng lại đầu ra tương thích đã có trong cùng dự án. **Add to Media** nhập tài nguyên. **Apply to Timeline** nhập và xếp các clip tại thời điểm đã chọn, gồm phụ đề khi có. Nếu phụ thuộc bước trước, thời điểm được tính từ cuối kết quả trước. Ảnh mặc định dài 5 giây.
+- Nhật ký AI, lời thoại, kết quả và số liệu sử dụng được lưu cục bộ trong `ai/` cạnh thư mục `credentials/`. Nhật ký không mã hóa. Khóa của tài khoản mới được mã hóa trong `accounts/` với hai tệp riêng cho từng kết nối. Không chia sẻ các thư mục này. Tham khảo [giao diện dành cho agent](docs/ai-providers.md).
+
 ### ElevenLabs
 
 1. Mở **Settings → Voice & API keys**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs trước khi lưu. Nếu đã có khóa trong Keychain trên Mac, chọn **Move from Keychain… → Move key** thay cho thao tác dán khóa. macOS có thể yêu cầu cấp quyền trong bước này. Studio chỉ xóa bản trong Keychain sau khi đọc lại và xác minh bản đã mã hóa. Nếu macOS từ chối xóa, Studio sẽ báo bản cũ vẫn còn. Dán khóa trực tiếp không thay đổi Keychain.
