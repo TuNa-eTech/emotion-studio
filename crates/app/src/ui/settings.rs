@@ -339,9 +339,15 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
             ),
             "Generate & play",
         ),
+        #[cfg(target_os = "macos")]
+        Confirm::MoveKey => (
+            "Move the ElevenLabs key?",
+            "Studio will check the key with ElevenLabs and encrypt it on this Mac. The Keychain entry will be deleted only after Studio verifies the local copy.".into(),
+            "Move key",
+        ),
         Confirm::RemoveKey => (
             "Remove the ElevenLabs key?",
-            "Delete this credential from your macOS Keychain. Your voice settings will be kept.".into(),
+            "Delete the encrypted API key and its local encryption key. Your voice settings will be kept.".into(),
             "Remove key",
         ),
         Confirm::Forget(i) => (
@@ -361,6 +367,8 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         s.settings.after_dialog = Some(match action {
             Confirm::Layout => "reset-layout".into(),
             Confirm::Speech => "preview-voice".into(),
+            #[cfg(target_os = "macos")]
+            Confirm::MoveKey => "move-key".into(),
             Confirm::RemoveKey => "remove-key".into(),
             Confirm::Cache => "review-cache".into(),
             Confirm::Licenses => "licenses".into(),
@@ -378,6 +386,8 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                     s.save_panels()
                 }
                 Confirm::Speech => s.service_action(crate::services::ServiceAction::Preview),
+                #[cfg(target_os = "macos")]
+                Confirm::MoveKey => s.service_action(crate::services::ServiceAction::MoveKey),
                 Confirm::RemoveKey => s.service_action(crate::services::ServiceAction::Remove),
                 Confirm::Forget(i) => {
                     s.forget_model(i);

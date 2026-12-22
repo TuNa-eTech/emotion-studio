@@ -8,6 +8,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = ["non-fips"] }
+zeroize = "1"
 emotion-agent.workspace = true
 emotion-library.workspace = true
 emotion-project.workspace = true
@@ -16,7 +18,7 @@ indexmap.workspace = true
 unicode-normalization = "0.1"
 ureq = { version = "3.4", default-features = false, features = ["rustls", "json"] }
 tempfile.workspace = true
-rustix = { version = "1", features = ["fs"] }
+rustix = { workspace = true, features = ["fs"] }
 tiny-skia = "0.12"
 rune.workspace = true
 rune-kit.workspace = true

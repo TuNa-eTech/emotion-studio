@@ -28,7 +28,7 @@ const PLAYBACK_TEST: f64 = 8.0;
 const SETTLE: f64 = 2.0;
 
 /// Names the folder the settings are saved in. Same as the bundle id in `Cargo.toml`.
-const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
+pub(crate) const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
 const PANELS: &str = "panels";
 const OPEN: &str = "open";
 const SHELF: &str = "shelf";

@@ -21,12 +21,15 @@ fn connection(s: &Studio, k: &Kit) -> El {
     let p = &l.eleven;
     let a = &s.chat.choice.access;
     let busy = s.access_locked();
-    let saved = (!a.speech.models.is_empty() || a.eleven) && !l.needs_key;
-    let manage = !saved || p.manage_key || s.settings.target == Some("System Keychain");
+    let saved = p.stored;
+    let manage = !saved || p.manage_key || s.settings.target == Some("Local key storage");
     let typed = !l.key.text.trim().is_empty();
     let status = match p.busy() {
         Some(Connect | Refresh) => "Checking key and loading models and voices…",
+        #[cfg(target_os = "macos")]
+        Some(MoveKey) => "Moving key from Keychain…",
         Some(Remove) => "Removing key…",
+        _ if l.needs_key && saved => "Check your saved key or replace it in Manage key.",
         _ if l.needs_key => p.message.as_deref().unwrap_or("Enter a key to reconnect."),
         _ if saved && !a.eleven => "Disabled · Settings kept on this Mac",
         _ => p.message.as_deref().unwrap_or(if saved {
@@ -85,15 +88,10 @@ fn connection(s: &Studio, k: &Kit) -> El {
         !typed || busy,
         |s, _| s.service_action(Connect),
     );
-    let refresh = btn(
-        "test-key",
-        if saved { "Refresh" } else { "Use saved key" },
-        k,
-        |s, _| s.service_action(Refresh),
-    )
-    .help("Test the saved key and reload models and voices")
-    .disabled(busy || typed);
-    let mut controls = row()
+    let refresh = btn("test-key", "Refresh", k, |s, _| s.service_action(Refresh))
+        .help("Test the saved key and reload models and voices")
+        .disabled(busy || typed);
+    let controls = row()
         .key("eleven-credentials")
         .w_full()
         .center_y()
@@ -108,7 +106,7 @@ fn connection(s: &Studio, k: &Kit) -> El {
                 k,
                 |s, t| {
                     let open = !s.chat.local.eleven.manage_key
-                        && s.settings.target != Some("System Keychain");
+                        && s.settings.target != Some("Local key storage");
                     s.settings.target = None;
                     s.chat.local.eleven.manage_key = open;
                     if open {
@@ -120,8 +118,15 @@ fn connection(s: &Studio, k: &Kit) -> El {
             )
             .disabled(busy),
         );
-    } else {
-        controls = controls.child(refresh)
+    }
+    #[cfg(target_os = "macos")]
+    if !saved {
+        head = head.child(
+            btn("move-key", "Move from Keychain…", k, |s, _| {
+                s.settings.confirm = Some(Confirm::MoveKey)
+            })
+            .disabled(busy || typed),
+        );
     }
     head = head.children(saved.then(|| {
         workspace::toggle("toggle-eleven", "Enable ElevenLabs", a.eleven, k, |s| {
@@ -137,13 +142,13 @@ fn connection(s: &Studio, k: &Kit) -> El {
         .child(icon(&icons::LOCK, 14.).color(k.c.text_muted))
         .child(
             label(
-                "Keys are stored in macOS Keychain. Connecting uses no speech credits.",
+                "Studio encrypts your key locally and unlocks it automatically.",
                 k,
             )
             .grow(1.)
             .min_w(0.),
         )
-        .children((saved || a.eleven).then(|| {
+        .children(saved.then(|| {
             btn("remove-key", "Remove key…", k, |s, _| {
                 s.settings.confirm = Some(Confirm::RemoveKey)
             })
@@ -171,7 +176,7 @@ fn connection(s: &Studio, k: &Kit) -> El {
                 .as_ref()
                 .map(|e| label(e, k).key("eleven-warning")),
         )
-        .children(manage.then(|| anchor(s, "System Keychain", footer, k)));
+        .children(manage.then(|| anchor(s, "Local key storage", footer, k)));
     anchor(s, "ElevenLabs", card, k)
 }
 

@@ -2,48 +2,12 @@
 //! request, CLI argument, child environment or preferences.
 pub mod eleven;
 mod preview;
+mod vault;
 use crate::{chat_local::Options, studio::Studio};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::{sync::mpsc, time::Duration};
+use zeroize::Zeroizing;
 
-#[cfg(target_os = "macos")]
-mod vault {
-    use super::NO_KEY;
-    use security_framework::passwords::{
-        delete_generic_password, get_generic_password, set_generic_password,
-    };
-    const SERVICE: &str = "io.github.tuna-etech.emotion-studio";
-    const ACCOUNT: &str = "ElevenLabs";
-    pub fn put(key: &str) -> Result<(), String> {
-        set_generic_password(SERVICE, ACCOUNT, key.as_bytes())
-            .map_err(|_| "Keychain refused the update.".into())
-    }
-    pub fn get() -> Result<String, String> {
-        get_generic_password(SERVICE, ACCOUNT)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(|| NO_KEY.into())
-    }
-    pub fn remove() -> Result<(), String> {
-        delete_generic_password(SERVICE, ACCOUNT)
-            .map_err(|_| "Key absent or removal denied.".into())
-    }
-}
-#[cfg(not(target_os = "macos"))]
-mod vault {
-    fn unavailable() -> String {
-        "No secure key store available on this platform.".into()
-    }
-    pub fn get() -> Result<String, String> {
-        Err(unavailable())
-    }
-    pub fn put(_: &str) -> Result<(), String> {
-        Err(unavailable())
-    }
-    pub fn remove() -> Result<(), String> {
-        Err(unavailable())
-    }
-}
 fn client() -> ureq::Agent {
     ureq::Agent::config_builder()
         .https_only(true)
@@ -53,7 +17,8 @@ fn client() -> ureq::Agent {
         .build()
         .into()
 }
-const NO_KEY: &str = "No readable key. Check Settings and Keychain access.";
+const NO_KEY: &str =
+    "Cannot read the key. Remove any damaged key in Voice & API keys, then reconnect.";
 const REJECTED: &str = "Key rejected or missing permission.";
 pub fn key_error(error: &str) -> bool {
     matches!(error, NO_KEY | REJECTED)
@@ -94,8 +59,8 @@ pub fn voice(
 fn with_permission(
     opt: &Options,
     cancel: &std::sync::atomic::AtomicBool,
-    key: impl FnOnce() -> Result<String, String>,
-    send: impl FnOnce(String) -> Result<(Vec<u8>, String), String>,
+    key: impl FnOnce() -> Result<Zeroizing<String>, String>,
+    send: impl FnOnce(Zeroizing<String>) -> Result<(Vec<u8>, String), String>,
 ) -> Result<(Vec<u8>, String), String> {
     use std::sync::atomic::Ordering::Acquire;
     validate(opt)?;
@@ -146,6 +111,8 @@ fn synthesize(opt: &Options, words: &str, key: &str) -> Result<(Vec<u8>, String)
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ServiceAction {
     Connect,
+    #[cfg(target_os = "macos")]
+    MoveKey,
     Refresh,
     Remove,
     Preview,
@@ -167,6 +134,7 @@ pub struct Panel {
     pub voices: Vec<eleven::Voice>,
     pub expanded: bool,
     pub manage_key: bool,
+    pub stored: bool,
     pub manual: bool,
     pub sample: TextEdit,
     pub error: Option<String>,
@@ -179,6 +147,7 @@ pub struct Panel {
 impl Panel {
     pub fn new() -> Self {
         Self {
+            stored: !rune::is_headless() && vault::present(),
             sample: TextEdit::new("Hello, welcome to Emotion Studio.".to_owned()),
             ..Default::default()
         }
@@ -223,6 +192,8 @@ fn perform(action: ServiceAction, key: &str, access: &Options, sample: &str) -> 
     use ServiceAction::*;
     match action {
         Connect => connect(key, eleven::load, vault::put),
+        #[cfg(target_os = "macos")]
+        MoveKey => vault::move_from_keychain().map(Reply::Loaded),
         Refresh => eleven::load(&vault::get()?).map(Reply::Loaded),
         Remove => vault::remove().map(|_| Reply::Removed),
         Preview => {
@@ -331,7 +302,8 @@ impl Studio {
         {
             return;
         }
-        let input = std::mem::replace(&mut local.key, TextEdit::default().secure());
+        let mut input = std::mem::replace(&mut local.key, TextEdit::default().secure());
+        let secret = Zeroizing::new(std::mem::take(&mut input.text));
         let (send, rx) = mpsc::channel();
         panel.pending = Some(Pending {
             action,
@@ -342,7 +314,7 @@ impl Studio {
         panel.discard = false;
         let wake = self.chat.waker();
         std::thread::spawn(move || {
-            let result = perform(action, &input.text, &access, &sample);
+            let result = perform(action, &secret, &access, &sample);
             let _ = send.send(result);
             if let Some(w) = wake {
                 w()
@@ -376,6 +348,7 @@ impl Studio {
                 let access = &mut self.chat.choice.access;
                 access.apply_catalog(&catalog, action == Connect);
                 local.voice = TextEdit::new(access.voice.clone());
+                panel.stored = true;
                 local.needs_key = false;
                 if local.notice.as_deref().is_some_and(key_error) {
                     local.notice = None
@@ -406,7 +379,8 @@ impl Studio {
                 }
             }
             Err(error) => {
-                if action != Connect && key_error(&error) {
+                if matches!(action, Refresh | Preview) && key_error(&error) {
+                    panel.stored = vault::present();
                     local.needs_key = true;
                     panel.message = None;
                 }
@@ -491,7 +465,7 @@ mod tests {
         };
         let cancel = AtomicBool::new(false);
         let attempts = Cell::new(0);
-        let fake = || Ok("private sample".to_string());
+        let fake = || Ok(Zeroizing::new("private sample".to_string()));
         for code in [401, 403, 429, 504] {
             let error = with_permission(&opt, &cancel, fake, |_| {
                 attempts.set(attempts.get() + 1);

@@ -123,12 +123,14 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 
 ### ElevenLabs
 
-1. Mở **Settings → Voice & API keys**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs, sau đó lưu khóa trong Keychain trên Mac. Nếu đã lưu từ trước, bấm **Use saved key** hoặc **Refresh**.
+1. Mở **Settings → Voice & API keys**, dán API key rồi bấm **Connect**. Để tải danh sách, cấp quyền đọc Models và Voices. Tạo giọng cần quyền Text to Speech. Studio kiểm tra khóa và tải danh sách trực tiếp từ ElevenLabs trước khi lưu. Nếu đã có khóa trong Keychain trên Mac, chọn **Move from Keychain… → Move key** thay cho thao tác dán khóa. macOS có thể yêu cầu cấp quyền trong bước này. Studio chỉ xóa bản trong Keychain sau khi đọc lại và xác minh bản đã mã hóa. Nếu macOS từ chối xóa, Studio sẽ báo bản cũ vẫn còn. Dán khóa trực tiếp không thay đổi Keychain.
 2. Mở **Select models…** để chọn nhiều model cho Chat. Bấm **Use** hoặc chọn **Active model** để đặt model cho lần tạo tiếp theo. Studio nhớ lựa chọn khi mở lại. **Voice** cho phép chọn giọng theo tên. Bấm **Refresh** để lấy lại danh sách giọng, hoặc **Enter voice ID** nếu khóa thiếu quyền đọc giọng.
 3. Sửa câu mẫu trong **Voice preview** (tối đa 240 ký tự). **Generate & play…** hiển thị nội dung, model và giọng để duyệt. Xác nhận gửi một yêu cầu có thể tính phí. **Stop** dừng phát và **Replay** phát lại bản tạm trên máy. Rời mục này sẽ xóa bản tạm.
 4. Chọn **# ElevenLabs voice** trong Chat. Dùng **Switch model…** nếu đã chọn nhiều model. Kiểm tra giọng cùng nội dung rồi nhấn **Allow once** cho từng lần gửi. Khi bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần.
 
-**Manage key…** cho phép thay hoặc gỡ khóa. Khóa mới chỉ thay khóa cũ sau khi tải thành công danh sách model đọc văn bản. Có thể tắt ElevenLabs mà vẫn giữ khóa. **Voiceover** của macOS vẫn chạy cục bộ.
+Studio mã hóa API key bằng AES-256-GCM và tự mở khóa khi cần. Trên macOS, thư mục `~/Library/Application Support/io.github.tuna-etech.emotion-studio/credentials/` chứa bản mã `elevenlabs.enc` và khóa ngẫu nhiên `elevenlabs.key`. Hai tệp này nằm ngoài dự án và chỉ cấp quyền đọc, ghi cho tài khoản hiện tại. Ai đọc được cả hai tệp đều có thể giải mã API key, kể cả từ bản sao lưu. Tránh chia sẻ thư mục này.
+
+**Manage key…** cho phép thay hoặc gỡ khóa. **Remove key…** xóa cả hai tệp và giữ lại thiết lập giọng. Nếu mất tệp khóa mã hóa, hãy gỡ bản bị lỗi rồi kết nối lại. Khóa mới chỉ thay khóa cũ sau khi tải thành công danh sách model đọc văn bản. Có thể tắt ElevenLabs mà vẫn giữ khóa. **Voiceover** của macOS vẫn chạy cục bộ.
 
 
 ## Cài đặt

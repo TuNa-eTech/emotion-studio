@@ -512,10 +512,12 @@ impl Chat {
         if let Some(path) = std::env::var_os(PATH) {
             let _ = tools.set(Tools::at(path));
         }
+        let eleven = crate::services::Panel::new();
         Self {
             local: Local {
                 key: rune::TextEdit::default().secure(),
-                eleven: crate::services::Panel::new(),
+                needs_key: choice.access.eleven && !eleven.stored,
+                eleven,
                 voice: rune::TextEdit::new(choice.access.voice.clone()),
                 ..Default::default()
             },

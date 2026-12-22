@@ -121,7 +121,7 @@ pub const ITEMS: &[Item] = &[
         "elevenlabs model chon giong doc",
     ),
     Item(Voice, "Voice preview", "elevenlabs nghe thu test voice"),
-    Item(Voice, "System Keychain", "remove key xoa khoa"),
+    Item(Voice, "Local key storage", "remove key keychain xoa khoa"),
     Item(About, "Version", "build phien ban"),
     Item(About, "Licenses", "open source giay phep"),
 ];
@@ -207,6 +207,8 @@ pub fn results(query: &str) -> Vec<Item> {
 pub enum Confirm {
     Layout,
     RemoveKey,
+    #[cfg(target_os = "macos")]
+    MoveKey,
     Speech,
     Forget(usize),
     Cache,
@@ -473,6 +475,8 @@ mod tests {
             ("PHU DE", "Whisper"),
             ("2k", "Resolution"),
             ("api key", "ElevenLabs"),
+            ("keychain", "Local key storage"),
+            ("remove key", "Local key storage"),
             ("tin cậy", "Trust this project"),
             ("cmd+k", "Find a project or run a command"),
         ] {

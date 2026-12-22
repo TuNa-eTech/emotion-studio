@@ -703,6 +703,7 @@ dependencies = [
 name = "emotion-studio"
 version = "0.1.0"
 dependencies = [
+ "aws-lc-rs",
  "emotion-agent",
  "emotion-library",
  "emotion-project",
@@ -722,6 +723,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "ureq",
+ "zeroize",
 ]
 
 [[package]]
