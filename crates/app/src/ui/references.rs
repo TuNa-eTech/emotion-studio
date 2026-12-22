@@ -1,5 +1,5 @@
 //! Reference browser mounted at the window root so the chat card cannot clip it.
-use super::{chat_tools, icons, media, sidebar};
+use super::{icons, media, sidebar};
 use crate::{
     browser::MediaSource,
     canvas::minutes,
@@ -20,7 +20,6 @@ fn section_icon(section: Section) -> &'static Icon {
         Captions => &icons::CAPTIONS,
         Voices => &icons::SPEAKER,
         Projects => &icons::PROJECTS,
-        Tools => &icons::SPARKLE,
         Timeline => &icons::SPLIT,
         Preview => &icons::DEMO,
         Notes => &icons::CHAT,
@@ -35,7 +34,6 @@ fn hint(section: Section) -> &'static str {
         Captions => "Styles & subtitles",
         Voices => "Voices on this Mac",
         Projects => "Other projects",
-        Tools => "Add an editing step",
         Timeline => "Clips, tracks & range",
         Preview => "Frames & markup",
         Notes => "Comments & drawings",
@@ -273,7 +271,6 @@ fn symbol(s: &Studio, item: &Row, section: Section, k: &Kit) -> El {
         .fill(k.c.pressed)
         .center();
     let glyph = match &item.action {
-        Action::Tool(op) => chat_tools::tool_icon(*op),
         Action::Frame => &icons::SCREENSHOT,
         Action::Review(crate::review::Mode::Draw) => &icons::PENCIL,
         Action::Review(_) => &icons::CHAT,

@@ -1,5 +1,6 @@
 //! Caret-aware composer picker. Picking binds identities, not display names.
 use crate::{
+    abilities::{Ability, Context},
     importer::Then,
     local_tools::Op,
     pages::Page,
@@ -32,7 +33,7 @@ pub enum Action {
     Library,
     LibraryFile(String),
     Tool(Op),
-    AgentTool(AgentTool),
+    Ability(Ability),
     Workflow(usize),
     Page(usize),
     Command(&'static str),
@@ -84,6 +85,13 @@ fn token(s: &str, caret: usize) -> Option<(usize, char, &str)> {
     }
     let sign = prefix[start..].chars().next()?;
     let q = &prefix[start + 1..];
+    if sign == '/'
+        && let Some(term) = q.strip_prefix("tools ")
+        && term.len() <= 80
+        && !term.contains(['/', '@', '#', '\n', '\r', '\t'])
+    {
+        return Some((start, sign, q));
+    }
     if q.len() > 160
         || q.contains(['\r', '\n', '\t', '\\', '/', '@', '#', ':'])
         || q.ends_with(' ')
@@ -107,6 +115,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("clear", "Start fresh · keep previous chats", "Chat"),
     ("fork", "Branch this chat · same timeline", "Chat"),
     ("compact", "Shorten context · keep history", "Chat"),
+    ("tools", "Choose a manual editing step", "Workflows"),
     ("review", "Check project and grab a frame", "Workflows"),
     ("voice-mix", "Lower music and fade in", "Workflows"),
     ("captions", "Paste SRT or WebVTT", "Workflows"),
@@ -264,7 +273,79 @@ impl ReferenceIndex {
         }
     }
 }
+fn matches_ability(ability: Ability, query: &str) -> bool {
+    use std::sync::LazyLock;
+    static INDEX: LazyLock<std::collections::HashMap<Ability, String>> = LazyLock::new(|| {
+        Ability::ALL
+            .iter()
+            .map(|&a| {
+                let s = a.spec();
+                (
+                    a,
+                    normalized(&[s.name, s.description, s.keywords].join("\n")),
+                )
+            })
+            .collect()
+    });
+    query.is_empty() || INDEX[&ability].contains(query)
+}
+
+impl Menu {
+    fn simple(sign: char, start: usize, rows: Vec<Row>) -> Self {
+        Self {
+            sign,
+            start,
+            rows,
+            tabs: &[],
+            tab: 0,
+            counts: [0; Section::ALL.len()],
+            tabs_available: [false; Section::ALL.len()],
+        }
+    }
+}
+
 impl Studio {
+    fn ability_menu(&self, start: usize, query: &str) -> Menu {
+        let context = Context::capture(self, &self.chat.composer.text[..start]);
+        let config = self.ai.data().map(|d| &d.config);
+        let rows = context
+            .ordered()
+            .into_iter()
+            .filter(|&a| matches_ability(a, query))
+            .map(|a| {
+                let spec = a.spec();
+                let selected = self
+                    .chat
+                    .attachments
+                    .contains(&Attachment::Tool(AgentTool::Ability(a)));
+                let hint = context.hint(a, config, &self.chat.choice.access);
+                Row {
+                    title: spec.name.into(),
+                    tag: if selected { "Added" } else { "" },
+                    detail: hint.unwrap_or_else(|| spec.description.into()),
+                    action: Action::Ability(a),
+                }
+            })
+            .collect();
+        Menu::simple('#', start, rows)
+    }
+
+    fn manual_menu(&self, start: usize, query: &str) -> Menu {
+        let mut rows = Op::ALL
+            .iter()
+            .copied()
+            .filter(|op| normalized(&format!("{} {}", op.label(), op.detail())).contains(query))
+            .map(|op| Row {
+                title: op.label().into(),
+                detail: op.detail().into(),
+                tag: self.tool_tag(op),
+                action: Action::Tool(op),
+            })
+            .collect::<Vec<_>>();
+        rows.sort_by_cached_key(|r| rank(&normalized(&r.title), query));
+        Menu::simple('/', start, rows)
+    }
+
     pub fn picker(&self) -> Option<Menu> {
         let input = &self.chat.composer;
         if self.chat.asking.is_some()
@@ -286,11 +367,17 @@ impl Studio {
             return None;
         }
         let query = normalized(q);
-        let tabs: &'static [&str] = match sign {
+        match sign {
             '@' => return Some(self.references(start, &query)),
-            '#' => &["All", "Edit", "Mix", "Create", "More"],
-            _ => &["All", "Chat", "Workflows"],
-        };
+            '#' => return Some(self.ability_menu(start, &query)),
+            '/' => {
+                if let Some(term) = query.strip_prefix("tools ") {
+                    return Some(self.manual_menu(start, term));
+                }
+            }
+            _ => return None,
+        }
+        let tabs = &["All", "Chat", "Workflows"];
         let tab = self.chat.local.filter.min(tabs.len() - 1);
         let mut rows = Vec::new();
         let mut add = |title: &str, detail: &str, tag: &'static str, group: &str, action| {
@@ -306,73 +393,30 @@ impl Studio {
                 action,
             });
         };
-        if sign == '/' {
-            for (i, w) in self
-                .chat
-                .chats
-                .workflows
-                .iter()
-                .enumerate()
-                .filter(|(_, w)| w.enabled)
-            {
-                add(
-                    &format!("/{}", w.name),
-                    &w.description,
-                    "Project",
-                    "Workflows",
-                    Action::Workflow(i),
-                );
-            }
-            for &(command, detail, group) in COMMANDS {
-                add(
-                    &format!("/{command}"),
-                    detail,
-                    "",
-                    group,
-                    Action::Command(command),
-                )
-            }
-        } else if sign == '#' {
-            let mut suggest = |tool: AgentTool, detail: &str, group: &str| {
-                let added = self.chat.attachments.contains(&Attachment::Tool(tool));
-                add(
-                    tool.name(),
-                    detail,
-                    if added { "Added" } else { "Agent" },
-                    group,
-                    Action::AgentTool(tool),
-                );
-            };
-            for task in emotion_ai_core::Task::ALL {
-                let detail = match task {
-                    emotion_ai_core::Task::Speech => "Text to speech · đọc lời",
-                    emotion_ai_core::Task::Dialogue => "Multiple voices · hội thoại",
-                    emotion_ai_core::Task::Music => "Background music · tạo nhạc nền",
-                    emotion_ai_core::Task::Sound => "Sound effects · hiệu ứng âm thanh",
-                    _ => "Voice & Audio · review before sending",
-                };
-                suggest(AgentTool::Audio(task), detail, "Create");
-            }
-            suggest(
-                AgentTool::Gemini,
-                "Speech and dialogue · Gemini TTS",
-                "Create",
+        for (i, w) in self
+            .chat
+            .chats
+            .workflows
+            .iter()
+            .enumerate()
+            .filter(|(_, w)| w.enabled)
+        {
+            add(
+                &format!("/{}", w.name),
+                &w.description,
+                "Project",
+                "Workflows",
+                Action::Workflow(i),
             );
-            suggest(
-                AgentTool::ElevenLabs,
-                "Speech and dialogue · ElevenLabs TTS",
-                "Create",
-            );
-            for &op in Op::ALL {
-                if op == Op::Eleven {
-                    continue;
-                }
-                let group = match op.group() {
-                    "Review" | "Model" | "Service" => "More",
-                    s => s,
-                };
-                suggest(AgentTool::Edit(op), op.detail(), group);
-            }
+        }
+        for &(command, detail, group) in COMMANDS {
+            add(
+                &format!("/{command}"),
+                detail,
+                "",
+                group,
+                Action::Command(command),
+            )
         }
         if !query.is_empty() {
             rows.sort_by_cached_key(|r| rank(&normalized(&r.title), &query));
@@ -524,6 +568,18 @@ impl Studio {
                 self.choose_tool(mode);
                 return;
             }
+            Action::CaptionStyle(style) if self.chat.chats.now().steps.is_empty() => {
+                self.chat
+                    .attachments
+                    .retain(|a| !matches!(a, Attachment::CaptionStyle(_)));
+                Attachment::CaptionStyle(style)
+            }
+            Action::Voice(voice) if self.chat.chats.now().steps.is_empty() => {
+                self.chat
+                    .attachments
+                    .retain(|a| !matches!(a, Attachment::LocalVoice(_)));
+                Attachment::LocalVoice(voice)
+            }
             Action::CaptionStyle(style) => {
                 self.configure_step(Op::Captions, |step| step.value = style);
                 return;
@@ -614,8 +670,8 @@ impl Studio {
                 self.use_media(vec![id], Then::Mention);
                 return;
             }
-            Action::AgentTool(tool) => {
-                let pin = Attachment::Tool(tool);
+            Action::Ability(a) => {
+                let pin = Attachment::Tool(AgentTool::Ability(a));
                 if let Some(index) = self.chat.attachments.iter().position(|a| a == &pin) {
                     self.chat.attachments.remove(index);
                 } else if self.chat.chats.now().steps.is_empty() {
@@ -638,6 +694,11 @@ impl Studio {
                 return;
             }
             Action::Command(c) => {
+                if c == "tools" {
+                    self.chat.composer.insert_user("/tools ");
+                    tx.scroll_to("chat-options", 0., 0.);
+                    return;
+                }
                 if c == "import" {
                     self.import_text(false, tx);
                     return;
@@ -715,6 +776,37 @@ mod tests {
         assert!(rank("doi thong", "doi thong") < rank("doi thong.mp4", "doi thong"));
         assert_eq!(rank("/fork", "fork"), 0);
     }
+    #[test]
+    fn ability_queries_are_bilingual_and_independent_of_manual_steps() {
+        use Ability::*;
+        for (input, want) in [
+            ("#voice", Voiceover),
+            ("#ĐỌC", Voiceover),
+            ("#nhạc", Music),
+            ("#sfx", SoundEffects),
+            ("#phụ đề", Captions),
+            ("#xoa nen", RemoveBackground),
+            ("#khử ồn", CleanAudio),
+            ("#kịch bản", Storyboard),
+            ("#multicam", Multicam),
+        ] {
+            let (_, sign, q) = token(input, input.len()).unwrap();
+            assert_eq!(sign, '#');
+            let matches: Vec<_> = Ability::ALL
+                .iter()
+                .copied()
+                .filter(|a| matches_ability(*a, &normalized(q)))
+                .collect();
+            assert_eq!(matches, [want], "{input}");
+        }
+        for hidden in ["export", "split", "trim", "gain", "gemini", "elevenlabs"] {
+            assert!(!Ability::ALL.iter().any(|a| matches_ability(*a, hidden)));
+        }
+        for s in ["/tools ", "/tools split", "/tools clean sound"] {
+            assert_eq!(token(s, s.len()), Some((0, '/', &s[1..])));
+        }
+    }
+
     #[test]
     fn boundaries_and_vietnamese() {
         for s in [

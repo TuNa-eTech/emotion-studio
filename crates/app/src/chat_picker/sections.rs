@@ -17,21 +17,19 @@ pub enum Section {
     Captions,
     Voices,
     Projects,
-    Tools,
     Timeline,
     Preview,
     Notes,
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 9] = [
         Media,
         Scenes,
         Inspirations,
         Captions,
         Voices,
         Projects,
-        Tools,
         Timeline,
         Preview,
         Notes,
@@ -44,7 +42,6 @@ impl Section {
             Captions => "Captions",
             Voices => "Voices",
             Projects => "Projects",
-            Tools => "Tools",
             Timeline => "Timeline",
             Preview => "Preview",
             Notes => "Notes",
@@ -76,10 +73,7 @@ impl<'a> Results<'a> {
             return;
         }
         let title = key.split_once('\n').map_or(key, |v| v.0);
-        // Utility actions remain selectable even when there are no files or notes.
-        if !matches!(row.action, Action::Upload | Action::Library)
-            && !matches!((section, &row.action), (Notes, Action::Tool(Op::Notes)))
-        {
+        if !matches!(row.action, Action::Upload | Action::Library) {
             self.displayed[section as usize] += 1;
         }
         self.hits.push((section, rank(title, query), row));
@@ -262,45 +256,29 @@ impl Studio {
                 Captions,
                 style.name,
                 "SRT / VTT subtitle style",
-                "Local",
+                if self
+                    .chat
+                    .attachments
+                    .contains(&crate::request::Attachment::CaptionStyle(i as i32))
+                {
+                    "Added"
+                } else {
+                    "Local"
+                },
                 Action::CaptionStyle(i as i32),
             );
         }
-        for task in emotion_ai_core::Task::ALL {
-            add(
-                Tools,
-                task.title(),
-                "Attach to your message",
-                "AI",
-                Action::AgentTool(crate::request::AgentTool::Audio(task)),
-            );
-        }
-        for &op in Op::ALL {
-            let group = match op {
-                Op::Speak | Op::Eleven => Some(Voices),
-                Op::Transcribe | Op::Captions => Some(Captions),
-                Op::Still | Op::Compare => Some(Preview),
-                Op::Notes => Some(Notes),
-                _ => None,
-            };
-            for section in group.into_iter().chain([Tools]) {
-                add(
-                    section,
-                    op.label(),
-                    op.detail(),
-                    self.tool_tag(op),
-                    Action::Tool(op),
-                );
-            }
-        }
         for (name, locale) in self.chat.local.voices.items() {
-            let selected = self
-                .chat
-                .chats
-                .now()
-                .steps
-                .iter()
-                .any(|step| step.op == Op::Speak && step.voice.as_ref() == Some(name));
+            let selected =
+                self.chat
+                    .chats
+                    .now()
+                    .steps
+                    .iter()
+                    .any(|step| step.op == Op::Speak && step.voice.as_ref() == Some(name))
+                    || self.chat.attachments.iter().any(
+                        |a| matches!(a, crate::request::Attachment::LocalVoice(v) if v == name),
+                    );
             add(
                 Voices,
                 name,

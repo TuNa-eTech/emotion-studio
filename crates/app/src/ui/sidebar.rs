@@ -106,13 +106,6 @@ fn head(open: bool, k: &Kit) -> El {
 
 /// There is one workspace so far: this computer.
 fn workspace(open: bool, k: &Kit) -> El {
-    let badge = el()
-        .size(24.0, 24.0)
-        .radius(7.0)
-        .fill(k.c.icon_accent)
-        .center()
-        .child(icon(&icons::COMPUTER, 14.0).color(k.c.bg_base))
-        .a11y_hidden();
     let choose = |_: &mut Studio, tx: &mut Tx| {
         let menu = PopupMenu::new()
             .item(PopupItem::new("here", "On this Mac").checked(true))
@@ -128,25 +121,18 @@ fn workspace(open: bool, k: &Kit) -> El {
             }
         });
     };
+    let button = IconButton::from_el(super::logo(if open { 40. } else { 26. }))
+        .variant(IconButtonVariant::Ghost)
+        .side(if open { 44. } else { 32. })
+        .help("Workspace")
+        .on_press(choose)
+        .build(k)
+        .key("workspace")
+        .label("Workspace");
     if open {
-        rune_kit::SidebarRow::new("My workspace")
-            .subtitle("On this Mac")
-            .avatar(badge.size(16., 16.).radius(4.))
-            .height(40.)
-            .on_select(choose)
-            .build(k)
-            .key("workspace")
-            .grow(1.)
-            .min_w(0.)
+        row().grow(1.).min_w(0.).center_y().child(button)
     } else {
-        IconButton::from_el(badge)
-            .variant(IconButtonVariant::Ghost)
-            .side(32.)
-            .help("Workspace")
-            .on_press(choose)
-            .build(k)
-            .key("workspace")
-            .label("Workspace")
+        button
     }
 }
 

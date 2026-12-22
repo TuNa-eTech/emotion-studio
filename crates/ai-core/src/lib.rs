@@ -207,6 +207,28 @@ impl Config {
     pub fn account(&self, id: &str) -> Option<&Account> {
         self.accounts.iter().find(|a| a.id == id)
     }
+    /// Shared by the menu, discovery and submission. Never expose retired tasks.
+    pub fn offers(&self, task: Task) -> impl Iterator<Item = (&Account, &Offer)> {
+        self.accounts
+            .iter()
+            .filter(move |a| Task::ALL.contains(&task) && a.enabled && !a.disabled.contains(&task))
+            .flat_map(move |a| {
+                a.catalog
+                    .offers
+                    .iter()
+                    .filter(move |o| o.task == task)
+                    .map(move |o| (a, o))
+            })
+    }
+
+    fn preferences(&self, project: &str, task: Task) -> impl Iterator<Item = &Target> {
+        self.projects
+            .get(project)
+            .and_then(|m| m.get(&task))
+            .into_iter()
+            .chain(self.defaults.get(&task))
+    }
+
     pub fn resolve(&self, project: &str, mut req: Request) -> Answer<(Request, String)> {
         req.validate()?;
         let task = req.capability;
@@ -227,48 +249,41 @@ impl Config {
             .chain(req.input.turns.iter().map(|x| x.voice.as_str()))
             .filter(|s| !s.is_empty())
             .collect();
-        let explicit = req.target != Target::default() || !pinned.is_empty();
-        let target = if explicit {
-            &req.target
-        } else {
-            self.projects
-                .get(project)
-                .and_then(|m| m.get(&task))
-                .or_else(|| self.defaults.get(&task))
-                .unwrap_or(&req.target)
+        // Explicit targets and pinned characters are constraints, including on re-dispatch.
+        // Defaults only rank compatible offers. Never relax a user-specified field.
+        let matches = |t: &Target, a: &Account, o: &Offer| {
+            (t.connection.is_empty() || t.connection == a.id)
+                && (t.provider.is_empty() || t.provider == a.provider)
+                && (t.model.is_empty() || t.model == o.model)
         };
-        let mut choices = Vec::new();
-        for a in &self.accounts {
-            if !a.enabled
-                || a.disabled.contains(&task)
-                || (!pinned.is_empty() && a.id != pinned)
-                || (!target.connection.is_empty() && target.connection != a.id)
-                || (!target.provider.is_empty() && target.provider != a.provider)
-                || voices.iter().any(|v| !a.catalog.voices.contains_key(*v))
-            {
-                continue;
-            }
-            for o in &a.catalog.offers {
-                if o.task == task
+        let mut choices = self
+            .offers(task)
+            .filter(|(a, o)| {
+                matches(&req.target, a, o)
+                    && (pinned.is_empty() || pinned == a.id)
+                    && voices.iter().all(|v| a.catalog.voices.contains_key(*v))
                     && (!req.input.timing || o.timing)
                     && voices.len() <= o.max_speakers
-                    && (target.model.is_empty() || target.model == o.model)
-                {
-                    choices.push((a, o));
-                    break;
-                }
-            }
-        }
+            })
+            .map(|(a, o)| {
+                let priority = self
+                    .preferences(project, task)
+                    .position(|t| matches(t, a, o))
+                    .unwrap_or(usize::MAX);
+                (priority, a, o)
+            })
+            .collect::<Vec<_>>();
+        choices.sort_by_key(|(priority, _, _)| *priority);
+        let &(priority, a, o) = choices
+            .first()
+            .ok_or("No compatible enabled account, model or voice. Check Voice & Audio.")?;
         if !voices.is_empty()
-            && choices.len() > 1
-            && target.connection.is_empty()
-            && pinned.is_empty()
+            && choices
+                .iter()
+                .any(|(p, b, _)| *p == priority && b.id != a.id)
         {
             return Err("Ambiguous voice. Select a connection or pin a character.".into());
         }
-        let (a, o) = choices
-            .first()
-            .ok_or("No compatible enabled account, model or voice. Check Voice & Audio.")?;
         req.target = Target {
             provider: a.provider.clone(),
             connection: a.id.clone(),
@@ -325,6 +340,39 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn unavailable_defaults_fall_back_but_explicit_choices_are_strict() {
+        let mut c = Config::default();
+        let mut a = account("a", false);
+        a.provider = "gemini".into();
+        let mut b = account("b", true);
+        b.provider = "elevenlabs".into();
+        c.accounts = vec![a, b];
+        let dest = |id: &str| Target {
+            connection: id.into(),
+            ..Default::default()
+        };
+        c.projects
+            .insert("p".into(), BTreeMap::from([(Task::Speech, dest("a"))]));
+        c.defaults.insert(Task::Speech, dest("b"));
+        let mut r = request();
+        r.input.timing = true;
+        assert_eq!(c.resolve("p", r.clone()).unwrap().0.target.connection, "b");
+        r.target.provider = "gemini".into();
+        assert!(c.resolve("p", r.clone()).is_err());
+        r.input.timing = false;
+        assert_eq!(
+            c.resolve("other", r.clone()).unwrap().0.target.connection,
+            "a"
+        );
+        c.accounts[0].enabled = false;
+        assert!(c.resolve("p", r).is_err());
+        c.defaults.clear();
+        assert_eq!(c.resolve("p", request()).unwrap().0.target.connection, "b");
+        assert_eq!(c.offers(Task::Speech).count(), 1);
+        assert_eq!(c.offers(Task::Image).count(), 0);
+    }
+
     #[test]
     fn routing_respects_scopes_character_and_required_features() {
         let mut c = Config {

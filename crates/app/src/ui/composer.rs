@@ -169,8 +169,8 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         _ if tools => "Add instructions or context…",
         _ if s.has_agent_tool() => "Tell your agent what to do…",
         _ if !chat.attachments.is_empty() => "Add a comment or instructions…",
-        _ if width < 336. => "Message Studio. @ files, # tools",
-        _ => "Message Studio. Type @ for files, # for tools",
+        _ if width < 336. => "Message Studio. @ files, # abilities",
+        _ => "Message Studio. @ for files, # for abilities",
     };
     let input = rune_kit::TextArea::new(&chat.composer)
         .width(None)
@@ -186,7 +186,7 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let attach = IconButton::from_el(icon(&icons::PLUS, 16.).color(k.c.text_base))
         .variant(IconButtonVariant::Ghost)
         .side(30.0)
-        .help("Add a reference or tool (@)")
+        .help("Add a reference (@)")
         .disabled(chat.is_working() || chat.asking.is_some())
         .on_press(Studio::toggle_references)
         .build(k)
@@ -213,6 +213,7 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
             }
             row()
                 .key(format!("attachment-{i}"))
+                .preserve_focus_on_press(true)
                 .w_full()
                 .h(26.)
                 .center_y()

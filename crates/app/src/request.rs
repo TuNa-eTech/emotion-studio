@@ -95,9 +95,10 @@ impl Pick {
     }
 }
 
-/// A # selection asks the agent to invoke a registered tool. It grants no permissions.
+/// A per-request goal grants no permissions. Keep legacy variants for saved messages.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AgentTool {
+    Ability(crate::abilities::Ability),
     Edit(crate::local_tools::Op),
     Audio(emotion_ai_core::Task),
     Gemini,
@@ -106,6 +107,7 @@ pub enum AgentTool {
 impl AgentTool {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Ability(a) => a.spec().name,
             Self::Edit(op) => op.label(),
             Self::Audio(task) => task.title(),
             Self::Gemini => "Gemini voice",
@@ -114,6 +116,7 @@ impl AgentTool {
     }
     fn instruction(self) -> String {
         let command = match self {
+            Self::Ability(a) => return a.instruction(),
             Self::Edit(op) => format!("studio tools run with step id {}", op.id()),
             Self::Audio(task) => format!(
                 "studio ai {} with capability {}",
@@ -139,6 +142,8 @@ impl AgentTool {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Attachment {
     Tool(AgentTool),
+    LocalVoice(String),
+    CaptionStyle(i32),
     Track {
         id: String,
         name: String,
@@ -164,6 +169,8 @@ impl Attachment {
     pub fn name(&self) -> &str {
         match self {
             Self::Tool(tool) => tool.name(),
+            Self::LocalVoice(name) => name,
+            Self::CaptionStyle(i) => crate::local_tools::caption_style(*i).name,
             Self::Track { name, .. }
             | Self::Project { name, .. }
             | Self::Asset { name, .. }
@@ -175,6 +182,14 @@ impl Attachment {
     fn describe(&self, p: &Project) -> String {
         match self {
             Self::Tool(tool) => tool.instruction(),
+            Self::LocalVoice(name) => format!(
+                "Selected local system voice {} for the speak step.",
+                quoted(name)
+            ),
+            Self::CaptionStyle(i) => format!(
+                "Selected caption style {} (captions step value {i}).",
+                crate::local_tools::caption_style(*i).name
+            ),
             Self::Track { id, name } => {
                 format!("Pinned track {} with id {}.", quoted(name), quoted(id))
             }
@@ -267,7 +282,21 @@ impl Request {
                 }
             }
         }
-        lines.extend(self.attachments.iter().map(|a| a.describe(project)));
+        let mut abilities = Vec::new();
+        for pin in &self.attachments {
+            let description = pin.describe(project);
+            if matches!(pin, Attachment::Tool(AgentTool::Ability(_))) {
+                abilities.push(description);
+            } else {
+                lines.push(description);
+            }
+        }
+        if !abilities.is_empty() {
+            lines.push(format!(
+                "<abilities>\n{}\n</abilities>",
+                abilities.join("\n")
+            ));
+        }
         lines.extend(mentioned(&self.words, project));
         format!("<context>\n{}\n</context>", lines.join("\n"))
     }
@@ -487,6 +516,29 @@ mod tests {
             picks,
             frame: 60,
         }
+    }
+
+    #[test]
+    fn abilities_are_request_scoped_and_legacy_tools_still_load() {
+        use crate::abilities::Ability;
+        let mut r = request("Đọc nguyên văn #1", vec![]);
+        r.attachments = vec![
+            Attachment::Tool(AgentTool::Ability(Ability::Voiceover)),
+            Attachment::Tool(AgentTool::Ability(Ability::Music)),
+            Attachment::LocalVoice("Mai".into()),
+            Attachment::CaptionStyle(1),
+        ];
+        let msg = Message(vec![r, request("Other request", vec![])]);
+        let saved = serde_json::to_vec(&msg).unwrap();
+        let loaded: Message = serde_json::from_slice(&saved).unwrap();
+        let prompt = loaded.prompt(&Project::demo(), None);
+        let (a, b) = prompt.split_once("</request>").unwrap();
+        assert_eq!(a.matches("<abilities>").count(), 1);
+        assert_eq!(a.matches("<ability id=").count(), 2);
+        assert!(a.contains("Mai") && a.contains("Sunlight") && a.contains("Đọc nguyên văn #1"));
+        assert!(!b.contains("<abilities>"));
+        let old: Attachment = serde_json::from_str(r#"{"Tool":{"Edit":"Split"}}"#).unwrap();
+        assert!(old.describe(&Project::demo()).contains("step id split"));
     }
 
     #[test]

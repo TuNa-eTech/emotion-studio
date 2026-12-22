@@ -124,6 +124,9 @@ impl Local {
 }
 impl Studio {
     pub fn add_step(&mut self, op: Op, toggle: bool) {
+        if self.has_agent_tool() {
+            return self.local_error("Remove # abilities before adding manual steps.");
+        }
         let steps = &mut self.chat.chats.now_mut().steps;
         if toggle && let Some(i) = steps.iter().position(|s| s.op == op) {
             steps.remove(i);

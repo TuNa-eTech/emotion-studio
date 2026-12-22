@@ -91,9 +91,9 @@ fn note(words: impl Into<String>, k: &Kit) -> El {
         .child(icon(&icons::LOCK, 16.).color(k.c.icon_accent))
         .child(muted(words, k).min_w(0.).grow(1.))
 }
-fn glyph(section: Section) -> &'static Icon {
+fn glyph(section: Section) -> Option<&'static Icon> {
     use Section::*;
-    match section {
+    Some(match section {
         General => &icons::SETTINGS,
         Editing => &icons::BLADE,
         Export => &icons::EXPORT,
@@ -102,8 +102,8 @@ fn glyph(section: Section) -> &'static Icon {
         Agents => &icons::TERMINAL,
         Models => &icons::COMPUTER,
         Voice => &icons::SPEAKER,
-        About => &icons::SPARKLE,
-    }
+        About => return None,
+    })
 }
 fn search(s: &Studio, k: &Kit) -> El {
     let search = rune_kit::TextInput::new(&s.settings.search)
@@ -148,13 +148,16 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
             );
         }
         let on = section == s.settings.section && s.settings.search.text.trim().is_empty();
-        let entry = rune_kit::SidebarRow::new(section.title())
-            .icon(glyph(section))
-            .selected(on)
-            .height(if short { 31. } else { 40. })
-            .on_select(move |s: &mut Studio, t| s.visit_settings(section, None, t))
-            .build(k)
-            .key(format!("nav-{section:?}"));
+        let entry = rune_kit::SidebarRow::new(section.title());
+        let entry = match glyph(section) {
+            Some(icon) => entry.icon(icon),
+            None => entry.avatar(super::logo(16.)),
+        }
+        .selected(on)
+        .height(if short { 31. } else { 40. })
+        .on_select(move |s: &mut Studio, t| s.visit_settings(section, None, t))
+        .build(k)
+        .key(format!("nav-{section:?}"));
         list = list.child(entry);
     }
     col()
@@ -214,7 +217,10 @@ fn matches(s: &Studio, k: &Kit) -> Vec<El> {
     for (i, item) in hits.into_iter().enumerate() {
         let hit = rune_kit::ListRow::new(item.1)
             .key(format!("setting-result-{i}"))
-            .leading(icon(glyph(item.0), 17.).color(k.c.text_muted))
+            .leading(match glyph(item.0) {
+                Some(g) => icon(g, 17.).color(k.c.text_muted),
+                None => super::logo(16.),
+            })
             .trailing_accessory(small(item.0.title(), k).color(k.c.icon_accent))
             .selected(s.settings.marked == i)
             .on_press(move |s: &mut Studio, t: &mut Tx| s.visit_settings(item.0, Some(item.1), t))

@@ -639,7 +639,7 @@ fn run(
 }
 
 fn parse_proposal(reply: &str) -> Result<Vec<Op>, String> {
-    let bad = "The model did not return a supported edit list. Choose tools in + → Tools.";
+    let bad = "The model did not return a supported edit list. Choose tools in /tools.";
     let from = reply.find('[').ok_or(bad)?;
     let end = reply[from..].find(']').ok_or(bad)?;
     let ids: Vec<String> = serde_json::from_str(&reply[from..=from + end]).map_err(|_| bad)?;

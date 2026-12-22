@@ -1,5 +1,6 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
+mod abilities;
 mod actions;
 mod agent_tools;
 mod ai;
@@ -62,6 +63,14 @@ fn main() -> ExitCode {
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
         )
         .init();
+
+    // Unbundled macOS builds have no Info.plist to supply the Dock icon.
+    #[cfg(target_os = "macos")]
+    if let Err(error) =
+        rune::set_app_icon(include_bytes!("../assets/brand/EmotionStudio.icns").as_slice())
+    {
+        tracing::warn!(%error, "Could not set the Dock icon");
+    }
 
     App::new(AppSpec::<Studio> {
         min_size: Some(layout::WINDOW_MIN),

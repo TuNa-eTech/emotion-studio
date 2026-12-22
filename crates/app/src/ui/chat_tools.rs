@@ -1,6 +1,7 @@
 //! The chat panel owns its picker. It replaces the scrollback temporarily,
 //! keeping the actual input, keyboard focus and timeline geometry intact.
 use super::icons;
+use crate::abilities::{Ability, Group};
 use crate::chat_picker::{Action, Menu};
 use crate::local_tools::Op;
 use crate::studio::Studio;
@@ -67,7 +68,7 @@ pub fn start(k: &Kit) -> El {
         );
     for (sign, label) in [
         ('@', "Reference a clip or file"),
-        ('#', "Suggest a tool to your agent"),
+        ('#', "Choose an ability"),
         ('/', "Run a workflow"),
     ] {
         list = list.child(
@@ -214,10 +215,24 @@ pub(super) fn belt(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         .child(belt)
         .children(expanded.then(|| stack(s, k)))
 }
+fn ability_icon(a: Ability) -> &'static rune::Icon {
+    match a {
+        Ability::Voiceover => &icons::SPEAKER,
+        Ability::Music => &icons::MUSIC,
+        Ability::SoundEffects => &icons::SPARKLE,
+        Ability::CleanAudio => &icons::SOUND,
+        Ability::Captions => &icons::CAPTIONS,
+        Ability::RemoveBackground => &icons::ERASER,
+        Ability::Multicam => &icons::SPLIT,
+        Ability::Storyboard => &icons::PROJECTS,
+    }
+}
+
 fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
     let title = match m.sign {
         '@' => "References",
-        '#' => "Tools",
+        '#' => "Abilities",
+        '/' if m.tabs.is_empty() => "Manual tools",
         _ => "Commands",
     };
     let start = m.start;
@@ -236,7 +251,7 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
         for i in 0..m.tabs.len() {
             tabs = tabs.segment_key(i, format!("filter-{i}"));
         }
-        // The tool picker fits five labels in the narrowest chat panel.
+        // Fit the command tabs in the narrowest chat panel.
         let mut compact = k.clone();
         compact.segments_fit_labels = true;
         compact.metrics.segmented = Some(rune_kit::SegmentedMetrics {
@@ -250,13 +265,24 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
     });
     let total = m.rows.len();
     let marked = s.chat.marked.min(total.saturating_sub(1));
-    let list = m.rows.into_iter().enumerate().map(|(i, item)| {
+    let mut group = None;
+    let mut list = Vec::with_capacity(total + 2);
+    for (i, item) in m.rows.into_iter().enumerate() {
         let selected = i == marked;
         let ico = match &item.action {
-            Action::Tool(op) | Action::AgentTool(crate::request::AgentTool::Edit(op)) => {
-                tool_icon(*op)
+            Action::Tool(op) => tool_icon(*op),
+            Action::Ability(a) => {
+                let next = a.spec().group;
+                if group != Some(next) {
+                    let label = match next {
+                        Group::Audio => "AUDIO",
+                        Group::Video => "VIDEO",
+                    };
+                    list.push(small(label, k).pl(7.).pt(6.).pb(2.));
+                    group = Some(next);
+                }
+                ability_icon(*a)
             }
-            Action::AgentTool(_) => &icons::SPARKLE,
             Action::Clips(_) => &icons::DEMO,
             Action::Asset(_) => &icons::MEDIA,
             Action::Note(_) => &icons::CHAT,
@@ -299,8 +325,10 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
         if selected {
             b = b.fill(k.c.pressed)
         }
-        b.on_press(move |s: &mut Studio, tx: &mut Tx| s.pick_row(start, item.clone(), tx))
-    });
+        list.push(
+            b.on_press(move |s: &mut Studio, tx: &mut Tx| s.pick_row(start, item.clone(), tx)),
+        );
+    }
     col()
         .key("chat-picker")
         .preserve_focus_on_press(true)
@@ -592,7 +620,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     }
     if local.help {
         return Some(section("Chat shortcuts",k)
-        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Suggest a tool to your agent. Leave it out for automatic selection.","+   Choose Tools to build manual steps.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
+        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Choose an ability or let your agent decide.","/tools   Build manual steps without an agent.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
         .child(action("Back to chat","dismiss-help",k,|s,t|{s.chat.local.help=false;t.focus("composer",false)})));
     }
     if local.background {
@@ -1118,6 +1146,26 @@ pub(super) fn pinned(s: &Studio, pin: &crate::request::Attachment, i: usize, k: 
             id.clone(),
         ),
         Attachment::Project { id, .. } => ("Project", id.clone()),
+        Attachment::Tool(crate::request::AgentTool::Ability(a)) => {
+            return row()
+                .center_y()
+                .gap(6.)
+                .px(7.)
+                .h(23.)
+                .radius(7.)
+                .fill(k.c.icon_accent.alpha(0.10))
+                .min_w(0.)
+                .grow(1.)
+                .child(icon(ability_icon(*a), 14.).color(k.c.icon_accent))
+                .child(
+                    text(format!("#{}", a.spec().name))
+                        .font(k.ty.ui_compact)
+                        .color(k.c.icon_accent)
+                        .min_w(0.)
+                        .shrink()
+                        .truncate_middle(),
+                );
+        }
         Attachment::Tool(tool) => {
             return small(format!("#{} · Agent", tool.name()), k)
                 .color(k.c.icon_accent)

@@ -206,18 +206,18 @@ impl Studio {
             ["list"] | ["models"] | ["list", "--capability", _] => {
                 let filter = args.get(2).map(|v| parse_task(v)).transpose()?;
                 let mut items = vec![];
-                for a in d.config.accounts.iter().filter(|a| a.enabled) {
-                    for o in &a.catalog.offers {
-                        if filter.is_none_or(|t| t == o.task) && !a.disabled.contains(&o.task) {
-                            items.push(json!({
-                                "provider": a.provider, "connection": a.id, "offer": o
-                            }));
-                        }
+                for task in Task::ALL.into_iter().filter(|t| filter.is_none_or(|f| *t == f)) {
+                    for (a, o) in d.config.offers(task) {
+                        items.push(json!({
+                            "provider": a.provider, "connection": a.id, "offer": o
+                        }));
                     }
                 }
                 Ok(json!({
                     "available": items, "defaults": d.config.defaults,
-                    "project_defaults": d.config.projects.get(&project)
+                    "project_defaults": d.config.projects.get(&project),
+                    "selection": "Honor explicit provider, voice and model. Otherwise prefer compatible project defaults, then account defaults, then available offers. Never substitute an explicit choice.",
+                    "next": "studio ai describe TASK for inputs and submission. studio ai voices CONNECTION for exact voice IDs."
                 }))
             }
             ["usage"] => {

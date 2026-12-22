@@ -100,15 +100,7 @@ pub(crate) fn checked_steps(entries: &[Operation]) -> Result<Vec<Step>, String> 
                 }
                 s.voice = Some(name.clone());
             }
-            let allowed = match op {
-                Op::Captions => 0..=crate::local_tools::CAPTION_STYLES.len() as i32 - 1,
-                Op::Gain | Op::Music => 0..=200,
-                Op::Move => -36000..=36000,
-                Op::FadeIn | Op::FadeOut | Op::TrimIn | Op::TrimOut | Op::Title | Op::Board => {
-                    1..=36000
-                }
-                _ => 0..=0,
-            };
+            let allowed = op.value_range();
             if !allowed.contains(&s.value)
                 || entry.ripple && !matches!(op, Op::TrimIn | Op::TrimOut)
             {
@@ -140,7 +132,7 @@ impl Studio {
     pub fn save_workflow(&mut self) {
         let recipe = Workflow::create(&self.chat.composer.text, &self.chat.chats.now().steps);
         if recipe.steps.is_empty() {
-            return self.local_error("Add tools in + → Tools before saving.");
+            return self.local_error("Add tools in /tools before saving.");
         }
         self.register_workflow(recipe)
     }
@@ -160,6 +152,9 @@ impl Studio {
         self.save_chats();
     }
     pub fn load_workflow(&mut self, i: usize) {
+        if self.has_agent_tool() {
+            return self.local_error("Remove # abilities before loading a manual workflow.");
+        }
         let Some(w) = self.chat.chats.workflows.get(i) else {
             return;
         };

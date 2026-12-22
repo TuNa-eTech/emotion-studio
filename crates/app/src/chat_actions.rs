@@ -40,6 +40,7 @@ impl Studio {
         use crate::local_tools::Op;
         self.has_agent_tool()
             && self.chat.attachments.iter().all(|a| match a {
+                Attachment::Tool(AgentTool::Ability(a)) => !a.spec().needs_words,
                 Attachment::Tool(AgentTool::Edit(op)) => !matches!(
                     op,
                     Op::Title | Op::Board | Op::Captions | Op::Speak | Op::Prompt | Op::Eleven

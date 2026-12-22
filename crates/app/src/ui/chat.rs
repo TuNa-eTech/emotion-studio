@@ -97,7 +97,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
         if s.has_agent_tool() {
             return area
                 .center()
-                .child(small("Your agent will use the selected tools", k).wrap());
+                .child(small("Your agent will use the selected abilities", k).wrap());
         }
         if !s.chat.attachments.is_empty() || !chat.waiting.is_empty() {
             return area

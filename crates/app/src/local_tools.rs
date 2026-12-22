@@ -55,6 +55,19 @@ catalog! {
     Eleven=>("elevenlabs","ElevenLabs voice","Service","Voiceover with your own key",0),
     Export=>("export","Export video","Create","Choose an MP4 destination · xuất video",0),
 }
+impl Op {
+    pub(crate) fn value_range(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Op::Captions => 0..=crate::local_tools::CAPTION_STYLES.len() as i32 - 1,
+            Op::Gain | Op::Music => 0..=200,
+            Op::Move => -36000..=36000,
+            Op::FadeIn | Op::FadeOut | Op::TrimIn | Op::TrimOut | Op::Title | Op::Board => {
+                1..=36000
+            }
+            _ => 0..=0,
+        }
+    }
+}
 use Op::*;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

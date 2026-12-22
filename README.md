@@ -23,7 +23,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - Tạo, tìm, ghim, đổi tên, nhân bản dự án, hoặc chuyển vào Thùng rác. Mọi thay đổi được tự lưu.
 - Hoàn tác và làm lại từng bước.
 - Sắp xếp dự án ở sidebar: ghim, thư mục, lưu trữ, kéo để đổi thứ tự. `⌘K` để tìm dự án hoặc chạy lệnh. Trang Home tạo video mới từ một câu mô tả; Import projects chép dự án từ thư mục khác vào.
-- **Chat** dùng được khi ngắt mạng. Gõ @ để ghim, # để chỉ định công cụ cho agent và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
+- **Chat** dùng được khi ngắt mạng. Gõ @ để ghim tài nguyên, # để chọn khả năng của agent và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
 Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
@@ -81,12 +81,14 @@ Vào **Settings → Chat agents → Trust this project** để bật quyền ho�
 
 Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
 
-Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Chọn **#** khi cần chỉ định công cụ cho agent, ví dụ **#Split clip** hoặc **#Gemini voice**. Thẻ đi cùng tin nhắn và giữ nguyên phần bạn đã gõ. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
+Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Agent tự chọn công cụ theo yêu cầu, vùng chọn và các thẻ đã ghim. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
 
-Dùng **+ → Tools** để tự chạy công cụ local, kể cả khi chưa cài agent. Chọn **Plan an edit** tại đây nếu muốn nhờ model local đề xuất các bước.
+Gõ **#** để xem tám khả năng, sắp xếp theo ngữ cảnh dự án. Nhóm Audio gồm Voiceover, Music, Sound effects và Clean audio. Nhóm Video gồm Captions, Remove background, Multicam và Storyboard. Tìm bằng tiếng Việt có hoặc không dấu, ví dụ `#phu de`. Bạn có thể chọn nhiều thẻ cho một tin nhắn. Chọn lại thẻ để bỏ hoặc nhấn dấu ×. Nếu muốn dùng một dịch vụ cụ thể, ghi rõ trong tin nhắn, ví dụ “Dùng Gemini đọc đoạn này”. Bấm **Export video** trên thanh công cụ khi cần xuất.
+
+Gõ **/tools** rồi nhấn Enter để tự chạy công cụ local, kể cả khi chưa cài agent. Chọn **Plan an edit** tại đây nếu muốn nhờ model local đề xuất các bước.
 
 1. Nhấn **+** để mở bảng chọn ngay phía trên ô nhập. Nhấn lại, nhấp ra ngoài hoặc dùng Esc để đóng. Gõ **@** cùng một phần tên để tìm trên mọi nhóm, ví dụ **@doi** tìm được “Đồi thông”. Dùng Tab hoặc Shift + Tab để chuyển nhóm, ↑ ↓ để duyệt, Enter để chọn, Shift + Enter để xuống dòng. Thẻ thời gian giữ ID và mốc cũ. Khi thấy **Changed** hoặc **Missing**, mở lại thẻ và cập nhật hoặc chọn lại.
-2. Đặt vạch phát trong clip. Trong **+ → Tools**, thêm **Split clip** rồi **Lower music**. Bước thứ hai mặc định đặt âm lượng các clip trên track Music duy nhất về 35%. Nếu track có tên khác, chọn track và dùng **Gain**. Các thẻ công cụ nằm phía trên ô nhập, hàng chọn agent và model vẫn ở dưới. Bấm vào thẻ công cụ để đổi tham số, ghim đích, nhân bản hoặc chọn phạm vi. Dùng mũi tên trên thẻ để xếp thứ tự.
+2. Đặt vạch phát trong clip. Gõ `/tools split` để thêm **Split clip**, rồi dùng `/tools lower` để thêm **Lower music**. Bước thứ hai mặc định đặt âm lượng các clip trên track Music duy nhất về 35%. Nếu track có tên khác, chọn track và dùng **Gain**. Các thẻ công cụ nằm phía trên ô nhập, hàng chọn agent và model vẫn ở dưới. Bấm vào thẻ công cụ để đổi tham số, ghim đích, nhân bản hoặc chọn phạm vi. Dùng mũi tên trên thẻ để xếp thứ tự.
 3. Chọn **Review**. **Back** trả về nháp, **Later** giữ yêu cầu để duyệt sau. **Apply** áp dụng các bước chỉnh sửa cùng lúc. Một lần ⌘Z hoàn tác cả lượt. Nếu tài liệu thay đổi sau khi duyệt, mở Review lại. Kết quả xuất ra đĩa và chi phí ngoài không thuộc lịch sử hoàn tác.
 4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
 5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
@@ -127,9 +129,9 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 
 ### Voice & Audio
 
-Mở **Settings → Voice & Audio → Accounts**. Kết nối ElevenLabs hoặc Google Gemini bằng API key. Gemini dùng để tạo lời đọc và hội thoại hai giọng. Khóa ElevenLabs đã lưu tiếp tục dùng được. Chọn tài khoản trong **Access and limits** để bật từng tác vụ và đặt trần số lượt gửi của tài khoản hoặc mỗi project. Số 0 nghĩa là không giới hạn. Các trần áp dụng cho yêu cầu âm thanh qua hàng đợi của Studio. Preview và công cụ ElevenLabs thủ công qua **+ → Tools** vẫn có bước duyệt riêng.
+Mở **Settings → Voice & Audio → Accounts**. Kết nối ElevenLabs hoặc Google Gemini bằng API key. Gemini dùng để tạo lời đọc và hội thoại hai giọng. Khóa ElevenLabs đã lưu tiếp tục dùng được. Chọn tài khoản trong **Access and limits** để bật từng tác vụ và đặt trần số lượt gửi của tài khoản hoặc mỗi project. Số 0 nghĩa là không giới hạn. Các trần áp dụng cho yêu cầu âm thanh qua hàng đợi của Studio. Preview và công cụ ElevenLabs thủ công qua **/tools** vẫn có bước duyệt riêng.
 
-- **Accounts → Agent defaults** đặt tài khoản và model mặc định theo tác vụ cho app hoặc project. **Pin voice** gắn giọng với tên nhân vật để dùng trong Chat.
+- **Accounts → Agent defaults** đặt tài khoản và model mặc định theo tác vụ cho app hoặc project. Studio ưu tiên lựa chọn chỉ định trong yêu cầu, sau đó đến mặc định phù hợp của project, của app và cuối cùng là tài khoản tương thích còn lại. **Pin voice** gắn giọng với tên nhân vật để dùng trong Chat.
 - **Usage** thống kê số yêu cầu đã gửi, đang chờ, kết quả dùng lại và thời lượng tạo theo tài khoản, kèm số liệu do dịch vụ trả về. Lọc theo dự án hiện tại hoặc tất cả dự án, 7 ngày, 30 ngày hoặc toàn bộ thời gian. Các lượt cũ thiếu ngày chỉ xuất hiện trong **All time**. Hạn mức luôn tính trên toàn bộ thời gian.
 - Nhắn “Dùng Gemini đọc lời mở đầu và ElevenLabs tạo tiếng chuông cửa 2 giây ở giây thứ 5”. Agent gọi `studio ai generate` để tạo lời đọc, hội thoại, hiệu ứng hoặc nhạc. Tài khoản có thể bị tính phí ngay trong giới hạn lượt đã đặt. Khi cả nhóm hoàn tất và agent kết thúc lượt chat, Studio tự nhập kết quả và đặt clip lên timeline. Có thể hoàn tác việc chèn clip bằng ⌘Z. Chi phí đã phát sinh vẫn giữ nguyên.
 - Bản nháp hoặc yêu cầu tải tệp lên để chép lời và căn lời được duyệt trực tiếp trong Chat. Xem lại lịch sử dùng dịch vụ ở **Usage**. Thống kê dựa trên nhật ký cục bộ, không bao gồm nghe thử giọng, công cụ ElevenLabs thủ công và hoạt động ngoài app.

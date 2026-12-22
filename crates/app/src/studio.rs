@@ -47,6 +47,7 @@ const SAVE_AFTER: f64 = 0.5;
 
 /// State of the window. The project in `history` is the source of truth.
 pub struct Studio {
+    pub splash: Option<crate::ui::splash::Splash>,
     pub history: History,
     pub projects: Projects,
     pub pages: Pages,
@@ -162,6 +163,7 @@ impl Studio {
         });
         media.browser.used = prefs.get("catalog-usage").unwrap_or_default();
         let mut studio = Self {
+            splash: None,
             panels: prefs.get(PANELS).unwrap_or_default(),
             timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
             canvas: Canvas::new(look),
@@ -220,6 +222,13 @@ impl Studio {
         if studio.bench.is_none() {
             studio.wait_if_headless(0);
         }
+        if !rune::is_headless()
+            && studio.bench.is_none()
+            && studio.playback_test.is_none()
+            && !has_flag("--autoplay")
+        {
+            studio.splash = crate::ui::splash::Splash::load();
+        }
         studio
     }
 
@@ -277,6 +286,14 @@ impl Studio {
             return Bench::step(self, tx);
         }
         let mut redraw = self.projects.poll();
+        if let Some(splash) = &self.splash {
+            if let Some(next) = splash.advance(now) {
+                tx.wake_at(next);
+            } else {
+                self.splash = None;
+                redraw = true;
+            }
+        }
         redraw |= self.pictures.poll();
         redraw |= self.media.posters.poll();
         redraw |= self.review.photos.poll(&mut self.review.notice);
@@ -375,6 +392,9 @@ impl Studio {
     }
 
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
+        if event.key == rune::Key::Escape && self.splash.take().is_some() {
+            return true;
+        }
         if self.exporter.open {
             return false;
         }

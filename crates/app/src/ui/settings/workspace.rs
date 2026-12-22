@@ -514,30 +514,33 @@ fn about(s: &Studio, k: &Kit) -> Vec<El> {
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
-    vec![group(
-        "Emotion Studio",
-        vec![
-            setting(
-                s,
-                "Version",
-                label(version.clone(), k),
-                CopyButton::new(version)
-                    .help("Copy version")
-                    .copied_help("Copied")
-                    .build(k)
-                    .key("copy-version"),
-                k,
-            ),
-            setting(
-                s,
-                "Licenses",
-                label("Phosphor Icons · MIT     Inter · OFL", k),
-                btn("licenses", "View licenses", k, |s, _| {
-                    s.settings.confirm = Some(Confirm::Licenses)
-                }),
-                k,
-            ),
-        ],
-        k,
-    )]
+    vec![
+        row().w_full().center().child(crate::ui::logo(84.)),
+        group(
+            "Emotion Studio",
+            vec![
+                setting(
+                    s,
+                    "Version",
+                    label(version.clone(), k),
+                    CopyButton::new(version)
+                        .help("Copy version")
+                        .copied_help("Copied")
+                        .build(k)
+                        .key("copy-version"),
+                    k,
+                ),
+                setting(
+                    s,
+                    "Licenses",
+                    label("Phosphor Icons · MIT     Inter · OFL", k),
+                    btn("licenses", "View licenses", k, |s, _| {
+                        s.settings.confirm = Some(Confirm::Licenses)
+                    }),
+                    k,
+                ),
+            ],
+            k,
+        ),
+    ]
 }

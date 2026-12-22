@@ -23,6 +23,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .pt(24.0)
         .gap(6.0)
         .items_center()
+        .child(super::logo(68.))
         .child(
             text("What do you want to make?")
                 .font(title(k))

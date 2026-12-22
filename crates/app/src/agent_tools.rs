@@ -30,6 +30,46 @@ struct Call {
     text: String,
 }
 
+fn describe(op: Op, access: &crate::chat_local::Options) -> Value {
+    use Op::*;
+    let setup = access.setup(op);
+    let (action, requires) = match op {
+        Check | Missing | Inspect | Still | Compare | Notes => ("inspect", "project context"),
+        Export => ("review", "export destination in Studio"),
+        Sync => ("review", "two imported recordings with sound"),
+        Transcribe | AudioFx | Clean => ("review", "one imported recording with sound"),
+        Cutout => ("review", "one still image clip"),
+        Speak | Prompt | Eleven => ("review", "text"),
+        Cameras => (
+            "edit",
+            "two video clips on different tracks spanning the frame",
+        ),
+        Split => ("edit", "frame inside selected clip"),
+        Title | Board => ("edit", "text"),
+        Captions => ("edit", "text in SRT or WebVTT"),
+        Insert => ("edit", "pinned media"),
+        Preset => ("edit", "pinned preset"),
+        TrimIn | TrimOut => ("edit", "one clip"),
+        Move | Duplicate | Music | Gain | Mute | FadeIn | FadeOut => ("edit", "target clips"),
+    };
+    let mut item = json!({"id":op.id(),"name":op.label(),"description":op.detail(),
+        "default_value":op.initial(),"setup":setup,"configured":setup.is_none(),
+        "action":action,"requires":requires});
+    let range = op.value_range();
+    if range.start() != range.end() {
+        item["value_range"] = json!([range.start(), range.end()]);
+    }
+    if op == Captions {
+        item["styles"] = json!(
+            local_tools::CAPTION_STYLES
+                .iter()
+                .map(|s| s.name)
+                .collect::<Vec<_>>()
+        );
+    }
+    item
+}
+
 fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer<Draft> {
     let call: Call =
         serde_json::from_str(input).map_err(|_| "Invalid call. See studio tools list.")?;
@@ -104,10 +144,7 @@ impl Studio {
                 .iter()
                 .copied()
                 .filter(|op| *op != Op::Eleven)
-                .map(|op| {
-                    json!({"id":op.id(),"name":op.label(),"description":op.detail(),
-                    "default_value":op.initial(),"setup":self.chat.choice.access.setup(op)})
-                })
+                .map(|op| describe(op, &self.chat.choice.access))
                 .collect();
             return Ok(json!({
                 "tools":items,
@@ -115,7 +152,9 @@ impl Studio {
                 "input":{"steps":[{"id":"gain","value":75}],"clips":["clip-id"]},
                 "optional":"clips (omit for pinned or selected targets), frame (default playhead), request (1-based), text (exact content only). Step options: value, ripple, whole, voice.",
                 "units":"Gain/music in percent. Time in frames. Notes are limited to attached comments.",
-                "audio":"Use studio ai list for Gemini and ElevenLabs."
+                "limits":"1-32 steps. value_range inclusive. ripple for trim only, voice for speak only. Caption style indices start at zero.",
+                "results":"inspected returns details. applied is already saved. awaiting_review waits in Chat. On error check state before correcting inputs.",
+                "audio":"Use studio ai list for generation, provider transcription and alignment. Local music adjusts volume only."
             }));
         }
         if args != ["run"] {
@@ -266,5 +305,24 @@ mod tests {
         assert_eq!(d.at, 30);
         assert_eq!(d.request.picks[0].clip, "title");
         assert!(d.request.words.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    #[test]
+    fn discovery_exposes_valid_inputs_even_for_operations_hidden_in_chat() {
+        let access = crate::chat_local::Options::default();
+        for &op in Op::ALL.iter().filter(|&&op| op != Op::Eleven) {
+            let info = describe(op, &access);
+            assert!(op.value_range().contains(&op.initial()), "{}", op.id());
+            assert_eq!(info["configured"], info["setup"].is_null());
+            assert_eq!(info["id"], op.id());
+            assert!(info["requires"].is_string());
+        }
+        assert_eq!(describe(Op::Gain, &access)["value_range"], json!([0, 200]));
+        assert_eq!(describe(Op::Split, &access)["action"], "edit");
+        assert_eq!(describe(Op::Export, &access)["action"], "review");
     }
 }

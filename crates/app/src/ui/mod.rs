@@ -20,6 +20,7 @@ mod references;
 mod review;
 mod settings;
 mod sidebar;
+pub(crate) mod splash;
 mod stage;
 mod timeline;
 mod timeline_ink;
@@ -36,14 +37,34 @@ use crate::pages::Page;
 use crate::studio::Studio;
 use crate::theme::{self, CARD_RADIUS};
 
+fn logo(side: f32) -> El {
+    use rune::image::{Pixels, png_rgba_bytes};
+    static MARK: std::sync::LazyLock<Pixels> = std::sync::LazyLock::new(|| {
+        let (w, h, rgba) = png_rgba_bytes(include_bytes!("../../assets/brand/mark.png"))
+            .expect("embedded Emotion Studio logo");
+        Pixels::from_rgba(w, h, rgba)
+    });
+    el().size(side, side).pixels(&MARK).a11y_hidden()
+}
+
 pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     // Else Space presses the button clicked last instead of playing, and the arrow keys move the
     // zoom slider. Tab still reaches every control.
     cx.keyboard_focus_only();
-    let k = theme::kit(s.theme.is_dark(cx.system_dark()));
+    let dark = s.theme.is_dark(cx.system_dark());
+    let k = theme::kit(dark);
     let window = cx.window_size();
     s.canvas.see_window(cx.is_full_screen());
     let mut over = Vec::new();
+    if let Some(splash) = &s.splash {
+        let background = if dark { k.c.page } else { rune::Color::WHITE };
+        over.extend(splash.view(
+            window,
+            cx.is_reduced_motion(),
+            cx.system_reduced_transparency(),
+            background,
+        ));
+    }
     if s.canvas.is_full() {
         export::view(s, window, &k, &mut over);
         return preview::full_screen(s, [window.0, window.1]).children(over);

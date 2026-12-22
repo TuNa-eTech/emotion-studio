@@ -44,6 +44,7 @@ hot = ["rune/hot"]
 
 # `rune bundle` defaults. Ad-hoc signed on macOS unless APPLE_SIGN_IDENTITY is set (never put it here).
 [package.metadata.rune.bundle]
+icon = "assets/brand/EmotionStudio.icns"
 name = "Emotion Studio"
 id = "io.github.tuna-etech.emotion-studio"
 category = "public.app-category.video"
