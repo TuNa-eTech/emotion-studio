@@ -85,6 +85,16 @@ Các công cụ dựng local chạy trực tiếp trên máy, kể cả khi chư
 4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
 5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
 
+### Skill dựng video
+
+Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và duy nhất một skill tích hợp là [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md), kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D.
+
+App dùng `fframes` và `fframes_skia_renderer` cùng phiên bản `1.5.1-rc.2` (bản thử nghiệm). Skill gốc hướng dẫn viết video bằng Rust. Trong project Emotion Studio, agent chỉ chỉnh `project.json` và có thể tham khảo cách bố trí cảnh bằng `studio skill fframes-video design`. Các lệnh cài đặt và tạo project Rust trong skill gốc dành cho dự án fframes độc lập.
+
+App đóng gói sẵn nội dung và tạo một bộ dùng chung cho mỗi phiên bản trong thư mục `.emotion-studio` của thư viện. [Codex](https://developers.openai.com/codex/skills/) và [Antigravity](https://antigravity.google/docs/skills/) dùng `.agents/skills`. Khi chọn [Claude](https://code.claude.com/docs/en/skills), app bổ sung `CLAUDE.md` và `.claude/skills`. Trên macOS các file này là liên kết tương đối. App giữ lại file riêng của bạn và cập nhật liên kết do app quản lý khi mở project cũ. Nếu chuyển riêng một project sang thư viện khác, mở lại bằng Emotion Studio để khôi phục các liên kết.
+
+Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
+
 ### Thêm ngữ cảnh với dấu +
 
 - **Media** hiển thị tệp dự án. Chọn **Upload files** để nhập và ghim hoặc **Browse Library** để dùng lại tư liệu đã lưu trên máy.
@@ -197,3 +207,5 @@ Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [C
 ## Giấy phép bên thứ ba
 
 Font Inter đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/Inter-OFL.txt). Icon là [Phosphor Icons](https://phosphoricons.com), giấy phép [MIT](crates/app/assets/phosphor/LICENSE).
+
+Skill [fframes-video](https://github.com/dmtrKovalenko/fframes/tree/71b9259bdeb19c673afcd8266881d732e29ff6d9/skills/fframes-video) và năm tài liệu tham chiếu được lấy nguyên bản từ commit `71b9259` của Dmitriy Kovalenko, theo [giấy phép MIT](crates/library/project-template/.agents/skills/fframes-video/LICENSE.txt).

@@ -13,8 +13,8 @@ emotion-project = { path = "crates/project" }
 emotion-library = { path = "crates/library" }
 emotion-render = { path = "crates/render" }
 
-fframes = { version = "=1.5.0", features = ["compile-time-svgtree"] }
-fframes_skia_renderer = "=1.5.0"
+fframes = { version = "=1.5.1-rc.2", features = ["compile-time-svgtree"] }
+fframes_skia_renderer = "=1.5.1-rc.2"
 
 # Rune is pre-release: every Rune line must use the same URL and rev.
 # Features are listed by hand: Rune's defaults add a web browser, PDF preview, spellcheck and

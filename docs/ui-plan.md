@@ -1,6 +1,6 @@
 # Plan giao diện: 5 phần chính của Emotion Studio
 
-Nguồn tham chiếu là HyperFrames Desktop 0.1.0 trong `.reference-source/` (bản Electron đã đóng gói) và ảnh chụp màn hình. Các con số về HyperFrames bên dưới đọc từ bundle đó. Khả năng của Rune và fframes được đối chiếu với mã nguồn ở đúng bản đang ghim: Rune `1d1f137`, fframes 1.5.0.
+Nguồn tham chiếu là HyperFrames Desktop 0.1.0 trong `.reference-source/` (bản Electron đã đóng gói) và ảnh chụp màn hình. Các con số về HyperFrames bên dưới đọc từ bundle đó. Khả năng của Rune và fframes được đối chiếu với mã nguồn ở đúng bản đang ghim: Rune `1d1f137`, fframes 1.5.1-rc.2.
 
 Chỉ học ý tưởng và cách tương tác. App này không có giấy phép mở như `packages/studio`, nên không chép code, font (TT Norms, ABC Solar), icon, linh vật hay tên gọi.
 

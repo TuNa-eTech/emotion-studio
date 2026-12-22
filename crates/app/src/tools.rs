@@ -12,6 +12,9 @@ use emotion_project::{Content, Files, Project};
 pub const NAME: &str = "studio";
 
 const HELP: &str = "\
+studio skill           lists the built-in skill
+studio skill fframes-video   reads the bundled fframes guide
+studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
 studio annotation ID   shows the path of a marked frame from chat\n\
 studio check           checks project.json and lists all that is wrong with it
 studio still FRAME...  draws frames of the video as PNG files and prints their paths
@@ -61,6 +64,16 @@ pub fn run() -> Option<ExitCode> {
 
 fn command(args: &[&str], folder: &Path) -> Result<String, String> {
     match args {
+        ["skill"] => Ok("studio skill fframes-video".into()),
+        ["skill", "fframes-video"] => Ok(emotion_library::skills::FFRAMES_VIDEO.into()),
+        ["skill", _] => Err("Unknown skill. Use studio skill fframes-video.".into()),
+        ["skill", "fframes-video", topic] => emotion_library::skills::FFRAMES_REFERENCES
+            .iter()
+            .find(|(name, _)| name == topic)
+            .map(|(_, body)| (*body).to_owned())
+            .ok_or_else(|| {
+                "Unknown fframes reference. Choose 3d, api, audio, captions or design.".into()
+            }),
         ["annotation", id] => {
             let file = crate::annotation::reference(folder, id)
                 .filter(|p| {
@@ -256,6 +269,24 @@ mod tests {
     use emotion_library::Library;
 
     use super::*;
+
+    #[test]
+    fn fframes_works_without_project_files_or_cli_skill_discovery() {
+        use emotion_library::skills::{FFRAMES_VIDEO, RULES};
+        let empty = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| command(args, empty.path());
+        assert_eq!(run(&["skill"]).unwrap(), "studio skill fframes-video");
+        assert!(RULES.contains("studio skill fframes-video`"));
+        assert_eq!(run(&["skill", "fframes-video"]).unwrap(), FFRAMES_VIDEO);
+        for &(topic, body) in emotion_library::skills::FFRAMES_REFERENCES {
+            assert_eq!(run(&["skill", "fframes-video", topic]).unwrap(), body);
+        }
+        assert!(run(&["skill", "fframes-video", "../../project.json"]).is_err());
+        for topic in ["unknown", "../project.json", "emotion-audio", "audio", ""] {
+            assert!(run(&["skill", topic]).is_err());
+        }
+        assert_eq!(empty.path().read_dir().unwrap().count(), 0);
+    }
 
     #[test]
     fn an_agent_can_check_and_look_at_a_project() {

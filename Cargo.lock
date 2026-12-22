@@ -828,9 +828,9 @@ dependencies = [
 
 [[package]]
 name = "fframes"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd6f9f3192861865c5fea1201784be89b56e590512e976b228a823369e9c2294"
+checksum = "5283af6cbe5405c4ccf9bdcb06904f1c3106918bc9cbff211a2dd13ac11a3f3a"
 dependencies = [
  "colored",
  "fframes-media",
@@ -862,9 +862,9 @@ dependencies = [
 
 [[package]]
 name = "fframes-media"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e794b6144af8c105e330ddca97018b5c8bab1b14fb5dac200e9c52303fcafeb"
+checksum = "59d7c315eda89cd55e15219d7b1cc7018ec55667a0ad5669eb4c1c0324e2e10c"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -883,9 +883,9 @@ dependencies = [
 
 [[package]]
 name = "fframes-media-dir-macro"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5a64c4ea4e7e30ad207d42bc845927b53417e684b6c94853ff0f372d05f6c0c"
+checksum = "293aa9028102059855cec4e82125717853d3f422eefd7c054211f62f5b20c951"
 dependencies = [
  "base64 0.22.1",
  "bytemuck",
@@ -898,9 +898,9 @@ dependencies = [
 
 [[package]]
 name = "fframes_skia_renderer"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5419096187de25caf5f9cfa62e6a284387e714f44b16e91ca36b7068e7faf163"
+checksum = "0314b922188ce6e3306cadd9467b43edfa3a03624d5661c15599cd1bf0e362fe"
 dependencies = [
  "core-foundation",
  "fframes",
@@ -3456,9 +3456,9 @@ dependencies = [
 
 [[package]]
 name = "svgr-macro"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d3573a6eabd0f2c9090a35d175ff04257bebc1ed5093239c8e5d4f764d32678"
+checksum = "e53bc381af0b95dbab627224a7e1d3f226d453465641b1c1e97af612565e978a"
 dependencies = [
  "lazy_static",
  "proc-macro-crate",
@@ -4130,9 +4130,9 @@ dependencies = [
 
 [[package]]
 name = "webvtt-parser"
-version = "1.5.0"
+version = "1.5.1-rc.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a802b4dc571b67e303b94b91c96d83057fd792eabd930a6b8190b93265b83a8"
+checksum = "7ffd0b740792e2eb93e5075d75dce0c72dcfb0ff496abc30bc6ff32c2910147f"
 dependencies = [
  "nom 7.1.3",
  "nom_locate",

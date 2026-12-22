@@ -78,7 +78,7 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - `Canvas::asking` is the field beside the selected elements, `Chats::waiting` the requests gathered to go together. Messages still queued after a turn that failed go back there.
 - While an agent works, `Studio::locked` refuses every other edit, and the preview only selects (`Studio::pick_canvas`). Check it in anything new that writes to the project or its folder.
 - The app binary is also the agent's command: named `studio` it runs `check` and `still`, which with `--around CLIP` draws one clip close up (`app/tools.rs`). Agent sandboxes block the GPU, so `still` then asks the running app through `.cache/*.want`.
-- `app/agent_rules.md` is what agents know about the document. Change it together with `Content`, `Clip` or the review; a test checks its example.
+- `crates/library/project-template/AGENTS.md` describes the document for video editing agents. Update it with `Content`, `Clip` or the review. The app embeds these rules for every turn and provides the sole bundled skill via `studio skill fframes-video` even when a CLI cannot follow the project links.
 - Never give an agent a mode that skips permission checks (a test looks for the flags). Claude may edit only the document and asks the person for the rest; Codex and Antigravity cannot ask, so their sandboxes refuse.
 - `EMOTION_STUDIO_AGENTS` is a search path that replaces the person's, for tests with a stand-in CLI. Headless runs look for no agents without it. `cargo run -p emotion-agent --example agents` lists what is installed.
 - `PreviewEngine` draws on its own thread and always takes the frame due now. Slow frames cause skips, not slowdown. It hands BGRA pixels to a Rune `NativeSurface`, which redraws without rebuilding the view.
@@ -99,7 +99,9 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 
 ## fframes
 
-Read from the 1.5.0 source. Recheck when upgrading.
+Pinned to `1.5.1-rc.2` with the matching Skia renderer. Recheck when upgrading.
+
+The [upstream Rust skill](.agents/skills/fframes-video/SKILL.md) and its five references come from [71b9259](https://github.com/dmtrKovalenko/fframes/tree/71b9259bdeb19c673afcd8266881d732e29ff6d9/skills/fframes-video). Keep that copy and its MIT license together. The root skill links into the project template. For editing videos through Chat, the JSON document contract in the template governs which operations are available.
 
 - `render_frame` runs concurrently and must be pure: no I/O, no panics. Precompute into `self`.
 - The frame size is a compile-time constant, hence `Composition<W, H>`. `scale_resolution` only scales it, so each aspect ratio needs its own instance. FPS is set at runtime with `override_fps`.

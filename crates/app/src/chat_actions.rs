@@ -15,7 +15,7 @@ use crate::tools;
 use crate::watch::{Read, Watcher};
 
 /// How an agent has to work, and what a document looks like.
-pub const RULES: &str = include_str!("agent_rules.md");
+pub use emotion_library::skills::RULES;
 
 /// How often an agent is asked to fix a document that cannot be used.
 const FIXES: u32 = 2;
@@ -166,11 +166,22 @@ impl Studio {
         }
     }
 
+    pub(crate) fn prepare_skills(&self, agent: Agent) {
+        if let Err(error) = self
+            .projects
+            .library()
+            .prepare_skills(&self.projects.open, agent == Agent::Claude)
+        {
+            tracing::warn!(%error, "project skill links unavailable, using built-in studio commands");
+        }
+    }
+
     pub fn choose_agent(&mut self, agent: Agent) {
         if self.chat.choice.agent != agent {
             self.give_back_queue();
         }
         self.chat.choice.agent = agent;
+        self.prepare_skills(agent);
         self.chat.check_selected_agent();
         self.remember_choice();
     }
@@ -287,6 +298,7 @@ impl Studio {
         before: Arc<Project>,
         fixes: u32,
     ) {
+        self.prepare_skills(agent);
         let folder = self.projects.library().folder(&self.projects.open);
         // Agents compare the paths of files with that of their folder.
         let folder = folder.canonicalize().unwrap_or(folder);

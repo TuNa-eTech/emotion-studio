@@ -202,6 +202,7 @@ impl Studio {
             studio.bench = Some(Bench::default());
         }
         studio.chat.show(studio.read_chats());
+        studio.prepare_skills(studio.chat.choice.agent);
         studio.load_review_draft();
         studio
             .pictures
@@ -760,6 +761,7 @@ impl Studio {
         self.canvas.leave();
         self.history = History::new(project);
         self.chat.show(self.read_chats());
+        self.prepare_skills(self.chat.choice.agent);
         self.review.ready = None;
         self.review.focus = false;
         self.review.photos.cache.clear();

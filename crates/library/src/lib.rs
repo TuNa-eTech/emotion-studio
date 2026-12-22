@@ -2,6 +2,8 @@
 //!
 //! ```text
 //! project-1766195000000/
+//!   AGENTS.md     editing rules shared by the library
+//!   .agents/      links to bundled video editing skills
 //!   project.json   the document
 //!   assets/        media the project uses
 //!   .cache/        anything that can be made again, such as the thumbnail
@@ -20,6 +22,7 @@ use sha2::{Digest, Sha256};
 
 mod index;
 mod review;
+pub mod skills;
 pub use index::{LibraryIndex, LibraryItem};
 
 pub use review::{Problem, keep_before, review};
@@ -159,6 +162,10 @@ impl Library {
         for part in [ASSETS, CACHE] {
             let path = self.folder(&id).join(part);
             fs::create_dir_all(&path).map_err(at(&path))?;
+        }
+        // Missing link support should never prevent creating or importing a video.
+        if let Err(e) = self.prepare_skills(&id, false) {
+            eprintln!("Could not link project skills for {id}: {e}");
         }
         Ok(id)
     }
@@ -394,7 +401,10 @@ mod tests {
             .map(|f| f.unwrap().file_name().into_string().unwrap())
             .collect();
         files.sort();
-        assert_eq!(files, [".cache", "assets", "project.json"]);
+        assert_eq!(
+            files,
+            [".agents", ".cache", "AGENTS.md", "assets", "project.json"]
+        );
     }
 
     #[test]
