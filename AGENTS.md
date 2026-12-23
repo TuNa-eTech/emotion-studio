@@ -42,6 +42,8 @@ For UI reference, see `.reference-source/`.
 
 ## UI and rendering
 
+- Use `rune-kit` components and the app's existing styles by default. Build a
+  custom control only when the kit cannot support the required interaction.
 - Keep Rune in `crates/app`. Update its revision and toolchain together with
   `cargo xtask bump-rune <rev>`. Use Cargo aliases for shortcuts and `xtask`
   for multi-step commands.
