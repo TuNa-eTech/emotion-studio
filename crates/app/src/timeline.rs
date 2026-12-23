@@ -375,6 +375,11 @@ impl Timeline {
         }
     }
 
+    /// Scrolls to the first row, where new tracks come.
+    pub fn show_top(&self) {
+        self.look(|c| c.top = 0.0);
+    }
+
     /// Scrolls up or down to the track of the selected clip that is lowest.
     pub fn show_selected(&self, project: &Project) {
         let rows = project.tracks.len();
@@ -853,6 +858,25 @@ mod tests {
                 from: 0,
             },
         }
+    }
+
+    #[test]
+    fn a_new_track_is_the_first_row_and_scrolled_to() {
+        let (timeline, mut project) = demo();
+        timeline.measure([0.0; 2], [400.0, 84.0], &project);
+        timeline.pan(0.0, -1000.0);
+        assert!(timeline.camera().top > 0.0);
+        let track = emotion_project::Track {
+            id: "new".into(),
+            ..Default::default()
+        };
+        let at = usize::MAX;
+        project
+            .apply(emotion_project::Edit::AddTrack { track, at })
+            .unwrap();
+        timeline.show_top();
+        let index = timeline.track_at(1.0, &project).unwrap();
+        assert_eq!(project.tracks[index].id, "new");
     }
 
     #[test]

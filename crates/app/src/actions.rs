@@ -267,6 +267,7 @@ impl Studio {
                 at: usize::MAX,
             }],
         );
+        self.timeline.show_top();
     }
 
     pub fn remove_track(&mut self, id: &str) {

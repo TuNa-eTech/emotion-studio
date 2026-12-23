@@ -33,8 +33,8 @@ pub enum Spot {
 
 impl Project {
     /// Finds a place for a picture, a video or a sound over some frames: the lowest track with
-    /// nothing but its kind and nothing in the way. Else pictures get a new track right over the
-    /// other pictures, so that titles stay readable, and sounds one at the bottom.
+    /// nothing but its kind and nothing in the way. Else it gets a new track at the top, where it
+    /// is easy to find. Only pictures stay under the titles above them, which they would cover.
     pub fn spot(&self, content: &Content, frames: Range<u32>) -> Spot {
         let drawn = content.is_drawn();
         let alike = |c: &Clip| c.content.asset().is_some() && c.content.is_drawn() == drawn;
@@ -51,15 +51,16 @@ impl Project {
                     .tracks
                     .iter()
                     .rposition(|t| self.on_track(&t.id).any(alike));
-                // Sounds stay below.
-                let sounds = |t: &crate::Track| {
-                    self.on_track(&t.id).next().is_some()
-                        && self.on_track(&t.id).all(|c| !c.content.is_drawn())
+                let over = last.map_or(0, |index| index + 1);
+                // Titles and shapes stay in front.
+                let titles = |t: &crate::Track| {
+                    self.on_track(&t.id)
+                        .any(|c| c.content.is_drawn() && !alike(c))
                 };
-                let first = || self.tracks.iter().take_while(|t| sounds(t)).count();
-                Spot::New(last.map_or_else(first, |index| index + 1))
+                let above = self.tracks[over..].iter().position(titles);
+                Spot::New(above.map_or(self.tracks.len(), |index| over + index))
             }
-            None => Spot::New(0),
+            None => Spot::New(self.tracks.len()),
         }
     }
 
@@ -574,13 +575,16 @@ mod tests {
         let mut p = project(&[("title", "a", 0, 50), ("other", "b", 0, 50)]);
         p.assets = with_video().assets;
         assert_eq!(p.spot(&video, 0..10), Spot::New(0));
-        assert_eq!(p.spot(&sound, 0..10), Spot::New(0));
+        assert_eq!(p.spot(&sound, 0..10), Spot::New(2));
         p.clips[0].content = sound.clone();
-        assert_eq!(p.spot(&sound, 40..60), Spot::New(0));
+        assert_eq!(p.spot(&sound, 40..60), Spot::New(2));
         assert_eq!(p.spot(&sound, 50..60), Spot::On("a".into()));
         assert_eq!(p.spot(&video, 50..60), Spot::New(1));
         p.clips[0].content = video.clone();
         assert_eq!(p.spot(&video, 40..60), Spot::New(1));
+        // With only a sound above the pictures, nothing gets covered at the top.
+        p.clips[1].content = sound;
+        assert_eq!(p.spot(&video, 40..60), Spot::New(2));
     }
 
     #[test]
