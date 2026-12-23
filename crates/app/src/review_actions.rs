@@ -11,6 +11,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 impl Studio {
     pub fn load_review_draft(&mut self) {
         self.refresh_editor_dna();
+        self.refresh_brand_project();
         self.chat.local.reset();
         self.chat.unlisted = None;
         self.review.reset();

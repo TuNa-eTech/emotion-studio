@@ -21,10 +21,11 @@ pub enum Section {
     Preview,
     Notes,
     Dna,
+    Brands,
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Media,
         Scenes,
         Inspirations,
@@ -35,11 +36,13 @@ impl Section {
         Preview,
         Notes,
         Dna,
+        Brands,
     ];
     pub fn title(self) -> &'static str {
         match self {
             Media => "Media",
-            Scenes => "Scenes & brand kit",
+            Scenes => "Scenes",
+            Brands => "Brand kits",
             Inspirations => "Inspirations",
             Captions => "Captions",
             Voices => "Voices",
@@ -239,6 +242,15 @@ impl Studio {
                 preset.group,
                 "Preset",
                 Action::Preset(preset.id.into()),
+            );
+        }
+        for kit in &self.brand.published {
+            add(
+                Brands,
+                &kit.name,
+                &format!("Brand kit · v{} · {}", kit.revision, kit.tags),
+                "Review",
+                Action::Brand(kit.pin()),
             );
         }
         for dna in self

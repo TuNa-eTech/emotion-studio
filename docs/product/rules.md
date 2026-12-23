@@ -22,6 +22,12 @@ for the applicable crates. Add a failing example before changing an established 
 | AI-02 | Place a generated sound once. Undo restores the timeline and retains usage. Dependent cues use actual duration. | [Provider simulator](../../crates/app/src/ai/simulator.rs) |
 | AI-03 | Missing credentials block transport. An unreadable replacement catalog preserves the old key. | `offline_and_missing_secrets_never_reach_transport`, `invalid_key_and_empty_or_unreadable_catalog_block_replacement` |
 | SET-01 | Retrying a model download preserves a concurrent manual choice. Reuse verified models offline. | `completion_after_retry_preserves_concurrent_manual_selection`, `atomic_install_and_offline_reuse` |
+| BRAND-01 | Use the saved kit revision for a project. Keep project exceptions local to the reviewed clip and change. | `pins_are_independent_of_the_live_draft_and_other_projects`, `keep_exception_survives_reopen_but_not_reused_clip_id_or_updated_target`, Rune `brand-exception` |
+| BRAND-02 | Change only confirmed fields and targets. Preview and apply the same group, with one undo. | `same_logo_outside_the_selection_or_target_track_never_moves`, `brand_frame_and_decoded_mp4_show_the_logo_only_in_range`, Rune `brand-preview`, `brand-audit`, `brand-undo` |
+| BRAND-03 | Text-only kit suggestions require separate review. Omit historical content outside the approved draft and scope. | `scoped_history_does_not_leak_into_a_later_turn`, `editing_a_draft_invalidates_prior_chat_context`, Rune `brand-proposal` |
+| BRAND-04 | Restoring a kit preserves pins. Updating a variant requires a reviewed draft and preserves local changes. | `trash_blocks_stale_writes_and_restores_exact_pins`, Rune `brand-recovery`, `brand-variant`, `brand-update` |
+| BRAND-05 | Review scoped samples before sending. Packages contain only saved assets and content. Logo-only edits cannot change fonts. | Rune `brand-sources`, `packages_only_share_the_published_content_and_verify_assets_before_import`, `packages_cannot_smuggle_text_attributes_into_logo_only_reviews` |
+| BRAND-06 | Check glyph coverage before applying a project-local font. Report spelling differences without changing text. | `brand_font_multiscript_coverage_preview_mp4_and_recovery`, `protected_spelling_is_a_scoped_note_even_without_style_changes` |
 | UI-01 | Search retains focus when typing. Chat shortcuts open the matching menu. Narrow layouts keep items reachable. | [Rune scenarios](../../tests/ui/README.md) |
 
 For changes to approvals also exercise Allow once, switching agents and revoking

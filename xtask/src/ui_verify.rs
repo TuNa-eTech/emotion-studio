@@ -142,6 +142,189 @@ const CASES: &[(&str, &[&str])] = &[
             "creative-dna",
         ],
     ),
+    (
+        "brand-proposal",
+        &[
+            "brand-kits",
+            "brand-start-chat",
+            "brand-message",
+            "type:Suggest coffee captions",
+            "brand-send",
+            "brand-allow",
+            "wait-proposal",
+            "brand-change-1",
+            "brand-use-proposal",
+            "brand-back",
+            "brand-publish",
+            "brand-use",
+            "brand-project",
+            "brand-review",
+            "brand-apply",
+            "forward",
+            "forward",
+        ],
+    ),
+    (
+        "brand-audit",
+        &[
+            "start-@",
+            "type:May Coffee",
+            "key:Enter",
+            "brand-project",
+            "brand-pin",
+            "brand-review",
+            "brand-apply",
+            "brand-kits",
+            "brand-check-default",
+            "brand-project",
+            "brand-check",
+        ],
+    ),
+    (
+        "brand-exception",
+        &[
+            "start-@",
+            "type:May Coffee",
+            "key:Enter",
+            "brand-project",
+            "brand-check",
+            "brand-keep-0",
+            "brand-back",
+            "brand-review",
+        ],
+    ),
+    (
+        "brand-command-menu",
+        &[
+            "brand-kits",
+            "brand-open-may",
+            "brand-chat",
+            "brand-commands",
+            "menu:/history",
+            "brand-send",
+        ],
+    ),
+    (
+        "brand-remove",
+        &[
+            "brand-kits",
+            "brand-open-may",
+            "brand-remove-0",
+            "brand-remove-cancel",
+            "brand-remove-0",
+            "brand-confirm-remove",
+        ],
+    ),
+    (
+        "brand-form",
+        &[
+            "brand-kits",
+            "brand-open-may",
+            "brand-edit-0",
+            "brand-field-10",
+            "type:BrandName",
+        ],
+    ),
+    (
+        "brand-update",
+        &[
+            "brand-kits",
+            "brand-open-child",
+            "brand-sync",
+            "brand-conflict-0",
+            "brand-update",
+            "brand-chat",
+            "brand-message",
+            "type:/publish",
+            "brand-send",
+            "brand-confirm-publish",
+            "brand-back",
+        ],
+    ),
+    (
+        "brand-sources",
+        &[
+            "brand-kits",
+            "brand-open-may",
+            "brand-chat",
+            "brand-message",
+            "type:/sources",
+            "brand-send",
+            "brand-source-url",
+            "type:https://example.com",
+        ],
+    ),
+    (
+        "brand-recovery",
+        &[
+            "start-/",
+            "type:brand",
+            "key:Enter",
+            "brand-open-may",
+            "brand-chat",
+            "brand-message",
+            "type:/delete",
+            "brand-send",
+            "brand-confirm-delete",
+            "brand-trash",
+            "brand-restore-0",
+            "brand-history",
+            "brand-compare-1",
+        ],
+    ),
+    (
+        "brand-variant",
+        &[
+            "brand-kits",
+            "brand-open-may",
+            "brand-variant",
+            "brand-fork",
+            "brand-sync",
+        ],
+    ),
+    (
+        "brand-author",
+        &[
+            "brand-kits",
+            "new-kit",
+            "brand-field-0",
+            "type:Mây",
+            "brand-save",
+            "brand-add",
+            "brand-field-0",
+            "type:Caption",
+            "brand-field-3",
+            "type:#00eefa",
+            "brand-field-4",
+            "type:5",
+            "brand-save",
+            "brand-publish",
+            "brand-use",
+        ],
+    ),
+    (
+        "brand-preview",
+        &[
+            "start-@",
+            "type:May Coffee",
+            "key:Enter",
+            "brand-project",
+            "brand-review",
+            "brand-preview",
+        ],
+    ),
+    (
+        "brand-undo",
+        &[
+            "start-@",
+            "type:May Coffee",
+            "key:Enter",
+            "brand-project",
+            "brand-review",
+            "brand-apply",
+            "timeline-undo",
+        ],
+    ),
     ("workflow", &["start-/"]),
     ("catalog", &["segment2"]),
     ("focus", &["focus-preview"]),
@@ -259,6 +442,51 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     ) {
         seed_styles(home.path(), name == "dna-variants")?;
     }
+    if matches!(
+        name,
+        "brand-audit"
+            | "brand-undo"
+            | "brand-preview"
+            | "brand-exception"
+            | "brand-command-menu"
+            | "brand-remove"
+            | "brand-form"
+            | "brand-update"
+            | "brand-sources"
+            | "brand-recovery"
+            | "brand-variant"
+    ) {
+        let path = home.path().join("projects/.brand-kits/may");
+        let kit = json!({"format":1,"kit":{
+            "id":"may","name":"Mây Coffee","revision":1,"draft":1,
+            "items":[{"id":"sunset","name":"Sunset","group":"Coffee","role":"Caption",
+                      "color":"#FDE123","size":0.055,"position":[0.2,0.2]}]
+        }});
+        fs::create_dir_all(&path)?;
+        for file in ["head.json", "v1.json"] {
+            fs::write(path.join(file), serde_json::to_vec(&kit)?)?;
+        }
+        if name == "brand-update" {
+            let mut parent = kit.clone();
+            parent["kit"]["revision"] = 2.into();
+            parent["kit"]["draft"] = 2.into();
+            parent["kit"]["items"][0]["color"] = "#336699".into();
+            for file in ["head.json", "v2.json"] {
+                fs::write(path.join(file), serde_json::to_vec(&parent)?)?;
+            }
+            let mut child = kit;
+            let k = &mut child["kit"];
+            k["id"] = "child".into();
+            k["name"] = "Local".into();
+            k["base"] = json!({"id":"may","revision":1});
+            k["revision"] = 0.into();
+            k["items"][0]["color"] = "#abcdef".into();
+            k["items"][0]["role"] = "Vietnam".into();
+            let dir = path.with_file_name("child");
+            fs::create_dir_all(&dir)?;
+            fs::write(dir.join("head.json"), serde_json::to_vec(&child)?)?;
+        }
+    }
     let mut extra = 0.0;
     let events: Vec<_> = steps
         .iter()
@@ -286,7 +514,21 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         .collect();
     let (w, h) = if matches!(
         name,
-        "dna-style" | "dna-author" | "dna-sources" | "dna-proposal" | "dna-variants"
+        "dna-style"
+            | "dna-author"
+            | "dna-sources"
+            | "dna-proposal"
+            | "dna-variants"
+            | "brand-preview"
+            | "brand-author"
+            | "brand-command-menu"
+            | "brand-remove"
+            | "brand-form"
+            | "brand-update"
+            | "brand-sources"
+            | "brand-recovery"
+            | "brand-variant"
+            | "brand-exception"
     ) {
         (860, 560)
     } else if matches!(name, "narrow" | "scroll") {
@@ -306,7 +548,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
-    if matches!(name, "dna-agent" | "dna-proposal") {
+    if matches!(name, "dna-agent" | "dna-proposal" | "brand-proposal") {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -314,10 +556,10 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             fs::create_dir(&agents)?;
             let stub = agents.join("claude");
             fs::copy(
-                if name == "dna-proposal" {
-                    "tests/ui/dna-chat.sh"
-                } else {
-                    "tests/ui/dna-agent.sh"
+                match name {
+                    "brand-proposal" => "tests/ui/brand-chat.sh",
+                    "dna-proposal" => "tests/ui/dna-chat.sh",
+                    _ => "tests/ui/dna-agent.sh",
                 },
                 &stub,
             )?;
@@ -329,7 +571,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 .env("EMOTION_STUDIO_AGENTS", agents);
         }
         #[cfg(not(unix))]
-        bail!("The offline DNA agent fixture needs a POSIX shell");
+        bail!("The offline agent fixture needs a POSIX shell");
     }
     let mut child = command
         .env("HOME", home.path())
@@ -420,6 +662,149 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             rect("blank")?;
             rect("home-dna")?;
             ensure!(focused("What to make", ""));
+        }
+        "brand-command-menu" => {
+            rect("brand-compare-1")?;
+            rect("brand-version-1")?;
+        }
+        "brand-remove" => {
+            ensure!(find("brand-edit-0").is_none());
+            rect("brand-add")?;
+            rect("brand-use")?;
+            let dir = home.path().join("projects/.brand-kits/may");
+            let load = |file: &str| -> Result<Value> {
+                Ok(serde_json::from_slice(&fs::read(dir.join(file))?)?)
+            };
+            ensure!(load("head.json")?["kit"]["items"] == json!([]));
+            ensure!(load("v1.json")?["kit"]["items"][0]["id"] == "sunset");
+        }
+        "brand-form" => {
+            rect("brand-save")?;
+            ensure!(focused("Protected spelling", "BrandName"));
+            for group in [&[0, 1, 2][..], &[3, 4, 5, 6], &[7, 8], &[10]] {
+                let mut end = 0.;
+                for i in group {
+                    let [x, _, width, _] = rect(&format!("brand-field-{i}"))?;
+                    ensure!(x >= end, "overlapping field {i}");
+                    end = x + width;
+                }
+            }
+        }
+        "brand-update" => {
+            ensure!(nodes.iter().any(|n| {
+                n["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("#336699") && s.contains("Vietnam"))
+            }));
+            ensure!(nodes.iter().any(|n| n["text"] == "Variant from v2"));
+            rect("brand-use")?;
+        }
+        "brand-sources" => {
+            rect("brand-source-video")?;
+            rect("brand-source-pdf")?;
+            rect("brand-source-fetch")?;
+            ensure!(focused("Public website", "https://example.com"));
+        }
+        "brand-recovery" => {
+            rect("brand-revert")?;
+            ensure!(nodes.iter().any(|e| e["text"] == "0 item changes"));
+        }
+        "brand-variant" => {
+            ensure!(nodes.iter().any(|e| e["text"] == "Already up to date."));
+        }
+        "brand-author" => {
+            rect("brand-check")?;
+            rect("brand-pin")?;
+            for value in ["Mây", "Caption", "v1"] {
+                ensure!(nodes.iter().any(|e| e["text"] == value), "missing {value}");
+            }
+        }
+        "brand-exception" => {
+            ensure!(find("brand-row-0").is_some_and(|n| n["disabled"] == true));
+            ensure!(nodes.iter().any(|n| n["text"] == "1 / 2 selected"));
+            rect("brand-keep-0")?;
+        }
+        "brand-preview" => {
+            for key in ["brand-preview", "brand-apply"] {
+                rect(key)?;
+            }
+            for title in ["Before", "After"] {
+                ensure!(
+                    nodes.iter().any(|n| n["text"] == title),
+                    "missing {title} frame"
+                );
+            }
+        }
+        "brand-proposal" | "brand-audit" | "brand-undo" => {
+            let projects = home.path().join("projects");
+            let saved = fs::read_dir(&projects)?
+                .flatten()
+                .map(|entry| entry.path().join("project.json"))
+                .find(|file| file.is_file())
+                .context("missing Demo project")?;
+            let project: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let clips = project["clips"].as_array().context("missing clips")?;
+            for (id, fill, size, y, start, text) in [
+                ("title", "#ffffff", 150., 520, 15, "Emotion Studio"),
+                ("subtitle", "#e0e7ff", 96., 560, 160, "Rune + fframes"),
+            ] {
+                let clip = clips
+                    .iter()
+                    .find(|c| c["id"] == id)
+                    .context("missing text clip")?;
+                let content = &clip["content"]["Text"];
+                let undone = name == "brand-undo";
+                let expected_size = if undone { size } else { 59.4 };
+                ensure!(
+                    content["fill"] == if undone { fill } else { "#fde123" }
+                        && content["size"]
+                            .as_f64()
+                            .is_some_and(|s| (s - expected_size).abs() < 0.001)
+                        && content["x"].as_f64() == Some(960.)
+                        && content["y"].as_f64() == Some(f64::from(y))
+                        && content["text"] == text
+                        && clip["start"] == start
+                        && clip["duration"] == 130,
+                    "{id} unexpectedly saved as {clip}"
+                );
+            }
+            if name == "brand-proposal" {
+                let saved = fs::read_dir(projects.join(".brand-kits"))?
+                    .flatten()
+                    .map(|entry| entry.path().join("v1.json"))
+                    .find(|file| file.is_file())
+                    .context("missing published kit")?;
+                let kit: Value = serde_json::from_slice(&fs::read(saved)?)?;
+                let items = kit["kit"]["items"].as_array().context("missing items")?;
+                ensure!(
+                    items.len() == 1
+                        && items[0]["name"] == "Sunset"
+                        && items[0]["group"] == "Coffee"
+                );
+                let cwd = fs::read_to_string(home.path().join("brand-cwd"))?;
+                ensure!(cwd.lines().count() == 1 && !Path::new(cwd.trim()).exists());
+                let request = fs::read_to_string(home.path().join("brand-request"))?;
+                ensure!(!request.contains("Rune + fframes") && !request.contains("project.json"));
+                rect("timeline-undo")?;
+            } else if name == "brand-audit" {
+                let pins: Value =
+                    serde_json::from_slice(&fs::read(projects.join(".brand-kits/pins.json"))?)?;
+                ensure!(
+                    pins.as_object().is_some_and(|m| m
+                        .values()
+                        .any(|p| p == &json!({"id":"may","revision":1})))
+                );
+                ensure!(find("brand-apply").is_some_and(|n| n["disabled"] == true));
+                ensure!(
+                    nodes
+                        .iter()
+                        .any(|e| e["text"] == "Text clips matching the selected fields: 2"),
+                    "audit did not confirm both clips"
+                );
+            } else {
+                ensure!(find("timeline-redo").is_some_and(|n| n["focusable"] == true));
+                ensure!(find("timeline-undo").is_some_and(|n| n["disabled"] == true));
+            }
         }
         "dna-agent" => {
             let read = |file: &str| -> Result<Value> {

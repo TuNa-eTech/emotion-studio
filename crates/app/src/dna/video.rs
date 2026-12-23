@@ -31,8 +31,8 @@ pub enum Measure {
     Palette,
     Both,
 }
-const FRAME: usize = 32 * 18 * 3;
-const FPS: usize = 4;
+pub(crate) const FRAME: usize = 32 * 18 * 3;
+pub(crate) const FPS: usize = 4;
 const MAX_SECONDS: usize = 300;
 
 fn measurements(data: &[u8], label: &str, mode: Measure) -> Vec<Rule> {
@@ -105,6 +105,15 @@ fn sample(
     mode: Measure,
     cancelled: &AtomicBool,
 ) -> Result<Vec<Rule>, String> {
+    let (data, label) = sample_frames(bin, path, cancelled)?;
+    Ok(measurements(&data, &label, mode))
+}
+
+pub(crate) fn sample_frames(
+    bin: &Path,
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Result<(Vec<u8>, String), String> {
     let path = path
         .canonicalize()
         .map_err(|_| "Reference file is missing.")?;
@@ -179,7 +188,7 @@ fn sample(
         path.file_name().unwrap_or_default().to_string_lossy(),
         &digest[..8]
     );
-    Ok(measurements(&data, &label, mode))
+    Ok((data, label))
 }
 impl Studio {
     pub fn choose_dna_video(&mut self, tx: &mut Tx, mode: Measure) {

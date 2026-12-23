@@ -11,6 +11,8 @@ workspace = true
 emotion-project.workspace = true
 fframes.workspace = true
 image.workspace = true
+sha2.workspace = true
+ttf-parser = "0.25.1"
 
 # Only macOS is wired up so far. Other systems need the `vulkan` feature and `SkiaVulkanCtx`.
 [target.'cfg(target_os = "macos")'.dependencies]

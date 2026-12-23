@@ -84,7 +84,6 @@ pub struct Pages {
     pub news: bool,
     pub finder: Finder,
     // Typed on pages that do nothing with it yet.
-    pub site: TextEdit,
     pub link: TextEdit,
     pub saved: bool,
     pub performance: bool,
@@ -103,7 +102,6 @@ impl Default for Pages {
             over: None,
             news: false,
             finder: Finder::default(),
-            site: TextEdit::default(),
             link: TextEdit::default(),
             saved: false,
             performance: false,

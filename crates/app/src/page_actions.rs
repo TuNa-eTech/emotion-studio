@@ -19,6 +19,9 @@ pub enum Command {
     New,
     FindProjects,
     SaveDna,
+    SaveBrand,
+    ApplyBrand,
+    CheckBrand,
     Reveal,
     Export,
     ToggleSidebar,
@@ -41,6 +44,9 @@ impl Command {
             Self::Open(_) => "Open project",
             Self::New => "New project",
             Self::FindProjects => "Import projects from a folder…",
+            Self::SaveBrand => "Save to brand kit",
+            Self::ApplyBrand => "Apply brand",
+            Self::CheckBrand => "Check brand",
             Self::SaveDna => "Save as Creative DNA",
             Self::Reveal => "Show project in Finder",
             Self::Export => "Export video",
@@ -81,12 +87,16 @@ impl Studio {
             self.settings.disk.cancel();
         }
         self.dna.confirm = None;
+        if self.pages.now == Page::BrandKits && page != Page::BrandKits {
+            self.brand_leave();
+        }
         self.pages.now = page;
         self.pages.peek = None;
         match page {
             Page::Editor => self.pages.news = false,
             Page::Home => self.pages.idea.focused = true,
             Page::CreativeDna => self.refresh_dna(),
+            Page::BrandKits => self.refresh_brands(),
             _ => {}
         }
     }
@@ -101,6 +111,17 @@ impl Studio {
 
     /// Keys that work on every page. `None` leaves the key to the editor.
     pub fn page_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        if self.pages.now == Page::BrandKits && self.pages.palette.is_none() {
+            if self.brand.show_chat
+                && let Some(result) = self.brand_chat_key(event, tx)
+            {
+                return Some(result);
+            }
+            if event.key == Key::Escape {
+                self.brand_back();
+                return Some(true);
+            }
+        }
         if self.pages.now == Page::CreativeDna
             && self.pages.palette.is_none()
             && self.dna_key(event, tx)
@@ -176,6 +197,9 @@ impl Studio {
         let actions = pick(vec![
             Command::New,
             Command::FindProjects,
+            Command::SaveBrand,
+            Command::ApplyBrand,
+            Command::CheckBrand,
             Command::SaveDna,
             Command::Reveal,
             Command::Export,
@@ -226,6 +250,9 @@ impl Studio {
             Command::Open(id) => self.visit(&id),
             Command::New => self.new_project(),
             Command::SaveDna => self.dna_from_project(),
+            Command::SaveBrand => self.brand_capture_start(),
+            Command::ApplyBrand => self.brand_use_default(false),
+            Command::CheckBrand => self.brand_use_default(true),
             Command::FindProjects => self.choose_folder(tx),
             Command::Reveal => self.reveal_project(&self.projects.open.clone(), tx),
             Command::Export => {

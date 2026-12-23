@@ -84,7 +84,7 @@ pub fn timeline_pictures(
 
     let scale = f64::from(height) / f64::from(size.pixels()[1]);
     let mut sources = Sources::new(files);
-    let media = sources.load_pictures(&project).provider(&project);
+    let media = sources.load_pictures(&project)?.provider(&project);
     let options = RenderOptions {
         media: Some(&media),
         override_fps: Some(project.fps as usize),

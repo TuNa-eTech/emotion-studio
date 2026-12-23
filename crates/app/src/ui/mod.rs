@@ -1,5 +1,6 @@
 //! The window: a header over five zones. Each zone has its own file; this one places them.
 
+pub(crate) mod brand;
 mod chat;
 mod chat_tools;
 mod composer;
@@ -14,7 +15,7 @@ mod library;
 mod media;
 mod media_tools;
 mod mix;
-mod page;
+pub(crate) mod page;
 mod palette;
 mod picks;
 mod preview;
@@ -92,7 +93,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Projects => Some(library::projects(s, l.content, &k)),
         Page::Import => Some(library::import(s, l.content, &k)),
         Page::Settings => unreachable!(),
-        Page::BrandKits => Some(later::brand_kits(s, l.content, &k)),
+        Page::BrandKits => Some(brand::view(s, l.content, &k)),
         Page::CreativeDna => Some(dna::view(s, l.content, &k)),
         Page::Inspirations => Some(later::inspirations(s, l.content, &k)),
         Page::Publish => Some(later::publish(s, l.content, &k)),

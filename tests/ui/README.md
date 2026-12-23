@@ -1,11 +1,15 @@
 # Rune UI checks
 
-Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The DNA edit and proposal scenarios use private copies of the offline [Editor](dna-agent.sh) and [DNA Chat](dna-chat.sh) CLI stubs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
+Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh) and [Brand Chat](brand-chat.sh) CLI stubs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
 
 Review `out/verification/ui/<case>/` for the Rune script, stderr log, final element tree and screenshot. A failed image comparison also saves a white-on-black difference mask. A scenario that fails before its screenshot may only have a log and script.
 
 | Cases | Assertions |
 | --- | --- |
+| brand-form, brand-command-menu, brand-remove | At 860 × 560, verify grouped fields and focus, pick a local action in Chat, cancel and confirm item removal while preserving the published version. |
+| brand-recovery, brand-variant | At 860 × 560, open /brand, request deletion in kit chat, confirm, restore and compare a version. Create a linked variant and check for updates. |
+| brand-update, brand-sources | Resolve a color conflict, retain a custom role and publish from kit chat. Open /sources and type a URL without fetching. |
+| brand-author, brand-exception | At 860 × 560, enter a custom style and publish it or persist a clip exception and reopen Review. |
 | desktop, narrow | Panel and composer controls fit and do not overlap their neighbours. Sidebar collapses at 1024 × 650. |
 | scroll | Scroll the abilities list on a narrow window. The eighth item must fit inside the popup. |
 | home, search | Opening the page or command palette focuses its input. |
@@ -14,6 +18,9 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | dna-variants | Compare a base and two variants against three saved cases at 860 × 560. Each version matches a different case. |
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
 | dna-agent | Approve an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
+| brand-proposal | Approve a simulated text-only chat request, exclude one suggested style, publish the other and apply it to two text clips without changing position, text or timing. |
+| brand-preview | Find Mây Coffee using `@May Coffee`, review the full project and request before and after frames at 860 × 560. |
+| brand-audit, brand-undo | Pin a version, confirm a second check finds two matches and offers no fixes. Separately verify one undo restores both styles and enables redo. |
 | settings, typing | Settings navigation is reachable. Typing `voice` keeps focus and shows results. |
 | chat, reference, workflow, escape | Start suggestions using the three shortcuts. Escape dismisses abilities while keeping the draft and focus. |
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |

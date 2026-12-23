@@ -1,6 +1,6 @@
 //! Local Creative DNA profiles. Published rules and in-progress changes live
 //! outside project folders. No editor, agent or provider is needed to try rules.
-mod files;
+pub(crate) mod files;
 mod resolve;
 mod store;
 #[cfg(test)]

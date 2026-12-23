@@ -57,6 +57,7 @@ pub struct Studio {
     pub canvas: Canvas,
     pub exporter: Exporter,
     pub media: Media,
+    pub brand: crate::brand::Brand,
     pub dna: crate::dna::Workspace,
     pub dna_chat: crate::dna_chat::Chat,
     pub dna_editor: crate::dna_editor::Editor,
@@ -173,6 +174,7 @@ impl Studio {
             exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
             media,
             downloads: Default::default(),
+            brand: Default::default(),
             dna: Default::default(),
             dna_chat: Default::default(),
             dna_editor: Default::default(),
@@ -294,6 +296,8 @@ impl Studio {
         }
         let mut redraw = self.projects.poll();
         redraw |= self.poll_dna_chat();
+        redraw |= self.poll_brand_chat();
+        redraw |= self.poll_brand_sources();
         redraw |= self.poll_dna(tx);
         if let Some(splash) = &self.splash {
             if let Some(next) = splash.advance(now) {

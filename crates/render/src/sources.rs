@@ -9,8 +9,8 @@ use fframes::media::{ImageData, ImageMetadata, PreloadedAudioData, VideoMedia};
 use fframes::usvgr::PreloadedImageData;
 use fframes::{AudioData, DynamicMediaProvider, RawFontData};
 
-use crate::Error;
 use crate::probe::read_picture;
+use crate::{Error, ProjectFont};
 
 /// Samples per second of everything that is mixed.
 pub const RATE: u32 = 48_000;
@@ -24,6 +24,7 @@ pub(crate) fn light(asset: &str) -> String {
 #[derive(Default)]
 pub(crate) struct Sources {
     files: Arc<Files>,
+    fonts: HashMap<String, ProjectFont>,
     pictures: HashMap<String, ImageData<'static>>,
     sounds: HashMap<String, PreloadedAudioData<'static>>,
 }
@@ -44,9 +45,44 @@ impl Sources {
         self
     }
 
+    fn load_fonts(&mut self, project: &Project) -> Result<(), Error> {
+        let wanted: HashSet<_> = project
+            .clips
+            .iter()
+            .filter_map(|c| match &c.content {
+                emotion_project::Content::Text { font, .. } => font.as_deref(),
+                _ => None,
+            })
+            .collect();
+        self.fonts.retain(|hash, _| wanted.contains(hash.as_str()));
+        for hash in wanted {
+            if !self.fonts.contains_key(hash) {
+                let path = self
+                    .files
+                    .font(hash)
+                    .map_err(|e| Error::Custom(e.to_string()))?;
+                let font = ProjectFont::read(&path, hash).map_err(Error::Custom)?;
+                // fframes resolves by style, not file name. Never silently substitute another face.
+                if self.fonts.values().any(|other| other.face == font.face)
+                    || (font.family() == "Inter"
+                        && font.face.weight == 500
+                        && font.face.style == fframes::FontStyle::Normal
+                        && font.bytes() != include_bytes!("../assets/Inter-Medium.ttf"))
+                {
+                    return Err(Error::Custom(format!(
+                        "Conflicting files for {} at the same style and weight.",
+                        font.family()
+                    )));
+                }
+                self.fonts.insert(hash.into(), font);
+            }
+        }
+        Ok(())
+    }
     /// Reads the pictures of `project` that are new, and forgets those it does not use. Files
     /// that cannot be read are left out.
-    pub fn load_pictures(&mut self, project: &Project) -> &Self {
+    pub fn load_pictures(&mut self, project: &Project) -> Result<&Self, Error> {
+        self.load_fonts(project)?;
         let wanted = used(project, |a| matches!(a.media, Media::Image { .. }));
         let files = &self.files;
         renew(&mut self.pictures, &wanted, |asset| {
@@ -60,7 +96,7 @@ impl Sources {
             let name = asset.id.clone();
             Some(ImageData::new_from_raw_data(Arc::new(data), name, metadata))
         });
-        self
+        Ok(self)
     }
 
     /// Like [`Self::load_pictures`], for what `project` plays.
@@ -80,6 +116,9 @@ impl Sources {
     /// What is loaded, the videos of `project` and the font.
     pub fn provider(&self, project: &Project) -> DynamicMediaProvider<'_> {
         let mut media = fonts();
+        media
+            .fontdata
+            .extend(self.fonts.values().map(|font| font.raw.clone()));
         media.images.clone_from(&self.pictures);
         for (name, sound) in &self.sounds {
             let shared = PreloadedAudioData {
@@ -136,4 +175,9 @@ fn fonts() -> DynamicMediaProvider<'static> {
         file_name: "Inter-Medium.ttf".into(),
         data: Arc::new(font),
     })
+}
+
+/// Preflight face conflicts and tampered files before committing a brand edit.
+pub fn check_fonts(project: &Project, files: &Files) -> Result<(), Error> {
+    Sources::new(&Arc::new(files.clone())).load_fonts(project)
 }

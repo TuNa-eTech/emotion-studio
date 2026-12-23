@@ -23,8 +23,8 @@ pub use history::{Author, History};
 pub use review::ReviewError;
 
 /// The document version this code writes. Raise it when older code would misread the file.
-/// 2 added assets, 3 adds logical media folders.
-pub const VERSION: u32 = 3;
+/// 2 added assets, 3 added logical media folders, 4 adds project-local text fonts.
+pub const VERSION: u32 = 4;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -112,6 +112,9 @@ pub enum Content {
         size: f32,
         fill: String,
         text: String,
+        /// SHA-256 of the verified project-local font. Absent means bundled Inter.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font: Option<String>,
     },
     /// Prints the composition frame, to check that preview and export agree.
     FrameCounter {
@@ -229,6 +232,12 @@ impl Project {
                     clip: clip.id.clone(),
                     track: clip.track.clone(),
                 });
+            }
+            if let Content::Text {
+                font: Some(hash), ..
+            } = &clip.content
+            {
+                Files::font_name(hash)?;
             }
             if let Some(asset) = clip.content.asset().filter(|a| !assets.contains(a)) {
                 return Err(DocumentError::MissingAsset {

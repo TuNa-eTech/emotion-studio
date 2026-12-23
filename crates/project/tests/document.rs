@@ -103,6 +103,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
         || prop::sample::select(vec!["titles", "shapes", "overlay", "nope"]).prop_map(String::from);
     let file = || prop::sample::select(vec!["file-1", "file-2"]).prop_map(String::from);
     let text = |text: String| Content::Text {
+        font: None,
         x: 0.0,
         y: 0.0,
         size: 10.0,
@@ -285,4 +286,26 @@ proptest! {
             prop_assert!(x.is_finite() && y.is_finite());
         }
     }
+}
+
+#[test]
+fn legacy_text_uses_inter_and_font_references_are_digests() {
+    let mut p = Project::demo();
+    p.version = 3;
+    let json = serde_json::to_string(&p).unwrap();
+    assert!(!json.contains("\"font\""));
+    let mut loaded: Project = serde_json::from_str(&json).unwrap();
+    loaded.check().unwrap();
+    let Content::Text { font, .. } = &mut loaded
+        .clips
+        .iter_mut()
+        .find(|c| c.id == "title")
+        .unwrap()
+        .content
+    else {
+        panic!()
+    };
+    assert!(font.is_none());
+    *font = Some("../escape".to_string());
+    assert!(loaded.check().is_err());
 }

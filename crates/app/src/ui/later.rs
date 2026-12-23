@@ -1,12 +1,10 @@
 //! Pages for what the app cannot do yet. They show what will be there; their buttons are off.
 
-use rune::{Color, El, Icon, col, el, icon, row, text};
+use rune::{El, Icon, col, el, icon, row, text};
 use rune_kit::{Kit, SegmentedControl, TextInput};
 
 use super::icons;
-use super::page::{
-    GAP, grid, heading, idle, muted, not_yet, nothing, page, room, small, tile, title,
-};
+use super::page::{GAP, grid, heading, idle, not_yet, nothing, page, room, small, tile, title};
 use crate::calendar::today;
 use crate::pages::Page;
 use crate::studio::Studio;
@@ -27,93 +25,6 @@ fn parts(parts: &[Part], room: f32, k: &Kit) -> El {
             .child(heading(title, k).mt(6.0))
             .child(small(hint, k).wrap())
     })
-}
-
-pub fn brand_kits(s: &Studio, width: f32, k: &Kit) -> El {
-    let site = TextInput::new(&s.pages.site)
-        .label("Your website")
-        .placeholder("yoursite.com")
-        .leading_icon(&icons::GLOBE)
-        .width(Some(300.0))
-        .on_edit(|s: &mut Studio| &mut s.pages.site)
-        .build(k)
-        .key("site");
-    let swatches = [0x4f46e5, 0x0ea5e9, 0x10b981, 0xf59e0b, 0xef4444];
-    let swatches = swatches.map(|color| {
-        el().size(28.0, 28.0)
-            .radius(8.0)
-            .fill(Color::srgb(color))
-            .a11y_hidden()
-    });
-    let start =
-        tile(k)
-            .w_full()
-            .padding(24.0)
-            .gap(14.0)
-            .child(
-                row()
-                    .w_full()
-                    .gap(16.0)
-                    .center_y()
-                    .child(
-                        col()
-                            .grow(1.0)
-                            .min_w(0.0)
-                            .gap(4.0)
-                            .child(heading("Every video in your brand", k))
-                            .child(muted(
-                                "Paste your website. The app finds your colors, fonts and logo.",
-                                k,
-                            )),
-                    )
-                    .child(row().gap(6.0).children(swatches)),
-            )
-            .child(row().gap(8.0).center_y().child(site).child(idle(
-                "Read website",
-                "read-site",
-                k,
-            )))
-            .child(small(
-                "No website? Bring your logo, fonts, colors and files.",
-                k,
-            ));
-    const PARTS: [Part; 6] = [
-        (&icons::LOGO, "Logos", "The main logo and its other forms."),
-        (&icons::BRAND, "Colors", "Each with its name and its job."),
-        (
-            &icons::TEXT,
-            "Text styles",
-            "Fonts for titles, text and captions.",
-        ),
-        (&icons::MUSIC, "Audio", "Stings, music and voices."),
-        (
-            &icons::SCREENSHOT,
-            "Screenshots",
-            "Pictures of your product.",
-        ),
-        (
-            &icons::RULES,
-            "Rules",
-            "What a video must always or never do.",
-        ),
-    ];
-    let inside = col()
-        .w_full()
-        .gap(12.0)
-        .child(heading("What a kit holds", k))
-        .child(parts(&PARTS, room(width), k));
-    page(
-        Page::BrandKits,
-        "Colors, fonts and logos the agent uses in your videos.",
-        vec![idle("New brand kit", "new-kit", k)],
-        vec![
-            not_yet("This page is a design. No kit can be made or used yet.", k),
-            start,
-            inside,
-        ],
-        width,
-        k,
-    )
 }
 
 pub fn inspirations(s: &Studio, width: f32, k: &Kit) -> El {

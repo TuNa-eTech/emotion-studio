@@ -15,7 +15,8 @@ fn section_icon(section: Section) -> &'static Icon {
     use Section::*;
     match section {
         Media => &icons::MEDIA,
-        Scenes => &icons::BRAND,
+        Scenes => &icons::LOGO,
+        Brands => &icons::BRAND,
         Inspirations => &icons::BOOKMARK,
         Captions => &icons::CAPTIONS,
         Voices => &icons::SPEAKER,
@@ -30,6 +31,7 @@ fn hint(section: Section) -> &'static str {
     use Section::*;
     match section {
         Media => "Project & library",
+        Brands => "Saved versions",
         Scenes => "Groups, titles & images",
         Inspirations => "Local Catalog",
         Captions => "Styles & subtitles",
@@ -167,6 +169,7 @@ pub(super) fn show(
         let message = match active {
             Section::Scenes => "No matching titles, images or groups in this project.",
             Section::Projects => "No other matching projects in this library.",
+            Section::Brands => "Save a version in Brand kits first.",
             Section::Dna => "No matching versions. Save a version in Creative DNA to use it here.",
             _ => "No matches. Choose another group or change your search.",
         };

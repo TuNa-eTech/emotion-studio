@@ -253,7 +253,7 @@ Theme đi theo hệ thống. Nút chọn sáng hoặc tối nằm trong Cài đ�
 
 ## Không làm trong plan này
 
-Chia sẻ và đồng bộ cloud, cộng đồng, đăng lên mạng xã hội, tín dụng và gói trả phí, avatar và giọng nói AI, bài học, linh vật. Brand kit và trang đăng video mới có giao diện (giai đoạn 7). Storyboard, phụ đề, keyframe, hiệu ứng và chỉnh màu để sau khi 5 phần chạy ổn.
+Chia sẻ và đồng bộ cloud, cộng đồng, đăng lên mạng xã hội, tín dụng và gói trả phí, avatar và giọng nói AI, bài học, linh vật. Trang đăng video mới có giao diện (giai đoạn 7). Storyboard, phụ đề, keyframe, hiệu ứng và chỉnh màu để sau khi 5 phần chạy ổn.
 
 ## Giai đoạn 7: Sidebar đầy đủ và các trang (phần giao diện đã xong)
 
@@ -265,9 +265,9 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 - Menu dự án: đổi tên, nhân đôi, hoàn tác lần sửa cuối của agent, ghim, lưu trữ, chuyển thư mục, hiện trong Finder, chép đường dẫn, bỏ vào Thùng rác.
 - Home (mô tả video rồi giao cho agent), All projects, Import projects, Settings, bảng lệnh ⌘K. Phím ⌘N, ⌘O, ⌘, và ⇧⌘S.
 
-**Mới có giao diện**, nút tắt và có dòng "Not available yet": Brand kits, Inspirations, Publish (lịch tháng và số liệu), đăng nhập và mời người vào workspace.
+**Mới có giao diện**, nút tắt và có dòng "Not available yet": Inspirations, Publish (lịch tháng và số liệu), đăng nhập và mời người vào workspace.
 
-**Còn lại:** Brand kits có thể làm ngay trên máy, dưới dạng file mà agent đọc. Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
+[Brand kits và Chat](specs/brand-kits.md) đã có [luồng lưu, áp dụng và kiểm tra tại máy](../README.md#brand-kits). Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
 
 Creative DNA đã có [quy trình tạo bằng Chat, duyệt phiên bản và dùng lại trong dự án](../README.md#creative-dna). Xem [thiết kế và phạm vi triển khai](specs/creative-dna.md).
 

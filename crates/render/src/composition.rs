@@ -1,4 +1,5 @@
-use std::collections::HashSet;
+use crate::font::Face;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -49,6 +50,7 @@ pub struct Composition<const W: usize, const H: usize> {
     project: Arc<Project>,
     /// Names of the files there are. What is missing shows as a grey box.
     files: HashSet<String>,
+    fonts: HashMap<String, Face>,
     /// Size of the output against the composition.
     scale: f64,
     /// Draws the light copies of videos where there are some.
@@ -61,6 +63,12 @@ impl<const W: usize, const H: usize> Composition<W, H> {
         Self {
             project,
             files: names.cloned().collect(),
+            fonts: media
+                .fontdata
+                .iter()
+                .skip(1)
+                .filter_map(|f| Some((f.file_name.clone(), Face::read(f)?)))
+                .collect(),
             scale,
             light: AtomicBool::new(false),
         }
@@ -155,7 +163,7 @@ impl<const W: usize, const H: usize> Composition<W, H> {
                 let size = [*x, *y, *width, *height];
                 self.draw_video(clip, asset, size, *from, frame, ctx)
             }
-            _ => draw_shape(clip, index),
+            _ => draw_shape(clip, index, &self.fonts),
         };
         svgr!(
             <g id={format!("{CLIP_ID}{}", clip.id)} transform={Transform::translate(dx, dy)}
@@ -259,7 +267,7 @@ fn missing<'a>([x, y, width, height]: [f32; 4]) -> Svgr<'a> {
     )
 }
 
-fn draw_shape(clip: &Clip, frame: u32) -> Svgr<'_> {
+fn draw_shape<'a>(clip: &'a Clip, frame: u32, fonts: &'a HashMap<String, Face>) -> Svgr<'a> {
     match &clip.content {
         Content::Rect {
             x,
@@ -297,12 +305,23 @@ fn draw_shape(clip: &Clip, frame: u32) -> Svgr<'_> {
             size,
             fill,
             text,
-        } => svgr!(
-            <text x={*x} y={*y} font-family={FONT} font-size={*size} font-weight="500"
-                  fill={fill.as_str()} text-anchor="middle">
-                {text.as_str()}
-            </text>
-        ),
+            font,
+        } => {
+            let face = font.as_ref().and_then(|hash| fonts.get(hash));
+            let family = face.map_or(FONT, |f| f.family.as_str());
+            let weight = face.map_or(500, |f| f.weight);
+            let style = match face.map_or(fframes::FontStyle::Normal, |f| f.style) {
+                fframes::FontStyle::Normal => "normal",
+                fframes::FontStyle::Italic => "italic",
+                fframes::FontStyle::Oblique => "oblique",
+            };
+            svgr!(
+                <text x={*x} y={*y} font-family={family} font-size={*size} font-weight={weight} font-style={style}
+                      fill={fill.as_str()} text-anchor="middle">
+                    {text.as_str()}
+                </text>
+            )
+        }
         Content::FrameCounter { x, y, size, fill } => svgr!(
             <text x={*x} y={*y} font-family={FONT} font-size={*size} font-weight="500"
                   fill={fill.as_str()}>

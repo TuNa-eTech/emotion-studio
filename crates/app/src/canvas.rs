@@ -709,6 +709,7 @@ mod tests {
             clip(
                 "text",
                 Content::Text {
+                    font: None,
                     x: 400.0,
                     y: 320.0,
                     size: 50.0,

@@ -207,6 +207,7 @@ mod tests {
     #[test]
     fn stretched_text_keeps_its_proportions() {
         let mut text = Content::Text {
+            font: None,
             x: 960.0,
             y: 520.0,
             size: 100.0,

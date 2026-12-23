@@ -689,13 +689,16 @@ dependencies = [
 name = "emotion-library"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "emotion-project",
  "objc2-foundation",
+ "png 0.18.1",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror",
+ "ttf-parser",
  "unicode-normalization",
 ]
 
@@ -719,6 +722,8 @@ dependencies = [
  "fframes_skia_renderer",
  "image",
  "serde_json",
+ "sha2",
+ "ttf-parser",
 ]
 
 [[package]]

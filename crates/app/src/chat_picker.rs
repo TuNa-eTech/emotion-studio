@@ -18,6 +18,7 @@ pub use sections::Section;
 #[derive(Clone)]
 pub enum Action {
     Upload,
+    Brand(emotion_library::brand::Pin),
     Dna(emotion_library::dna::Pin),
     Review(crate::review::Mode),
     CaptionStyle(i32),
@@ -55,7 +56,7 @@ pub struct Menu {
     pub counts: [usize; Section::ALL.len()],
     pub tabs_available: [bool; Section::ALL.len()],
 }
-fn normalized(text: &str) -> String {
+pub(crate) fn normalized(text: &str) -> String {
     text.nfd()
         .filter(|c| !is_combining_mark(*c))
         .flat_map(char::to_lowercase)
@@ -116,6 +117,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("clear", "Start fresh · keep previous chats", "Chat"),
     ("fork", "Branch this chat · same timeline", "Chat"),
     ("compact", "Shorten context · keep history", "Chat"),
+    (
+        "brand",
+        "Manage brand kits and chat about a draft",
+        "Workflows",
+    ),
     ("tools", "Choose a manual editing step", "Workflows"),
     ("review", "Check project and grab a frame", "Workflows"),
     ("voice-mix", "Lower music and fade in", "Workflows"),
@@ -561,6 +567,10 @@ impl Studio {
         let p = self.history.project();
         let pin = match row.action {
             Action::Page(_) => return,
+            Action::Brand(pin) => {
+                self.brand_use(pin, false);
+                return;
+            }
             Action::Dna(pin) => {
                 self.choose_dna(pin);
                 tx.focus("dna-context", false);
@@ -725,6 +735,10 @@ impl Studio {
             return self.local_error("Stop the current job first.");
         }
         match name {
+            "brand" => {
+                self.go(Page::BrandKits);
+                self.refresh_brand_project();
+            }
             "save" => self.save_workflow(),
             "workflows" => self.chat.local.workflows = true,
             "clear" => self.new_chat(),

@@ -137,7 +137,7 @@ pub fn export_range(
     }
     let project = Arc::new(cut);
     let mut sources = Sources::new(files);
-    sources.load_pictures(&project);
+    sources.load_pictures(&project)?;
     sources.load_sounds(&project);
     let media = sources.provider(&project);
     let format = Output {

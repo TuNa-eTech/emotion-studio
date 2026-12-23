@@ -153,6 +153,24 @@ pub struct Files {
 }
 
 impl Files {
+    fn font_name_checked(hash: &str) -> bool {
+        hash.len() == 64
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    }
+
+    pub(crate) fn font_name(hash: &str) -> Result<String, crate::DocumentError> {
+        if !Self::font_name_checked(hash) {
+            return Err(crate::DocumentError::BadFile(hash.into()));
+        }
+        Ok(format!("brand-{hash}.font"))
+    }
+
+    pub fn font(&self, hash: &str) -> Result<PathBuf, crate::DocumentError> {
+        Ok(self.assets.join(Self::font_name(hash)?))
+    }
+
     pub fn asset(&self, asset: &Asset) -> PathBuf {
         self.assets.join(&asset.file)
     }
