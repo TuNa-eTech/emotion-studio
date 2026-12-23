@@ -116,46 +116,6 @@ pub fn brand_kits(s: &Studio, width: f32, k: &Kit) -> El {
     )
 }
 
-pub fn creative_dna(width: f32, k: &Kit) -> El {
-    const PARTS: [Part; 5] = [
-        (&icons::EYE, "Visual guides", "The look you come back to."),
-        (&icons::BRAND, "Colors", "Palettes that feel like you."),
-        (&icons::TEXT, "Typography", "Typefaces and how they move."),
-        (
-            &icons::DEMO,
-            "Video references",
-            "Videos whose style you like.",
-        ),
-        (
-            &icons::SPARKLE,
-            "Lessons",
-            "What the agent learned from your edits.",
-        ),
-    ];
-    let inside = col()
-        .w_full()
-        .gap(12.0)
-        .child(heading("What it is made of", k))
-        .child(parts(&PARTS, room(width), k));
-    page(
-        Page::CreativeDna,
-        "Your own style, so that every video looks like you made it.",
-        vec![idle("New Creative DNA", "new-dna", k)],
-        vec![
-            not_yet("This page is a design. The agent does not use it yet.", k),
-            nothing(
-                &icons::DNA,
-                "No Creative DNA yet",
-                "Collect what you like, and the agent follows it in new videos.",
-                k,
-            ),
-            inside,
-        ],
-        width,
-        k,
-    )
-}
-
 pub fn inspirations(s: &Studio, width: f32, k: &Kit) -> El {
     const KINDS: [Part; 6] = [
         (&icons::SPARKLE, "Openers", "The first three seconds."),

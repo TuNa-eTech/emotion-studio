@@ -43,7 +43,7 @@ pub fn start(turn: &Turn) -> Start {
 }
 
 #[derive(Default)]
-struct Codex {
+pub(super) struct Codex {
     /// The last complaint, for a turn that fails without saying why.
     error: String,
 }

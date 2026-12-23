@@ -44,7 +44,7 @@ automatic selection. Combine --plan with any one mode to inspect it.
 | `--quick` | Tests for project, library, agent, AI core/runtime and xtask |
 | `--portable` | Quick suite plus Clippy, used on Ubuntu |
 | `--ai` | AI core/runtime, agent and app including offline [provider tests](../crates/app/src/ai/simulator.rs) |
-| `--ui` | App and [16 Rune scenarios](../tests/ui/README.md) |
+| `--ui` | App and [Rune scenarios](../tests/ui/README.md) |
 | `--render` | Project and render including [golden frames, audio and timing](../crates/render/GOLDEN.md) |
 | `--full` | Workspace Clippy, tests and UI scenarios on macOS |
 
@@ -62,6 +62,26 @@ Use only evidence for suites executed this run. Save a render baseline separatel
 before comparison. Local simulations do not establish real provider or CLI behavior.
 Do not retry an ambiguous paid submission. Live downloads and live checks require
 appropriate authorization and a separate environment.
+
+## GitHub Actions
+
+| Event | Verification | Distribution |
+| --- | --- | --- |
+| Branch push, PR to main, merge to main, or manual CI | Linux portable checks only | None |
+| Manual Verify | Full macOS workspace, golden render and Rune tests | None |
+| Manual Release | Linux CI and Verify in parallel | macOS ZIP, DMG and SHA-256 checksums in Actions |
+| Push a `v*` tag | Same as manual Release | Also stage a GitHub Release draft for review |
+
+CI uses Linux to check formatting, architecture, Rune pins, licenses, advisories,
+Clippy and portable tests. It compiles tools and test targets without building the
+desktop app. Docs-only diffs with a known base run formatting and architecture.
+Unknown or empty diffs retain the portable checks. When an open PR to main covers
+a branch SHA, the duplicate push exits after scope detection. A lookup error
+keeps the Linux checks enabled.
+
+Use Verify on the desired ref for native evidence. Release calls both checks
+before packaging. Only the draft job receives write access. See the
+[platform roadmap](cross-platform.md) for native release requirements.
 
 ## Review and completion
 

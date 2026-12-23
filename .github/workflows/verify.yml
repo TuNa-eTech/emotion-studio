@@ -1,0 +1,36 @@
+name: Verify
+
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
+
+jobs:
+  macos-check:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: System libraries for fframes
+        run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: check
+      - name: Workspace, golden video and Rune interactions
+        run: cargo run --locked -p xtask -- verify --full
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: studio-verification
+          path: out/verification/
+          if-no-files-found: error
+          retention-days: 14

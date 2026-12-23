@@ -11,6 +11,7 @@ mod claude;
 mod codex;
 mod find;
 mod run;
+mod writing;
 
 use std::path::PathBuf;
 
@@ -19,6 +20,7 @@ use serde_json::Value;
 
 pub use find::{Missing, Model, Ready, Tools};
 pub use run::Run;
+pub use writing::Writing;
 
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize,

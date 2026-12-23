@@ -50,3 +50,4 @@ id = "io.github.tuna-etech.emotion-studio"
 category = "public.app-category.video"
 min_macos = "13.0"
 formats = ["app-zip", "dmg"]
+resources = ["assets/licenses/webpki-roots.txt:licenses/webpki-roots.txt"]

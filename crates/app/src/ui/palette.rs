@@ -114,7 +114,7 @@ fn entry(s: &Studio, command: &Command, index: usize, marked: bool, k: &Kit) -> 
                 Command::ToggleSidebar => &icons::SIDEBAR,
                 Command::Go(Page::Home) => &icons::HOME,
                 Command::Go(Page::BrandKits) => &icons::BRAND,
-                Command::Go(Page::CreativeDna) => &icons::DNA,
+                Command::SaveDna | Command::Go(Page::CreativeDna) => &icons::DNA,
                 Command::Go(Page::Inspirations) => &icons::BOOKMARK,
                 Command::Go(Page::Publish) => &icons::PUBLISH,
                 Command::Go(Page::Settings) => &icons::SETTINGS,

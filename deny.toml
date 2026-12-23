@@ -32,6 +32,11 @@ private = { ignore = true }
 crate = "ffmpeg-sys-fframes"
 allow = ["WTFPL"]
 
+# ureq's root certificate data. Ship the agreement in the app resources.
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
+
 [bans]
 multiple-versions = "allow"
 wildcards = "deny"

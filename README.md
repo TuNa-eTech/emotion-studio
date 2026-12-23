@@ -26,7 +26,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - **Chat** dùng được khi ngắt mạng. Gõ @ để ghim tài nguyên, # để chọn khả năng của agent và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Creative DNA, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
+Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -70,6 +70,19 @@ Dừng video, dùng `,` và `.` để đi từng khung. Đồng hồ hiển th�
 - Bấm ghim, dấu trên thanh tua hoặc thẻ trong Chat để xem lại. **Notes** liệt kê góp ý theo thời gian và lọc những việc chưa xử lý. Có thể sửa nội dung, đánh dấu đã xử lý, mở lại hoặc xóa. Nút × ở thẻ nháp chỉ gỡ thẻ khỏi tin sắp gửi.
 
 Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Để giữ góp ý trên máy, lưu trong **Notes**. Để nhờ agent xử lý, gửi tin kèm góp ý qua Chat. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
+
+## Creative DNA
+
+Mở **Creative DNA → New Creative DNA** để tạo hồ sơ thủ công, hoặc chọn **Start with chat** khi thư viện còn trống. Trong mỗi hồ sơ, chọn **Chat** để hỏi, chỉnh nhóm hoặc tạo biến thể. Chọn `#` để gợi ý mục tiêu và `@` để chọn các quan sát đã đánh dấu ở **Sources**. Kiểm tra **What will be sent** trước khi cho phép gửi. Chat này dùng Claude hoặc Codex ở chế độ chỉ xử lý văn bản nếu CLI hỗ trợ. Antigravity vẫn dùng được ở Editor. Dịch vụ của CLI có thể nhận văn bản đã duyệt và tính vào hạn mức tài khoản.
+
+1. Chọn **Edit details** để đặt tên và ngôn ngữ video. Tạo nhóm bất kỳ bằng **Add group**, thêm quy tắc với **+ Rule**. Ví dụ quy tắc “Cho thấy độ sánh trên thìa” dùng điều kiện `dish=sauce`. Có thể dùng `aspect=in:9:16,4:5` hoặc `duration=range:10..45` tính bằng giây. Mỗi điều kiện một dòng.
+2. Trong **Try a brief**, nhập mỗi trường hợp trên một dòng, ví dụ `dish=sauce, aspect=9:16`. Xem mục khớp, mục thiếu dữ kiện và xung đột. Lưu các trường hợp để thử lại với biến thể. **Review** cho phép bỏ từng thay đổi trước khi áp dụng vào nháp. Chọn **Save version** để dùng bản đó trong dự án.
+3. Trong **Home** có thể chọn DNA trước khi bấm **Make it**. Trong Chat dự án, gõ `@` tìm DNA, kiểm tra quy tắc và chọn **Use once** hoặc **Use for this project**. Mở lại thẻ để sửa ngoại lệ, bỏ qua một lượt hoặc gỡ ghim. Bản ghim giữ nguyên khi hồ sơ có phiên bản mới.
+4. Dùng `⌘K` → **Save as Creative DNA** để lấy dữ liệu từ vùng đang chọn hoặc toàn dự án. Trong **Sources**, chọn các quan sát cần giữ, bấm **Propose rules** và duyệt. Có thể chọn video trên máy để ước tính nhịp cắt và màu trung bình bằng FFmpeg. App lấy mẫu 4 hình/giây trong tối đa 5 phút đầu mỗi video. Kết quả là gợi ý có mốc nguồn. Các tệp gốc không được tải lên.
+5. **Check against rules** đối chiếu dự án với bản nháp. Các thuộc tính số và màu hỗ trợ kiểm tra gồm `font_size`, `color`, `volume`, `clip_seconds`, `aspect` và `text_lines` (đếm xuống dòng có sẵn). Có thể chọn sửa màu, cỡ chữ và âm lượng trên clip trọn vẹn, chưa khóa. Hoàn tác một lần cho nhóm sửa. Quy tắc cảm xúc và ngữ nghĩa cần người dùng xem lại.
+6. **Turn on suggestions** cho phép ghi nhận các lần chỉnh tay màu, cỡ chữ, âm lượng hoặc tỉ lệ trong dự án ghim DNA đó. Có thể bỏ qua lần sửa tiếp theo, gỡ từng gợi ý hoặc tắt tính năng. Gợi ý chỉ trở thành quy tắc sau khi duyệt. **History** cho phép xem, khôi phục, nhân bản, tách biến thể và cập nhật bản gốc có xem trước.
+
+Hồ sơ, phiên bản, lịch sử Chat và quan sát nằm trong `.creative-dna` của thư viện trên máy. Bản sao hoặc dự án nhập vào không tự nhận ghim. Xóa một DNA không xóa các tin nhắn đã gửi, dữ liệu dịch vụ bên ngoài hoặc thay đổi đã dựng. Xem [kế hoạch và phạm vi kiểm thử](docs/specs/creative-dna.md).
 
 ## Chat
 
@@ -189,7 +202,9 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 
 ## Bản build từ CI
 
-Mỗi lần push, GitHub Actions build bản tối ưu trên macOS và đóng gói bằng `rune bundle`. Tải `.dmg` hoặc `.zip` ở mục **Artifacts** của lần chạy trong tab Actions. Bản này chỉ ký ad-hoc, nên lần đầu mở cần chuột phải > Open, hoặc chạy `xattr -dr com.apple.quarantine "Emotion Studio.app"`.
+Push nhánh và PR chỉ chạy kiểm tra Linux. Để chạy kiểm thử đầy đủ trên macOS, vào **Actions → Verify → Run workflow**.
+
+Để đóng gói bản macOS, chọn **Actions → Release → Run workflow**. Sau khi kiểm tra đầy đủ, tải ZIP, DMG và `SHA256SUMS` trong **Artifacts**. Khi đẩy tag `v*`, workflow còn tạo bản nháp GitHub Release để duyệt trước khi công bố. Nếu thiếu danh tính ký, Rune ký ad-hoc. Xem [kế hoạch Windows và Linux](docs/cross-platform.md).
 
 ## Đo tốc độ và xuất thử
 

@@ -265,9 +265,11 @@ Theo sidebar của nguồn tham chiếu, bỏ "Learn" và "Gói và credits".
 - Menu dự án: đổi tên, nhân đôi, hoàn tác lần sửa cuối của agent, ghim, lưu trữ, chuyển thư mục, hiện trong Finder, chép đường dẫn, bỏ vào Thùng rác.
 - Home (mô tả video rồi giao cho agent), All projects, Import projects, Settings, bảng lệnh ⌘K. Phím ⌘N, ⌘O, ⌘, và ⇧⌘S.
 
-**Mới có giao diện**, nút tắt và có dòng "Not available yet": Brand kits, Creative DNA, Inspirations, Publish (lịch tháng và số liệu), đăng nhập và mời người vào workspace.
+**Mới có giao diện**, nút tắt và có dòng "Not available yet": Brand kits, Inspirations, Publish (lịch tháng và số liệu), đăng nhập và mời người vào workspace.
 
-**Còn lại:** Brand kits và Creative DNA có thể làm ngay trên máy, dưới dạng file mà agent đọc. Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
+**Còn lại:** Brand kits có thể làm ngay trên máy, dưới dạng file mà agent đọc. Inspirations và Publish cần dịch vụ bên ngoài, nên phải hỏi chủ dự án trước.
+
+Creative DNA đã có [quy trình tạo bằng Chat, duyệt phiên bản và dùng lại trong dự án](../README.md#creative-dna). Xem [thiết kế và phạm vi triển khai](specs/creative-dna.md).
 
 ## Giai đoạn 8: Trỏ vào element để nhờ agent sửa (đã xong)
 

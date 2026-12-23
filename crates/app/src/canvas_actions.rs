@@ -252,7 +252,11 @@ impl Studio {
         let Some(words) = words.filter(|words| !words.is_empty()) else {
             return;
         };
-        let request = self.request(words);
+        let mut request = self.request(words);
+        if !self.capture_dna(&mut request) {
+            self.set_open(Panel::Chat, true);
+            return;
+        }
         self.canvas.asking = None;
         match now {
             true => {

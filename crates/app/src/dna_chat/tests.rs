@@ -1,0 +1,195 @@
+use super::*;
+
+use emotion_agent::Tools;
+use emotion_library::dna::{Group, Rule, uid};
+use std::os::unix::fs::PermissionsExt;
+use std::time::{Duration, Instant};
+
+fn setup() -> (Chat, Profile) {
+    let p = Profile {
+        id: uid(),
+        name: "Cuisine".into(),
+        groups: vec![
+            Group {
+                id: "g1".into(),
+                name: "Voice".into(),
+                rules: vec![Rule {
+                    id: "r1".into(),
+                    instruction: "Keep the pauses".into(),
+                    source: "ORIGINAL_SOURCE".into(),
+                    ..Rule::default()
+                }],
+            },
+            Group {
+                id: "g2".into(),
+                name: "OTHER_GROUP".into(),
+                ..Group::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let chat = Chat {
+        id: p.id.clone(),
+        composer: TextEdit::new("Create a rule"),
+        ..Default::default()
+    };
+    (chat, p)
+}
+
+#[test]
+fn sends_only_approved_text_and_does_not_forward_a_revoked_source() {
+    let (mut chat, p) = setup();
+    chat.sources = vec!["OBSERVATION_1".into()];
+    chat.goal = Some("Refine style");
+    let sources = vec!["OBSERVATION_1".into(), "OBSERVATION_2".into()];
+    let prepare = |chat: &Chat| {
+        chat.prepare(&p, Some("g1"), &Context::default(), &sources, None)
+            .unwrap()
+    };
+    let approved = prepare(&chat);
+    assert!(approved.prompt.contains("OBSERVATION_1"));
+    assert!(approved.prompt.contains("Keep the pauses"));
+    for excluded in [
+        "OTHER_GROUP",
+        "ORIGINAL_SOURCE",
+        "OBSERVATION_2",
+        "project.json",
+        "studio ai",
+    ] {
+        assert!(!approved.prompt.contains(excluded));
+    }
+    let mut changed = p.clone();
+    changed.draft += 1;
+    assert!(
+        chat.complete(approved.clone(), "Reply", Some(&changed), &sources)
+            .is_err()
+    );
+    assert!(
+        chat.complete(approved.clone(), "Reply", Some(&p), &[])
+            .is_err()
+    );
+    assert!(chat.history.is_empty());
+    chat.complete(approved, "PRIVATE_DETAIL", Some(&p), &sources)
+        .unwrap();
+    chat.composer = TextEdit::new("Next");
+    let follow = prepare(&chat);
+    assert!(chat.goal.is_none());
+    assert!(chat.sources.is_empty());
+    assert!(!follow.prompt.contains("PRIVATE_DETAIL"));
+    chat.complete(follow, "TIP FROM AGENT", Some(&p), &[])
+        .unwrap();
+    chat.composer = TextEdit::new("Next");
+    let previous = prepare(&chat);
+    assert!(previous.prompt.contains("TIP FROM AGENT"));
+    chat.set_agent(Agent::Codex);
+    assert!(previous != prepare(&chat));
+    assert!(!prepare(&chat).prompt.contains("TIP FROM AGENT"));
+}
+
+#[test]
+fn variants_remain_reviewable_after_reopening_only_this_profile() {
+    let (mut chat, mut p) = setup();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path());
+    store.publish(&mut p).unwrap();
+    let req = chat.prepare(&p, None, &Context::new(), &[], None).unwrap();
+    let raw = r#"Two variants.
+```dna
+{"proposals":[{"name":"JP","language":"ja","variant":true,"changes":[]},{"name":"VN","language":"vi","variant":true,"changes":[]}]}
+```"#;
+    let first = chat.complete(req, raw, Some(&p), &[]).unwrap().unwrap();
+    assert_eq!(first.after.language, "ja");
+    chat.composer = TextEdit::new("Unsent");
+    chat.save(&store);
+    let again = Chat::read(&store, &p.id, Choice::default());
+    assert_eq!(again.composer.text, "Unsent");
+    assert!(again.job.is_none() && again.approval.is_none());
+    assert_eq!(
+        again.history[0].recover(&p, 1).unwrap().after.language,
+        "vi"
+    );
+    let other = store.copy(&p, false).unwrap();
+    assert!(
+        Chat::read(&store, &other.id, Choice::default())
+            .history
+            .is_empty()
+    );
+    assert_eq!(store.load(&p.id).unwrap(), p);
+}
+
+#[test]
+fn simulated_cli_runs_in_scratch_and_a_stopped_result_cannot_commit() {
+    let (mut chat, p) = setup();
+    chat.set_agent(Agent::Codex);
+    let bin = tempfile::tempdir().unwrap();
+    let exe = bin.path().join("codex");
+    std::fs::write(
+        &exe,
+        r#"#!/bin/sh
+        test ! -e project.json || exit 1
+        command -v studio >/dev/null && exit 2
+        cat >/dev/null
+        echo '{"type":"item.completed","item":{"type":"agent_message","text":"Ready"}}'
+        echo '{"type":"turn.completed"}'
+    "#,
+    )
+    .unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let tools = Tools::at(format!("{}:/bin", bin.path().display()));
+    let request = chat.prepare(&p, None, &Context::new(), &[], None).unwrap();
+    let scratch = tempfile::tempdir().unwrap();
+    let run = Writing {
+        agent: request.agent,
+        rules: changes::RULES,
+        prompt: request.prompt.clone(),
+        model: None,
+    }
+    .run(scratch.path(), &tools, || {})
+    .unwrap();
+    let mut job = Job {
+        request,
+        run,
+        _scratch: scratch,
+        text: String::new(),
+    };
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(10) {
+        if let Some(result) = job.poll() {
+            result.unwrap();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(job.progress(), "Ready");
+    chat.job = Some(job);
+    chat.stop();
+    assert!(chat.job.is_none());
+    assert!(chat.history.is_empty());
+    assert_eq!(chat.composer.text, "Create a rule");
+}
+
+#[test]
+fn trial_uses_the_same_rule_filter_and_refuses_edits() {
+    let (mut chat, mut p) = setup();
+    p.groups[0].rules[0].when = vec![emotion_library::dna::Condition {
+        key: "dish".into(),
+        op: "eq".into(),
+        value: "sauce".into(),
+    }];
+    chat.goal = Some("Try a brief");
+    for (dish, count) in [("sauce", 1), ("bread", 0)] {
+        let context = Context::from([("dish".to_owned(), dish.to_owned())]);
+        let req = chat.prepare(&p, None, &context, &[], None).unwrap();
+        let payload: serde_json::Value = serde_json::from_str(&req.prompt).unwrap();
+        assert_eq!(
+            payload["trial"]["matchedIds"].as_array().unwrap().len(),
+            count
+        );
+        let raw = r#"Unexpected changes.
+```dna
+{"proposals":[{"changes":[{"op":"remove","id":"r1"}]}]}
+```"#;
+        assert!(chat.complete(req, raw, Some(&p), &[]).is_err());
+        assert!(chat.history.is_empty());
+    }
+}

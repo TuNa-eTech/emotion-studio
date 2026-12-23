@@ -1,5 +1,6 @@
 //! The chat panel owns its picker. It replaces the scrollback temporarily,
 //! keeping the actual input, keyboard focus and timeline geometry intact.
+mod dna;
 use super::icons;
 use crate::abilities::{Ability, Group};
 use crate::chat_picker::{Action, Menu};
@@ -592,6 +593,17 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
                 k,
             ));
         }
+        if let Some(dna) = m.dna() {
+            review = review.child(detail(
+                format!("{}\n{}", dna.display(), dna.rules.join("\n")),
+                k,
+            ));
+        }
+        if let Some(first) = s.chat.chats.now().waiting.first()
+            && first.dna() != m.dna()
+        {
+            review=review.child(detail("Other requests have a different style. Only this group will be sent. Send the others separately.",k));
+        }
         return Some(
             section("Send to agent?", k)
                 .child(review.child(detail(m.told(), k)))
@@ -614,6 +626,9 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
                         })),
                 ),
         );
+    }
+    if s.dna_editor.reviewing {
+        return Some(dna::review(s, k));
     }
     if local.workflows {
         return Some(workflows(s, k));

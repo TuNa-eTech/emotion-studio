@@ -1,0 +1,90 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
+
+jobs:
+  portable:
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/ci.yml
+  verify:
+    uses: ./.github/workflows/verify.yml
+
+  # See docs/cross-platform.md before enabling another native package.
+  macos-bundle:
+    needs: [portable, verify]
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v7
+      - name: System libraries for fframes
+        run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+      - run: rustup toolchain install || rustup show
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dist
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/rune
+          key: rune-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.rune-pin.json') }}
+      - name: Install rune CLI at the revision in .rune-pin.json
+        run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
+      - run: cargo build --locked --profile dist -p emotion-studio
+      - name: Bundle
+        # Ad-hoc signed unless the APPLE_SIGN_IDENTITY secret is set.
+        env:
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+        run: |
+          df -h .
+          PATH="$GITHUB_WORKSPACE/.github/macos-bundle:$PATH" rune bundle --manifest-path crates/app/Cargo.toml \
+            --bin-path target/dist/emotion-studio \
+            --build-version "${{ github.run_number }}" \
+            --out-dir dist
+          hdiutil verify dist/*.dmg
+          unzip -p dist/*.app.zip "*/Contents/Resources/licenses/webpki-roots.txt" | cmp - crates/app/assets/licenses/webpki-roots.txt
+          (cd dist && shasum -a 256 ./*.zip ./*.dmg > SHA256SUMS && shasum -a 256 -c SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: emotion-studio-macos-${{ github.sha }}
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.bundle.json
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  draft:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: macos-bundle
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: emotion-studio-macos-${{ github.sha }}
+          path: dist
+      - name: Prepare a draft for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --draft --verify-tag --generate-notes ./*.zip ./*.dmg SHA256SUMS

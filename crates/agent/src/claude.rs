@@ -61,7 +61,7 @@ pub fn start(turn: &Turn) -> Start {
 }
 
 #[derive(Default)]
-struct Claude {
+pub(super) struct Claude {
     /// Steps that were not told, because the question they ask is.
     silent: HashSet<String>,
     tokens: u64,

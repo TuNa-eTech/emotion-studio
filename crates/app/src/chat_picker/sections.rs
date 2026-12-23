@@ -20,10 +20,11 @@ pub enum Section {
     Timeline,
     Preview,
     Notes,
+    Dna,
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Media,
         Scenes,
         Inspirations,
@@ -33,6 +34,7 @@ impl Section {
         Timeline,
         Preview,
         Notes,
+        Dna,
     ];
     pub fn title(self) -> &'static str {
         match self {
@@ -45,6 +47,7 @@ impl Section {
             Timeline => "Timeline",
             Preview => "Preview",
             Notes => "Notes",
+            Dna => "Creative DNA",
         }
     }
 }
@@ -236,6 +239,28 @@ impl Studio {
                 preset.group,
                 "Preset",
                 Action::Preset(preset.id.into()),
+            );
+        }
+        for dna in self
+            .dna
+            .published
+            .iter()
+            .filter(|d| d.revision > 0 && !d.archived)
+        {
+            add(
+                Dna,
+                &dna.name,
+                &format!(
+                    "Creative DNA · v{} · {} {}",
+                    dna.revision,
+                    dna.language,
+                    dna.tags.join(" ")
+                ),
+                "Style",
+                Action::Dna(emotion_library::dna::Pin {
+                    id: dna.id.clone(),
+                    revision: dna.revision,
+                }),
             );
         }
         for e in &self.projects.entries {
