@@ -20,6 +20,128 @@ const CASES: &[(&str, &[&str])] = &[
     ("chat", &["start-#"]),
     ("escape", &["start-#", "key:Escape"]),
     ("reference", &["start-@"]),
+    (
+        "dna-style",
+        &[
+            "start-@",
+            "type:Bep",
+            "key:Enter",
+            "dna-context",
+            "type:dish=sauce",
+            "dna-once",
+        ],
+    ),
+    (
+        "dna-pin",
+        &[
+            "start-@",
+            "type:Bep",
+            "key:Enter",
+            "dna-context",
+            "type:dish=sauce",
+            "dna-pin",
+        ],
+    ),
+    (
+        "dna-agent",
+        &[
+            "start-@",
+            "type:Bep",
+            "key:Enter",
+            "dna-context",
+            "type:dish=sauce",
+            "dna-once",
+            "type:Color the scene",
+            "send",
+            "allow-agent",
+            "forward",
+            "forward",
+            "forward",
+            "forward",
+            "forward",
+            "undo-turn",
+            "composer",
+            "type:Next request",
+            "send",
+            "allow-agent",
+            "forward",
+            "forward",
+        ],
+    ),
+    (
+        "dna-author",
+        &[
+            "creative-dna",
+            "new-dna",
+            "dna-add-group",
+            "dna-field-0",
+            "type:料理 · Bếp · مطبخ",
+            "dna-submit",
+            "dna-add-0",
+            "dna-field-0",
+            "type:Show thickness",
+            "dna-field-1",
+            "type:dish=sauce",
+            "dna-submit",
+            "dna-tab-Try",
+            "dna-trials",
+            "type:dish=sauce",
+            "dna-save-test",
+            "dna-publish",
+        ],
+    ),
+    (
+        "dna-sources",
+        &[
+            "creative-dna",
+            "dna-capture",
+            "scroll-sources",
+            "dna-source-0",
+            "dna-promote",
+            "dna-accept",
+            "dna-publish",
+        ],
+    ),
+    (
+        "dna-proposal",
+        &[
+            "creative-dna",
+            "dna-start",
+            "dna-message",
+            "type:Keep real sounds.",
+            "dna-send",
+            "dna-allow",
+            "wait-proposal",
+            "dna-accept",
+            "dna-publish",
+        ],
+    ),
+    (
+        "dna-variants",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-Try",
+            "dna-retest",
+            "dna-compare-variants",
+        ],
+    ),
+    (
+        "dna-lesson",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-References",
+            "dna-learn",
+            "dna-use",
+            "dna-context",
+            "type:dish=sauce",
+            "dna-pin",
+            "ratio",
+            "menu:9:16",
+            "creative-dna",
+        ],
+    ),
     ("workflow", &["start-/"]),
     ("catalog", &["segment2"]),
     ("focus", &["focus-preview"]),
@@ -99,26 +221,79 @@ pub fn run() -> Result<()> {
     Ok(())
 }
 
+fn seed_styles(home: &Path, variants: bool) -> Result<()> {
+    for (id, name, dish) in [
+        ("kitchen", "Bếp", "sauce"),
+        ("jp", "Japan", "bread"),
+        ("vn", "Vietnam", "cake"),
+    ] {
+        let dna = home.join("projects/.creative-dna").join(id);
+        fs::create_dir_all(&dna)?;
+        let mut profile = json!({"id":id,"name":name,"revision":1});
+        if id != "kitchen" {
+            profile["base"] = json!({"id":"kitchen","revision":1});
+        }
+        let head = json!({"format":1,"summary":profile,"draft":1,"published":true});
+        fs::write(dna.join("head.json"), serde_json::to_vec(&head)?)?;
+        profile["draft"] = json!(1);
+        if variants {
+            profile["briefs"] = json!(["dish=sauce", "dish=bread", "dish=cake"]);
+        }
+        profile["groups"] = json!([{"id":"g","name":"Cooking","rules":[{
+            "id":"r1","instruction":"Show thickness",
+            "when":[{"key":"dish","op":"eq","value":dish}]
+        }]}]);
+        fs::write(dna.join("v1.json"), serde_json::to_vec(&profile)?)?;
+        if !variants {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let home = tempfile::tempdir()?;
+    if matches!(
+        name,
+        "dna-style" | "dna-pin" | "dna-agent" | "dna-lesson" | "dna-variants"
+    ) {
+        seed_styles(home.path(), name == "dna-variants")?;
+    }
+    let mut extra = 0.0;
     let events: Vec<_> = steps
         .iter()
         .enumerate()
-        .map(|(i, key)| {
-            let t = 0.1 + 0.35 * i as f64;
-            if *key == "scroll" {
+        .filter_map(|(i, key)| {
+            let t = 0.1 + 0.35 * i as f64 + extra;
+            if *key == "wait-proposal" {
+                extra += 6.;
+                return None;
+            }
+            Some(if *key == "scroll-sources" {
+                json!({"t":t,"type":"scroll","key":"dna-content-References","dy":-420,"dur":0.22})
+            } else if *key == "scroll" {
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
             } else if let Some(text) = key.strip_prefix("type:") {
                 json!({"t":t,"type":"type","text":text,"every":0.01})
             } else if let Some(key) = key.strip_prefix("key:") {
                 json!({"t":t,"type":"key","name":key})
+            } else if let Some(id) = key.strip_prefix("menu:") {
+                json!({"t":t,"type":"menu-pick","id":id})
             } else {
                 json!({"t":t,"type":"tap","key":key})
-            }
+            })
         })
         .collect();
-    let (w, h) = if matches!(name, "narrow" | "scroll") {
+    let (w, h) = if matches!(
+        name,
+        "dna-style" | "dna-author" | "dna-sources" | "dna-proposal" | "dna-variants"
+    ) {
+        (860, 560)
+    } else if matches!(name, "narrow" | "scroll") {
         (1024, 650)
+    } else if name == "dna-lesson" {
+        // The full editor toolbar exposes the aspect ratio menu at this size.
+        (1440, 900)
     } else {
         (1280, 720)
     };
@@ -130,11 +305,34 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let tree = dir.join("tree.json");
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    if matches!(name, "dna-agent" | "dna-proposal") {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let agents = home.path().join("agents");
+            fs::create_dir(&agents)?;
+            let stub = agents.join("claude");
+            fs::copy(
+                if name == "dna-proposal" {
+                    "tests/ui/dna-chat.sh"
+                } else {
+                    "tests/ui/dna-agent.sh"
+                },
+                &stub,
+            )?;
+            fs::set_permissions(&stub, fs::Permissions::from_mode(0o700))?;
+            command.env("EMOTION_STUDIO_AGENTS", agents);
+        }
+        #[cfg(not(unix))]
+        bail!("The offline DNA agent fixture needs a POSIX shell");
+    }
+    let mut child = command
         .env("HOME", home.path())
         .env("LOCALAPPDATA", home.path())
         .env("XDG_DATA_HOME", home.path())
         .env("EMOTION_STUDIO_LIBRARY", home.path().join("projects"))
+        .env("RUNE_PREFS_DIR", home.path().join("prefs"))
         .arg("--script")
         .arg(script)
         .arg("--snap")
@@ -147,7 +345,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             "--size",
             &format!("{w}x{h}"),
             "--at",
-            &(0.2 + steps.len() as f64 * 0.35).to_string(),
+            &(0.2 + steps.len() as f64 * 0.35 + extra).to_string(),
         ])
         .stderr(fs::File::create(dir.join("rune.log"))?)
         .spawn()?;
@@ -216,7 +414,124 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         }
         "home" => {
             rect("blank")?;
+            rect("home-dna")?;
             ensure!(focused("What to make", ""));
+        }
+        "dna-agent" => {
+            let read = |file: &str| -> Result<Value> {
+                Ok(serde_json::from_slice(&fs::read(home.path().join(file))?)?)
+            };
+            let original = read("original")?;
+            ensure!(original != read("edited")?, "simulated edit did not run");
+            ensure!(
+                original == read("undone")?,
+                "undo did not restore the saved clip"
+            );
+            let sent = fs::read_to_string(home.path().join("requests"))?;
+            let turns: Vec<_> = sent.lines().collect();
+            ensure!(
+                turns.len() == 2
+                    && turns[0].contains("Show thickness")
+                    && turns[1].contains("Next request")
+            );
+            for private in [
+                "Creative DNA",
+                "secret sauce",
+                "Color the scene",
+                "Show thickness",
+            ] {
+                ensure!(
+                    !turns[1].contains(private),
+                    "first style leaked into the next turn"
+                );
+            }
+        }
+        "dna-variants" => {
+            let dishes = ["sauce", "bread", "cake"];
+            for (style, target) in ["Bếp", "Japan", "Vietnam"].into_iter().zip(dishes) {
+                for dish in dishes {
+                    let count = usize::from(dish == target);
+                    let text = format!("{style} · {count} matched · dish={dish}");
+                    ensure!(nodes.iter().any(|e| e["text"] == text), "missing {text}");
+                }
+            }
+        }
+        "dna-lesson" => {
+            ensure!(nodes.iter().any(|e| e["text"] == "Compose for 9:16."));
+            ensure!(nodes.iter().any(|e| e["text"] == "Turn off suggestions"));
+            let dir = home.path().join("projects/.creative-dna/kitchen");
+            let sources: Vec<Value> = serde_json::from_slice(&fs::read(dir.join("sources.json"))?)?;
+            ensure!(
+                sources.len() == 1
+                    && sources[0]["key"] == "aspect"
+                    && sources[0]["value"] == "9:16"
+            );
+            let head: Value = serde_json::from_slice(&fs::read(dir.join("head.json"))?)?;
+            // Opting in saves a new draft. The lesson itself remains a source.
+            ensure!(head["summary"]["revision"] == 1);
+            let draft = dir.join(format!("draft-{}.json", head["draft"]));
+            let draft: Value = serde_json::from_slice(&fs::read(draft)?)?;
+            ensure!(draft["learning"] == true);
+            ensure!(!draft["groups"].to_string().contains("9:16"));
+            ensure!(draft["groups"][0]["rules"][0]["instruction"] == "Show thickness");
+            ensure!(!fs::read_to_string(dir.join("v1.json"))?.contains("9:16"));
+        }
+        "dna-author" | "dna-sources" | "dna-proposal" => {
+            rect("dna-publish")?;
+            let root = home.path().join("projects/.creative-dna");
+            let saved = fs::read_dir(root)?
+                .flatten()
+                .map(|e| e.path().join("v1.json"))
+                .find(|file| file.is_file())
+                .context("missing published v1")?;
+            let profile: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let group = &profile["groups"][0];
+            let rule = &group["rules"][0];
+            if name == "dna-author" {
+                ensure!(group["name"] == "料理 · Bếp · مطبخ");
+                ensure!(rule["when"][0]["value"] == "sauce");
+                ensure!(profile["briefs"][0] == "dish=sauce");
+                rect("dna-retest")?;
+                ensure!(
+                    nodes
+                        .iter()
+                        .any(|e| e["text"] == "Applies · Show thickness")
+                );
+            } else {
+                rect("edit-0-0")?;
+                if name == "dna-sources" {
+                    ensure!(
+                        rule["key"] == "aspect"
+                            && rule["source"]
+                                .as_str()
+                                .is_some_and(|s| s.contains("frames"))
+                    );
+                } else {
+                    ensure!(rule["when"][0]["value"] == "sauce");
+                    let cwd = fs::read_to_string(home.path().join("dna-requests"))?;
+                    ensure!(
+                        cwd.lines().count() == 1 && !Path::new(cwd.trim()).exists(),
+                        "a single disposable working folder is required"
+                    );
+                }
+            }
+        }
+        "dna-style" | "dna-pin" => {
+            rect("dna-chip")?;
+            rect("composer")?;
+            rect("send")?;
+            let pins = home.path().join("projects/.creative-dna/pins.json");
+            if name == "dna-pin" {
+                let pins: Value = serde_json::from_slice(&fs::read(pins)?)?;
+                ensure!(pins.as_object().is_some_and(|m| {
+                    m.values().any(|pin| {
+                        pin["pin"] == json!({"id":"kitchen","revision":1})
+                            && pin["labels"] == "dish=sauce"
+                    })
+                }));
+            } else {
+                ensure!(!pins.exists() && focused("Chat message", ""));
+            }
         }
         "search" => {
             rect("command-0")?;

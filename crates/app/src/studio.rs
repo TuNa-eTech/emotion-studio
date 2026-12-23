@@ -57,6 +57,9 @@ pub struct Studio {
     pub canvas: Canvas,
     pub exporter: Exporter,
     pub media: Media,
+    pub dna: crate::dna::Workspace,
+    pub dna_chat: crate::dna_chat::Chat,
+    pub dna_editor: crate::dna_editor::Editor,
     pub chat: Chat,
     pub downloads: crate::models::Downloads,
     /// The selected clip while its volume or a fade is being dragged.
@@ -170,6 +173,9 @@ impl Studio {
             exporter: Exporter::new(prefs.get(EXPORT).unwrap_or_default()),
             media,
             downloads: Default::default(),
+            dna: Default::default(),
+            dna_chat: Default::default(),
+            dna_editor: Default::default(),
             chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
             mixing_draft: None,
             pictures: Pictures::spawn(),
@@ -208,6 +214,7 @@ impl Studio {
             studio.show(Bench::project());
             studio.bench = Some(Bench::default());
         }
+        studio.refresh_dna();
         studio.chat.show(studio.read_chats());
         studio.prepare_skills(studio.chat.choice.agent);
         studio.load_review_draft();
@@ -286,6 +293,8 @@ impl Studio {
             return Bench::step(self, tx);
         }
         let mut redraw = self.projects.poll();
+        redraw |= self.poll_dna_chat();
+        redraw |= self.poll_dna(tx);
         if let Some(splash) = &self.splash {
             if let Some(next) = splash.advance(now) {
                 tx.wake_at(next);
@@ -411,6 +420,7 @@ impl Studio {
             matches!(
                 id,
                 "composer"
+                    | "dna-context"
                     | "ask-words"
                     | "words"
                     | "comment-body"
@@ -554,8 +564,12 @@ impl Studio {
         if self.locked() {
             return;
         }
+        let before = self.history.project().clone();
         match self.history.edit(label, Author::You, edits) {
-            Ok(true) => self.changed(),
+            Ok(true) => {
+                self.changed();
+                self.dna_learn(&before);
+            }
             Ok(false) => {}
             Err(error) => {
                 self.review.notice = Some(format!("{label} · {error}"));
@@ -639,6 +653,7 @@ impl Studio {
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
         self.save_review_draft();
+        self.close_dna_chat();
         self.close_chat();
         self.exporter.finish();
         self.media.importer.finish();

@@ -18,6 +18,7 @@ pub use sections::Section;
 #[derive(Clone)]
 pub enum Action {
     Upload,
+    Dna(emotion_library::dna::Pin),
     Review(crate::review::Mode),
     CaptionStyle(i32),
     Voice(String),
@@ -348,7 +349,8 @@ impl Studio {
 
     pub fn picker(&self) -> Option<Menu> {
         let input = &self.chat.composer;
-        if self.chat.asking.is_some()
+        if self.dna_editor.reviewing
+            || self.chat.asking.is_some()
             || !input.focused
             || (!self.chat.local.add_open && input.anchor != input.focus)
             || input.is_composing()
@@ -559,6 +561,11 @@ impl Studio {
         let p = self.history.project();
         let pin = match row.action {
             Action::Page(_) => return,
+            Action::Dna(pin) => {
+                self.choose_dna(pin);
+                tx.focus("dna-context", false);
+                return;
+            }
             Action::Upload => {
                 self.choose_media(Then::Mention, tx);
                 return;

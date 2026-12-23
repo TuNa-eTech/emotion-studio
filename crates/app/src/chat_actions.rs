@@ -65,11 +65,15 @@ impl Studio {
         if words.is_empty() || !self.chat.takes_messages() {
             return;
         }
-        self.clear_composer();
         if self.questions_left() {
+            self.clear_composer();
             return self.answer(words);
         }
         let mut request = self.request(words);
+        if !self.capture_dna(&mut request) {
+            return;
+        }
+        self.clear_composer();
         if self.has_agent_tool()
             && self.timeline.region.is_some()
             && !self
@@ -82,7 +86,7 @@ impl Studio {
                 .attachments
                 .push(Attachment::Timeline(Box::new(self.timeline_reference())));
         }
-        request.attachments = std::mem::take(&mut self.chat.attachments);
+        request.attachments.append(&mut self.chat.attachments);
         request.prefer_attached_time();
         let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
         requests.push(request);
@@ -97,12 +101,29 @@ impl Studio {
         }
     }
 
-    pub fn send_message(&mut self, message: Message) {
+    pub fn send_message(&mut self, mut message: Message) {
         if self.chat.local.outgoing.is_some() || self.chat.local.review.is_some() {
             self.chat.chats.now_mut().waiting.extend(message.0);
         } else {
+            // One CLI turn has a single style scope. Leave later requests unsent,
+            // even in trusted projects, and explain the split in the approval view.
+            let n = message.first_scope_len();
+            let split = n < message.0.len();
+            if split {
+                self.chat
+                    .chats
+                    .now_mut()
+                    .waiting
+                    .splice(..0, message.0.split_off(n));
+            }
+            if !message.dna_available(&self.dna_store()) {
+                self.chat.chats.now_mut().waiting.splice(..0, message.0);
+                self.local_error("Creative DNA is unavailable. Remove the affected request and select another version.");
+                self.save_chats();
+                return;
+            }
             self.chat.local.outgoing = Some(message);
-            if self.project_trusted() && self.projects.verify_trust_folder() {
+            if !split && self.project_trusted() && self.projects.verify_trust_folder() {
                 return self.allow_agent_turn();
             }
         }
@@ -283,8 +304,14 @@ impl Studio {
         if let Some(working) = &self.chat.working {
             let said = questions.iter().zip(&asking.answers);
             let said: Vec<_> = said.map(|(q, a)| format!("{}\n{a}", q.question)).collect();
-            let items = &mut self.chat.chats.now_mut().items;
-            items.push(Item::You(said.join("\n\n").into()));
+            let chat = self.chat.chats.now_mut();
+            let mut answer = Message::from(said.join("\n\n"));
+            if let Some(dna) = chat.last_dna() {
+                answer.0[0]
+                    .attachments
+                    .push(Attachment::Dna(Box::new(dna.clone())));
+            }
+            chat.items.push(Item::You(answer));
             let reply = Reply::Answers(asking.answers.clone());
             working.run.answer(&asking.ask, &reply);
         }
@@ -326,6 +353,14 @@ impl Studio {
         let Some(message) = self.chat.queue.pop_front() else {
             return;
         };
+        if !message.dna_available(&self.dna_store()) {
+            self.chat.queue.push_front(message);
+            self.give_back_queue();
+            self.local_error(
+                "Creative DNA was removed before this turn. Review your waiting requests.",
+            );
+            return;
+        }
         self.finish_writing();
         self.cancel_canvas();
         self.timeline.cancel_drag();
@@ -333,6 +368,7 @@ impl Studio {
         let project = self.history.project().clone();
         let chat = self.chat.chats.now_mut();
         let asked = chat.items.len();
+        chat.begin_scope(&message);
         let prompt = message.prompt(&project, chat.catch_up(agent, asked));
         chat.items.push(Item::You(message));
         self.chat.away = false;
@@ -537,6 +573,7 @@ impl Studio {
                     matches!(
                         a,
                         crate::request::Attachment::Mark(_)
+                            | crate::request::Attachment::Dna(_)
                             | crate::request::Attachment::Timeline(_)
                     )
                 })

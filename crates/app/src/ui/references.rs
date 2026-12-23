@@ -23,6 +23,7 @@ fn section_icon(section: Section) -> &'static Icon {
         Timeline => &icons::SPLIT,
         Preview => &icons::DEMO,
         Notes => &icons::CHAT,
+        Dna => &icons::DNA,
     }
 }
 fn hint(section: Section) -> &'static str {
@@ -37,6 +38,7 @@ fn hint(section: Section) -> &'static str {
         Timeline => "Clips, tracks & range",
         Preview => "Frames & markup",
         Notes => "Comments & drawings",
+        Dna => "Published styles",
     }
 }
 fn small(t: impl Into<String>, k: &Kit) -> El {
@@ -165,6 +167,7 @@ pub(super) fn show(
         let message = match active {
             Section::Scenes => "No matching titles, images or groups in this project.",
             Section::Projects => "No other matching projects in this library.",
+            Section::Dna => "No matching versions. Save a version in Creative DNA to use it here.",
             _ => "No matches. Choose another group or change your search.",
         };
         list = list.child(small(message, k).w_full().wrap().padding(8.));

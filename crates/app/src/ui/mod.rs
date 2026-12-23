@@ -3,6 +3,8 @@
 mod chat;
 mod chat_tools;
 mod composer;
+mod dna;
+mod dna_chat;
 mod export;
 mod header;
 mod home;
@@ -91,7 +93,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Import => Some(library::import(s, l.content, &k)),
         Page::Settings => unreachable!(),
         Page::BrandKits => Some(later::brand_kits(s, l.content, &k)),
-        Page::CreativeDna => Some(later::creative_dna(l.content, &k)),
+        Page::CreativeDna => Some(dna::view(s, l.content, &k)),
         Page::Inspirations => Some(later::inspirations(s, l.content, &k)),
         Page::Publish => Some(later::publish(s, l.content, &k)),
     };

@@ -18,6 +18,7 @@ pub enum Command {
     Open(String),
     New,
     FindProjects,
+    SaveDna,
     Reveal,
     Export,
     ToggleSidebar,
@@ -40,6 +41,7 @@ impl Command {
             Self::Open(_) => "Open project",
             Self::New => "New project",
             Self::FindProjects => "Import projects from a folder…",
+            Self::SaveDna => "Save as Creative DNA",
             Self::Reveal => "Show project in Finder",
             Self::Export => "Export video",
             Self::ToggleSidebar => "Open or collapse the sidebar",
@@ -78,11 +80,13 @@ impl Studio {
             self.settings.marked = 0;
             self.settings.disk.cancel();
         }
+        self.dna.confirm = None;
         self.pages.now = page;
         self.pages.peek = None;
         match page {
             Page::Editor => self.pages.news = false,
             Page::Home => self.pages.idea.focused = true,
+            Page::CreativeDna => self.refresh_dna(),
             _ => {}
         }
     }
@@ -97,6 +101,12 @@ impl Studio {
 
     /// Keys that work on every page. `None` leaves the key to the editor.
     pub fn page_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
+        if self.pages.now == Page::CreativeDna
+            && self.pages.palette.is_none()
+            && self.dna_key(event, tx)
+        {
+            return Some(true);
+        }
         if self.canvas.is_full() {
             return None;
         }
@@ -166,6 +176,7 @@ impl Studio {
         let actions = pick(vec![
             Command::New,
             Command::FindProjects,
+            Command::SaveDna,
             Command::Reveal,
             Command::Export,
             Command::ToggleSidebar,
@@ -214,6 +225,7 @@ impl Studio {
         match command {
             Command::Open(id) => self.visit(&id),
             Command::New => self.new_project(),
+            Command::SaveDna => self.dna_from_project(),
             Command::FindProjects => self.choose_folder(tx),
             Command::Reveal => self.reveal_project(&self.projects.open.clone(), tx),
             Command::Export => {
@@ -244,12 +256,17 @@ impl Studio {
         let Some(id) = self.projects.create(&title_from(&idea)) else {
             return;
         };
-        self.pages.idea = TextEdit::default();
         self.visit(&id);
+        if self.projects.open != id {
+            return;
+        }
+        self.pages.idea = TextEdit::default();
         self.chat.composer = TextEdit::new(idea);
         self.set_open(Panel::Chat, true);
         // The words stay in the field if there is no agent to take them.
-        self.send();
+        if self.apply_home_dna() {
+            self.send();
+        }
     }
 
     pub fn reveal_project(&mut self, id: &str, tx: &mut Tx) {

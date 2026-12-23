@@ -450,7 +450,7 @@ impl Studio {
     }
     pub fn cancel_outgoing(&mut self) {
         if let Some(m) = self.chat.local.outgoing.take() {
-            self.chat.chats.now_mut().waiting.extend(m.0);
+            self.chat.chats.now_mut().waiting.splice(..0, m.0);
             self.save_chats();
         }
     }

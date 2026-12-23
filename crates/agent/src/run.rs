@@ -2,6 +2,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
@@ -11,7 +12,7 @@ use std::time::{Duration, Instant};
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
-use crate::{Ask, Event, Failure, Reply, Tools, Turn, claude, failure, start};
+use crate::{Agent, Ask, Event, Failure, Reply, Start, Tools, Turn, claude, failure, start};
 
 /// How long an agent may take to end after its last word, or after it was told to stop.
 const PARTING: Duration = Duration::from_secs(3);
@@ -33,6 +34,24 @@ impl Run {
     /// Starts an agent. `wake` is called from another thread when there are events. A start that
     /// fails is told as an event too.
     pub fn start(turn: &Turn, tools: &Tools, wake: impl Fn() + Send + 'static) -> Self {
+        Self::launch(
+            turn.agent,
+            &turn.folder,
+            Some(&turn.command.1),
+            start(turn),
+            tools,
+            wake,
+        )
+    }
+
+    pub(super) fn launch(
+        agent: Agent,
+        folder: &Path,
+        helpers: Option<&Path>,
+        start: Start,
+        tools: &Tools,
+        wake: impl Fn() + Send + 'static,
+    ) -> Self {
         let (send, events) = mpsc::channel();
         let mut run = Self {
             events,
@@ -45,14 +64,13 @@ impl Run {
             let _ = send.send(event);
             wake();
         };
-        let start = start(turn);
         let spawned = tools
-            .command(turn.agent, Some(&turn.command.1))
-            .ok_or_else(|| format!("{} is not installed", turn.agent.name()))
+            .command(agent, helpers)
+            .ok_or_else(|| format!("{} is not installed", agent.name()))
             .and_then(|mut command| {
                 command
                     .args(&start.args)
-                    .current_dir(&turn.folder)
+                    .current_dir(folder)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
                     .stderr(Stdio::piped())

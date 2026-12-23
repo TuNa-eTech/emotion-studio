@@ -44,7 +44,7 @@ automatic selection. Combine --plan with any one mode to inspect it.
 | `--quick` | Tests for project, library, agent, AI core/runtime and xtask |
 | `--portable` | Quick suite plus Clippy, used on Ubuntu |
 | `--ai` | AI core/runtime, agent and app including offline [provider tests](../crates/app/src/ai/simulator.rs) |
-| `--ui` | App and [16 Rune scenarios](../tests/ui/README.md) |
+| `--ui` | App and [Rune scenarios](../tests/ui/README.md) |
 | `--render` | Project and render including [golden frames, audio and timing](../crates/render/GOLDEN.md) |
 | `--full` | Workspace Clippy, tests and UI scenarios on macOS |
 

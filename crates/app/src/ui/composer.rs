@@ -25,7 +25,10 @@ const FIELD_HEIGHT: f32 = 90.0;
 pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let asking = s.chat.asking.as_ref().map(|asking| question(asking, k));
     let queue = s.chat.queue.iter().enumerate().map(|(index, message)| {
-        let about = message.0.iter().find_map(picks::names);
+        let about = message
+            .dna()
+            .map(|d| d.name.clone())
+            .or_else(|| message.0.iter().find_map(picks::names));
         held(about, &message.line(), k)
             .key(format!("queued-{index}"))
             .child(
@@ -75,14 +78,21 @@ fn waiting(s: &Studio, k: &Kit) -> Option<El> {
     }
     let rows = requests.iter().enumerate().map(|(index, request)| {
         let words = request.words.lines().next().unwrap_or_default();
-        held(picks::names(request), words, k)
-            .key(format!("waiting-{index}"))
-            .child(
-                remove()
-                    .on_press(move |s: &mut Studio| s.remove_waiting(index))
-                    .build(k)
-                    .key(format!("remove-{index}")),
-            )
+        held(
+            request
+                .dna()
+                .map(|d| d.name.clone())
+                .or_else(|| picks::names(request)),
+            words,
+            k,
+        )
+        .key(format!("waiting-{index}"))
+        .child(
+            remove()
+                .on_press(move |s: &mut Studio| s.remove_waiting(index))
+                .build(k)
+                .key(format!("remove-{index}")),
+        )
     });
     let send = Button::new(format!("Send {}", count(requests.len() as u64, "request")))
         .variant(ButtonVariant::Contrast)
@@ -241,6 +251,9 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
             .scroll(ScrollSpec::default())
             .children(rows)
     });
+    let dna = (!answers && !picking && !tools)
+        .then(|| dna_chip(s, k))
+        .flatten();
     // Keep the input and toolbar on a single surface in both themes.
     let fill = if k.dark {
         k.c.bg_base.mix(k.c.text_base, 0.01)
@@ -269,10 +282,50 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         .fill(fill)
         .border(1., k.c.text_base.alpha(if k.dark { 0.075 } else { 0.08 }))
         .pb(8.)
+        .children(dna)
         .children(about.filter(|_| !picking && !tools))
         .children(attachments.filter(|_| !picking))
         .child(col().w_full().px(6.).shrink().child(input))
         .child(bar)
+}
+
+fn dna_chip(s: &Studio, k: &Kit) -> Option<El> {
+    let e = &s.dna_editor;
+    let label = if e.skip {
+        "Skip DNA this time".to_owned()
+    } else if let Some(p) = &e.selected {
+        let scope = if s.chat.chats.now().dna_draft.is_some() {
+            "Once"
+        } else {
+            "Project"
+        };
+        format!("{scope} · {} · v{}", p.name, p.revision)
+    } else {
+        e.unavailable.as_ref()?;
+        "DNA unavailable".to_owned()
+    };
+    Some(
+        Button::new(label.clone())
+            .variant(ButtonVariant::Ghost)
+            .control_size(ControlSize::Small)
+            .icon(&icons::DNA)
+            .label_with(move |font, color| {
+                text(label)
+                    .font(font)
+                    .color(color)
+                    .min_w(0.)
+                    .grow(1.)
+                    .truncate_middle()
+            })
+            .on_press(|s: &mut Studio, t: &mut Tx| {
+                s.dna_editor.reviewing = true;
+                t.focus("dna-context", false);
+            })
+            .build(k)
+            .key("dna-chip")
+            .w_full()
+            .help("Review Creative DNA, context and pin"),
+    )
 }
 
 fn submit(s: &mut Studio, tx: &mut Tx) {

@@ -101,6 +101,8 @@ impl Chats {
     pub fn start(&mut self) {
         let empty = self.all.iter().position(|chat| {
             chat.items.is_empty()
+                && chat.dna_draft.is_none()
+                && !chat.skip_dna
                 && chat.steps.is_empty()
                 && chat.pending.is_empty()
                 && chat.waiting.is_empty()
@@ -117,6 +119,10 @@ impl Chats {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dna_draft: Option<emotion_library::dna::Selection>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_dna: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<crate::local_tools::Step>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -198,6 +204,8 @@ impl Conversation {
             })
             .or_else(|| {
                 (!self.steps.is_empty()
+                    || self.dna_draft.is_some()
+                    || self.skip_dna
                     || !self.pending.is_empty()
                     || !self.waiting.is_empty()
                     || !self.marks.is_empty()
@@ -273,12 +281,45 @@ impl Conversation {
         )
     }
 
-    pub fn compact(&mut self) {
-        let mut lines = self
-            .items
+    pub fn last_dna(&self) -> Option<&crate::dna_editor::Brief> {
+        self.items
             .iter()
             .rev()
-            .filter_map(|item| match item {
+            .find_map(|item| match item {
+                Item::You(m) => Some(m.dna()),
+                _ => None,
+            })
+            .flatten()
+    }
+
+    /// A CLI session remembers earlier instructions even if we omit them from a prompt.
+    pub fn begin_scope(&mut self, next: &Message) {
+        if next.dna() != self.last_dna() {
+            self.sessions.clear();
+        }
+    }
+
+    // Drop replies, too. They can quote, interpret or amplify the selected style.
+    fn shareable(&self, until: usize) -> impl Iterator<Item = (usize, &Item)> {
+        let mut scoped = false;
+        self.items
+            .iter()
+            .take(until)
+            .enumerate()
+            .filter(move |(_, item)| {
+                if let Item::You(m) = item {
+                    scoped = m.dna().is_some();
+                }
+                !scoped
+            })
+    }
+
+    pub fn compact(&mut self) {
+        let items = self.shareable(self.items.len()).collect::<Vec<_>>();
+        let mut lines = items
+            .into_iter()
+            .rev()
+            .filter_map(|(_, item)| match item {
                 Item::You(m) => Some(format!("Request: {}", m.told())),
                 Item::Agent(_, s) => Some(format!("Result: {s}")),
                 // Private notes and local tool results stay private.
@@ -299,9 +340,9 @@ impl Conversation {
             .as_ref()
             .filter(|(i, _)| *i > seen && *i <= until)
             .map_or((seen, ""), |(i, s)| (*i, s.as_str()));
-        let items = self.items[..until].get(offset..)?.iter();
+        let items = self.shareable(until).filter(|(i, _)| *i >= offset);
         let said: Vec<String> = items
-            .filter_map(|item| match item {
+            .filter_map(|(_, item)| match item {
                 Item::You(message) => Some(message.told()),
                 Item::Agent(_, text) => Some(format!("Assistant: {text}")),
                 _ => None,

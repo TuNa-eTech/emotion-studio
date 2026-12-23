@@ -52,6 +52,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
         let modal = !picking
             && ((s.chat.local.review.is_some() && !s.chat.local.background)
                 || s.chat.local.outgoing.is_some()
+                || s.dna_editor.reviewing
                 || s.chat.local.workflows
                 || s.chat.local.help);
         col()
@@ -98,6 +99,11 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
             return area
                 .center()
                 .child(small("Your agent will use the selected abilities", k).wrap());
+        }
+        if s.dna_editor.selected.is_some() && !s.dna_editor.skip && chat.steps.is_empty() {
+            return area
+                .center()
+                .child(small("Open the DNA chip to review style rules", k).wrap());
         }
         if !s.chat.attachments.is_empty() || !chat.waiting.is_empty() {
             return area

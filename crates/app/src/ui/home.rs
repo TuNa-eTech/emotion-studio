@@ -4,6 +4,7 @@ use std::time::SystemTime;
 
 use emotion_library::Entry;
 use rune::{El, Icon, Tx, col, el, icon, row, text};
+use rune::{PopupItem, PopupMenu};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
 use super::page::{GAP, grid, heading, muted, room, sheet, small, title};
@@ -100,6 +101,32 @@ fn idea(s: &Studio, k: &Kit) -> El {
         .on_press(Studio::start_idea)
         .build(k)
         .key("start-idea");
+    let name = s
+        .dna_editor
+        .home
+        .as_ref()
+        .map(|(_, label)| label.clone())
+        .unwrap_or_else(|| "Creative DNA".into());
+    let style = Button::new(name.clone())
+        .variant(ButtonVariant::Ghost)
+        .control_size(ControlSize::Small)
+        .icon(&icons::DNA)
+        .trailing(icon(&icons::SMALL_DOWN, 10.).color(k.c.text_muted))
+        .label_with(move |font, color| {
+            text(name)
+                .font(font)
+                .color(color)
+                .min_w(0.)
+                .shrink()
+                .truncate_middle()
+        })
+        .on_press(choose_style)
+        .build(k)
+        .key("home-dna")
+        .max_w(205.)
+        .min_w(0.)
+        .shrink()
+        .help("Pin a Creative DNA version to the new project");
     col()
         .w_full()
         .radius(16.0)
@@ -113,8 +140,52 @@ fn idea(s: &Studio, k: &Kit) -> El {
                 .center_y()
                 .child(small(format!("{} makes it", s.chat.choice.agent.name()), k).px(4.0))
                 .child(el().grow(1.0))
+                .child(style)
                 .child(go),
         )
+}
+
+fn choose_style(s: &mut Studio, t: &mut Tx) {
+    let choice = s.dna_editor.home.as_ref().map(|(p, _)| p);
+    let mut menu =
+        PopupMenu::new().item(PopupItem::new("none", "No Creative DNA").checked(choice.is_none()));
+    let mut choices = Vec::new();
+    for d in s
+        .dna
+        .published
+        .iter()
+        .filter(|d| !d.archived && d.revision > 0)
+    {
+        let pin = emotion_library::dna::Pin {
+            id: d.id.clone(),
+            revision: d.revision,
+        };
+        let name = format!("{} · v{}", d.name, d.revision);
+        menu = menu.item(
+            PopupItem::new(choices.len().to_string(), name.clone()).checked(Some(&pin) == choice),
+        );
+        choices.push((pin, name));
+    }
+    t.popup_menu(
+        menu.separator()
+            .item(PopupItem::new("manage", "Manage Creative DNA…")),
+        "home-dna",
+        move |s: &mut Studio, picked, t| {
+            match picked {
+                Some("manage") => return s.go(Page::CreativeDna),
+                Some("none") => s.dna_editor.home = None,
+                Some(v) => {
+                    s.dna_editor.home = v
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|i| choices.get(i))
+                        .cloned()
+                }
+                None => {}
+            }
+            t.focus("idea", false);
+        },
+    );
 }
 
 fn start(
