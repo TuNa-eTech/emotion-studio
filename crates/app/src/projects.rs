@@ -20,7 +20,7 @@ const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
 
 // A copied project (even with the same id in another library) must ask again.
 // Use the directory, since saving edits replaces project.json.
-fn trust_key(library: &Library, id: &str) -> Option<String> {
+pub(crate) fn trust_key(library: &Library, id: &str) -> Option<String> {
     let folder = library.folder(id);
     let info = folder.symlink_metadata().ok()?;
     if !info.is_dir() {

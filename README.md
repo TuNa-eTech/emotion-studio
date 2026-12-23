@@ -26,7 +26,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 - **Chat** dùng được khi ngắt mạng. Gõ @ để ghim tài nguyên, # để chọn khả năng của agent và / để mở lệnh. Xem [cách dùng Chat, công cụ local và quyền kết nối](#chat).
 - Giao diện sáng, tối, hoặc theo hệ thống (nút ở góc dưới bên trái).
 
-Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. Brand kits, Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
+Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agent tạo riêng. Codex chưa được thử với tài khoản thật. [Brand kits](#brand-kits) đã dùng được trên máy. Inspirations và Publish mới có giao diện. Tiếng chỉ phát ở tốc độ thường.
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
@@ -70,6 +70,40 @@ Dừng video, dùng `,` và `.` để đi từng khung. Đồng hồ hiển th�
 - Bấm ghim, dấu trên thanh tua hoặc thẻ trong Chat để xem lại. **Notes** liệt kê góp ý theo thời gian và lọc những việc chưa xử lý. Có thể sửa nội dung, đánh dấu đã xử lý, mở lại hoặc xóa. Nút × ở thẻ nháp chỉ gỡ thẻ khỏi tin sắp gửi.
 
 Có thể gom nhiều thời điểm cùng file Media và mẫu Catalog trong một tin. Để giữ góp ý trên máy, lưu trong **Notes**. Để nhờ agent xử lý, gửi tin kèm góp ý qua Chat. Góp ý nằm trong `chat.json` của dự án, ảnh tham chiếu trong `.annotations/`. Video xuất, ảnh bìa và `studio still` luôn dùng hình dựng gốc.
+
+## Brand kits
+
+Mở **Brand kits** ở thanh bên để lưu nhận diện và dùng lại giữa các dự án. Các thao tác tạo, kiểm tra, xem trước và áp dụng đều chạy trên máy khi không có CLI.
+
+1. Chọn **New brand kit**, đặt tên và **Save draft**. **Add item** cho nhập nhóm, vai trò, màu `#RRGGBB`, cỡ chữ theo phần trăm cạnh ngắn, tọa độ tâm theo phần trăm khung hình và ghi chú. Điều kiện có dạng `key=value`, mỗi dòng một điều kiện. **Add PNG logo** sao chép logo vào thư viện. Hoặc chọn chữ, hình màu hay ảnh PNG trên timeline, dùng **⌘K → Save to brand kit** rồi chọn kit đích. Kiểm tra các thuộc tính trước khi chọn **Save version**.
+2. Ở dự án mới, chọn phụ đề rồi gõ `@` và tên kit trong Chat. Hoặc mở **Brand kits → Use v1**. Studio mở màn hình riêng cho lần dùng này. **Use for this project** ghim phiên bản làm mặc định cho **⌘K → Apply brand** và **Check brand**. Lưu phiên bản mới không tự đổi dự án đã ghim. **Unpin** giữ nguyên video đã dựng.
+3. Chọn vùng, khoảng In/Out, track hoặc cả dự án. Chỉ bật **Text position** khi muốn dời chữ. Nhập ngữ cảnh như `language=vi, background=dark`. Tỷ lệ khung lấy từ dự án. Loại mục không cần dùng nếu có nhiều logo hay nhiều màu cùng khớp. Mọi lớp chữ trong phạm vi đều có thể bị tác động, gồm cả tiêu đề. Kiểm tra từng dòng trong **Review changes**, chọn **Preview** rồi **Apply**. Một lần ⌘Z hoàn tác nhóm sửa.
+4. **Check brand** kiểm tra thuộc tính đã chọn, ban đầu không chọn sửa dòng nào. Chọn dòng để sửa, dùng **Keep for project** để giữ ngoại lệ hoặc **Restore** để gỡ. Ngoại lệ áp dụng cho thay đổi đó trong phiên bản và dự án hiện tại. Logo được nhận diện theo nội dung file trên timeline. Logo đã ghép vào footage và nhận xét định tính cần người xem.
+5. **Start with chat** tạo nháp mới. **Chat** trong kit cho đề xuất thay đổi nháp. **Chat** ở màn hình dùng kit chỉ đề xuất các mục và thuộc tính trên đích đã chọn. Dùng `@` để giới hạn mục, `#` để chọn mục tiêu. Xem **What will be sent** trước khi **Allow once**. Duyệt hoặc loại từng gợi ý trước khi cập nhật nháp. Trong dự án, xem lại các thay đổi trước khi áp dụng.
+
+Chat Brand Kit dùng Claude hoặc Codex tương thích ở chế độ chỉ xử lý văn bản. CLI có thể gửi văn bản đã duyệt tới nhà cung cấp và dùng hạn mức tài khoản. Quyền tin cậy của dự án không tự duyệt lượt này. Không gửi file logo hay lời thoại tự động. Chat thông thường trong Editor giữ quyền riêng. Kit, phiên bản, ngoại lệ và lịch sử chat của nháp nằm dưới `.brand-kits` của thư viện. [Phạm vi và cách đánh giá](docs/specs/brand-kits.md) phân biệt các chức năng hiện có với kế hoạch sau bản thử.
+
+### Quản lý kit trong Chat
+
+Gõ `/brand` trong Chat của Editor và chọn lệnh. Chọn **Start with chat** để tạo kit hoặc **Edit draft → Chat** để sửa. Ví dụ với một kênh cà phê, thử từng lượt sau.
+
+| Việc cần làm | Nhắn trong Chat của nháp |
+| --- | --- |
+| Tạo | “Đặt tên kit Mây Coffee. Thêm mục Caption màu #FDE123, cỡ 5,5% cạnh ngắn. Giữ đúng cách viết Mây Coffee.” |
+| Đọc | “Liệt kê các kiểu chữ dành cho video dọc và chỉ ra điều kiện còn thiếu.” |
+| Sửa | “Đổi Caption sang #336699, dùng lại font của Title, xóa tọa độ đã lưu. Giữ các mục khác.” Chọn cả hai mục nếu giới hạn bằng `@`. |
+| Xóa | “Xóa mục Caption cũ.” Kiểm tra dòng **Remove item** trong đề xuất trước khi chấp nhận. |
+
+Trong Chat của nháp, mở **/ Commands** khi ô nhập trống hoặc gõ riêng một lệnh rồi chọn **Open action**. **Chat context** cho biết những mục nào đang được chọn. Các lệnh này chạy cục bộ.
+
+- `/new` mở nháp mới, `/list` mở thư viện, `/publish` yêu cầu xác nhận lưu phiên bản. Có thể dùng **Manage kit → Edit details** để sửa tên và thẻ, **Edit** để sửa hoặc **Remove → Remove item** để xác nhận xóa từng mục khỏi nháp.
+- `/history` xem dự án đã ghim và so sánh từng bản với nháp. **Replace draft** thay cả phần chưa xuất bản. Trong dự án đang ghim bản cũ, chọn **Review v…** rồi **Use for this project** để chuyển phiên bản. Xem lại thay đổi trước khi áp dụng vào timeline.
+- `/variant` tạo biến thể liên kết từ bản đã lưu, `/copy` tạo bản độc lập. `/sync` cập nhật biến thể. Bấm **Keep local** để đổi sang **Use incoming** cho từng xung đột, sau đó chọn **Update draft**.
+- `/delete` mở xác nhận đưa kit vào thùng rác. `/trash` hoặc **Brand kits → Trash → Restore** khôi phục kit và quyền truy cập của những dự án đã ghim. Xóa kit không xóa các clip đã dựng.
+- `/sources` lấy mẫu màu. Chọn PDF có mã hex dạng chữ trong 50 trang đầu hoặc video để lấy màu trong tối đa 5 phút đầu. Với HTTPS công khai, **Fetch once** gửi một yêu cầu tới trang đã chọn, chỉ đọc mã hex trong HTML/CSS nội tuyến. Dùng URL trực tiếp, không tham số hoặc chuyển hướng. Kiểm tra nguồn và chọn từng màu. **Add and chat** giới hạn lượt hỏi tiếp theo vào các mẫu đã chọn.
+- `/share` xuất bản đã lưu thành tệp JSON tối đa 64 MiB. Kiểm tra quyền phân phối font, logo và nội dung ghi chú. Gói bỏ lịch sử Chat, thông tin nguồn riêng, liên kết gốc và ghim dự án. **Import kit** tạo một nháp độc lập từ gói tin cậy.
+
+Chọn **Add item → Attach font** để thêm TTF hoặc OTF có quyền sử dụng. **Protected spelling** dùng để cảnh báo khác biệt chữ hoa và chữ thường theo thời gian. Trong Editor, chọn `@Mây Coffee`, đặt phạm vi rồi mở **Chat** và thử “Kiểm tra font và cách viết Mây Coffee trong đoạn này, giữ nguyên vị trí.” Studio kiểm tra chữ trên máy, báo ký tự thiếu trong font và để người dựng quyết định sửa. Không tự dịch hoặc thay lời thoại.
 
 ## Creative DNA
 
@@ -121,7 +155,7 @@ Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu �
 ### Thêm ngữ cảnh với dấu +
 
 - **Media** hiển thị tệp dự án. Chọn **Upload files** để nhập và ghim hoặc **Browse Library** để dùng lại tư liệu đã lưu trên máy.
-- **Scenes & brand kit** tập hợp nhóm clip, lớp chữ và ảnh trong dự án. **Inspirations** hiển thị mẫu Catalog trên máy. **Projects** ghim thông tin của dự án khác ở chế độ chỉ đọc.
+- **Scenes** tập hợp nhóm clip, lớp chữ và ảnh trong dự án. **Brand kits** mở một phiên bản đã lưu trong chế độ xem xét riêng. **Inspirations** hiển thị mẫu Catalog trên máy. **Projects** ghim thông tin của dự án khác ở chế độ chỉ đọc.
 - **Captions** có ba kiểu cho SRT/VTT. Chọn kiểu để thêm hoặc cập nhật bước Import captions. Dán phụ đề vào ô nhập hoặc bấm thẻ công cụ để chọn tệp. **Voices** liệt kê giọng có sẵn trên macOS. Chọn giọng để tạo bước Voiceover, nhập lời và duyệt trước khi chạy. ElevenLabs cần bật riêng trong Settings.
 - **Timeline** ghim clip, track, nhóm, vùng I/O hoặc phần đang chọn. **Preview** cho phép ghim frame, chuyển sang Comment hoặc Draw, lấy ảnh hoặc so sánh frame. **Notes** mở lại các ghi chú và bản vẽ của cuộc hội thoại để ghim vào tin nhắn.
 - **Tools** dùng để tự cấu hình các bước thủ công. Dấu **/** vẫn mở lệnh và workflow.

@@ -1,5 +1,7 @@
 # Emotion Studio project.json
 
+Text clips can reference a project-local font with optional `font` (64 lowercase SHA-256 hex digits). Studio copies the file to `assets/brand-<digest>.font` when a Brand Kit review is applied. Preserve this field across edits. Omitted means bundled Inter, including legacy projects.
+
 Optional `groups` contains arrays of two or more clip IDs. A clip can be in one group. Preserve membership across edits, keep both halves grouped on split, remove deleted members and dissolve groups with fewer than two clips.
 
 Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixels of the composition, with x to the right and y down from the top left corner. The size is one of:
@@ -13,7 +15,7 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "title": "Name of the project",
   "size": "16:9",
   "fps": 30,

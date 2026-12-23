@@ -635,7 +635,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     }
     if local.help {
         return Some(section("Chat shortcuts",k)
-        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Choose an ability or let your agent decide.","/tools   Build manual steps without an agent.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
+        .child(scroll().children(["@   Pin a file, track, clip, group or note.","#   Choose an ability or let your agent decide.","/brand   Manage kits · @ to use a saved version, then Chat.","/tools   Build manual steps without an agent.","/   Manage chats or load a workflow.","↑ ↓   Browse    Tab   Reference group    ↵   Choose    Esc   Close","Shift + Enter   New line","Manage project trust in Settings → Chat agents. Local editing tools work without an agent.","/fork shares this timeline. /compact keeps the original history."].map(|t|detail(t,k))))
         .child(action("Back to chat","dismiss-help",k,|s,t|{s.chat.local.help=false;t.focus("composer",false)})));
     }
     if local.background {

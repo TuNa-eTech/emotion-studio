@@ -126,7 +126,7 @@ impl Preview {
         })
     }
 }
-fn preview(
+pub(crate) fn preview(
     p: &Profile,
     project: &Project,
     labels: &str,

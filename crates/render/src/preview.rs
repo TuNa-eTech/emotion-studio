@@ -560,7 +560,7 @@ impl FrameRender {
         scale: f64,
         f: impl FnOnce(&mut dyn Frames) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let sources = self.sources.of(files).load_pictures(project);
+        let sources = self.sources.of(files).load_pictures(project)?;
         let media = sources.provider(project);
         let options = RenderOptions {
             media: Some(&media),

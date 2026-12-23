@@ -16,6 +16,8 @@ pub enum ReviewError {
     Fixed(&'static str),
     #[error("asset {0:?} is not one of the project's media files, or was changed")]
     Asset(String),
+    #[error("clip {0:?} must preserve its font or use Brand Kit review")]
+    Font(String),
     #[error("track {0:?} is locked, so its clips cannot be changed")]
     Locked(String),
     #[error("clips {0:?} and {1:?} are on the same track at the same time")]
@@ -61,6 +63,25 @@ impl Project {
         for asset in &self.assets {
             if before.asset(&asset.id) != Some(asset) {
                 wrong.push(ReviewError::Asset(asset.id.clone()));
+            }
+        }
+        // Agents may split or duplicate text, but must not invent a local
+        // file reference or silently discard a reviewed font on an edit.
+        let mut fonts = std::collections::HashMap::new();
+        for clip in &before.clips {
+            if let Content::Text { font, .. } = &clip.content {
+                fonts.insert(&clip.id, font);
+            }
+        }
+        for clip in &self.clips {
+            if let Content::Text { font, .. } = &clip.content {
+                let changed = match fonts.get(&clip.id) {
+                    Some(original) => *original != font,
+                    None => font.is_some() && !fonts.values().any(|f| *f == font),
+                };
+                if changed {
+                    wrong.push(ReviewError::Font(clip.id.clone()))
+                }
             }
         }
         // A track that the new document unlocks was meant to change.
@@ -255,6 +276,24 @@ mod tests {
         assert_eq!(after.review(&before), []);
         after.background = "white".into();
         assert_eq!(after.review(&before).len(), 1);
+    }
+
+    #[test]
+    fn agents_preserve_project_font_references() {
+        let mut before = Project::demo();
+        let mut next = before.clone();
+        let set = |p: &mut Project, font: Option<String>| {
+            let c = p.clips.iter_mut().find(|c| c.id == "title").unwrap();
+            if let Content::Text { font: current, .. } = &mut c.content {
+                *current = font;
+            }
+        };
+        set(&mut next, Some("a".repeat(64)));
+        assert_eq!(next.review(&before), [ReviewError::Font("title".into())]);
+        set(&mut before, Some("a".repeat(64)));
+        assert!(next.review(&before).is_empty());
+        set(&mut next, None);
+        assert_eq!(next.review(&before), [ReviewError::Font("title".into())]);
     }
 
     #[test]

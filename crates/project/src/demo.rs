@@ -59,6 +59,7 @@ impl Project {
                     15,
                     130,
                     Content::Text {
+                        font: None,
                         x: 960.0,
                         y: 520.0,
                         size: 150.0,
@@ -75,6 +76,7 @@ impl Project {
                     160,
                     130,
                     Content::Text {
+                        font: None,
                         x: 960.0,
                         y: 560.0,
                         size: 96.0,

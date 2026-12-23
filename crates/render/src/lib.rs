@@ -6,6 +6,8 @@ compile_error!("emotion-render only has a Metal backend so far; see crates/rende
 
 mod composition;
 mod export;
+mod font;
+pub use font::ProjectFont;
 mod light;
 #[cfg(test)]
 mod media_tests;
@@ -29,7 +31,7 @@ use fframes_skia_renderer::metal::SkiaMetalCtx;
 pub type Error = fframes::FFramesRendererError;
 
 pub use sound::{OpenSpeaker, PEAKS, Speaker, peaks};
-pub use sources::RATE;
+pub use sources::{RATE, check_fonts};
 
 /// A GPU context for drawing at any size. Its own size only matters when it is the output's, and
 /// then saves a surface.

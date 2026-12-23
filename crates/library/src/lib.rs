@@ -20,6 +20,7 @@ use emotion_project::{DocumentError, Files, Project, VERSION};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+pub mod brand;
 pub mod dna;
 mod index;
 mod review;
