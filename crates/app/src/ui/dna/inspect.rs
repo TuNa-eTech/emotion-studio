@@ -121,80 +121,101 @@ pub(super) fn view(s: &Studio, p: &Profile, k: &Kit) -> El {
             .child(muted(note, k))
             .child(learning),
     );
-    if refs.items.is_empty() {
-        return list;
-    }
+    let tools = list;
     let count = refs.checked.len();
-    list = list
-        .child(label(
-            format!("{} observations · {count} selected", refs.items.len()),
-            k,
-        ))
-        .child(
-            bar()
-                .child(
-                    primary("dna-promote", "Propose rules", k, |s, _| {
-                        s.propose_sources()
-                    })
-                    .disabled(count == 0),
-                )
-                .child(
-                    action(
-                        "dna-compare",
-                        if count >= 2 {
-                            "Compare in Chat"
+    let mut list = lines().child(
+        bar()
+            .child(
+                column()
+                    .child(label(format!("Observations ({})", refs.items.len()), k))
+                    .child(muted(
+                        if count == 0 {
+                            "Select observations to propose rules or discuss them in Chat.".into()
                         } else {
-                            "Ask in Chat"
+                            format!("{count} selected")
                         },
                         k,
-                        |s, tx| {
-                            s.dna_chat.sources = s.dna.sources.clone();
-                            s.dna_chat.goal =
-                                (s.dna.sources.len() >= 2).then_some("Compare references");
-                            s.dna.tab = Tab::Chat;
-                            tx.focus("dna-message", false);
-                        },
-                    )
-                    .disabled(count == 0),
-                )
+                    )),
+            )
+            .child(action("dna-add-source", "Add note", k, |s, tx| {
+                s.dna_form(Form::Source(None));
+                tx.focus("dna-field-0", false)
+            })),
+    );
+    if refs.items.is_empty() {
+        return list.child(tools);
+    }
+    if count > 0 {
+        list = list.child(
+            bar()
+                .child(primary("dna-promote", "Propose rules", k, |s, _| {
+                    s.propose_sources()
+                }))
+                .child(action(
+                    "dna-compare",
+                    if count >= 2 {
+                        "Compare in Chat"
+                    } else {
+                        "Ask in Chat"
+                    },
+                    k,
+                    |s, tx| {
+                        s.dna_chat.sources = s.dna.sources.clone();
+                        s.dna_chat.goal =
+                            (s.dna.sources.len() >= 2).then_some("Compare references");
+                        s.dna.tab = Tab::Chat;
+                        tx.focus("dna-message", false);
+                    },
+                ))
                 .child(action("dna-clear-sources", "Clear selection", k, |s, _| {
                     s.dna.refs.checked.clear();
                     s.source_selection();
                 })),
         );
+    }
     for (i, r) in refs.items.iter().enumerate() {
         let id = r.id.clone();
-        list = list.child(
-            section(k)
-                .child(label(&r.instruction, k))
-                .child(muted(&r.source, k))
-                .child(
-                    bar()
-                        .child(action(
-                            format!("dna-source-{i}"),
-                            if refs.checked.contains(&id) {
-                                "Unselect"
-                            } else {
-                                "Select"
-                            },
-                            k,
-                            move |s, _| {
-                                if !s.dna.refs.checked.remove(&id) {
-                                    s.dna.refs.checked.insert(id.clone());
-                                }
-                                s.source_selection();
-                            },
-                        ))
-                        .child(action(format!("dna-drop-{i}"), "Remove", k, move |s, _| {
-                            let mut items = s.dna.refs.items.clone();
-                            if i < items.len() {
-                                let r = items.remove(i);
-                                s.dna.refs.checked.remove(&r.id);
-                                s.save_sources(items);
+        list = list
+            .child(
+                bar()
+                    .py(4.)
+                    .child(
+                        column()
+                            .child(label(&r.instruction, k))
+                            .children(
+                                (!r.key.is_empty())
+                                    .then(|| muted(format!("{} = {}", r.key, r.value), k)),
+                            )
+                            .child(small(&r.source, k).wrap()),
+                    )
+                    .child(action(
+                        format!("dna-source-{i}"),
+                        if refs.checked.contains(&id) {
+                            "Unselect"
+                        } else {
+                            "Select"
+                        },
+                        k,
+                        move |s, _| {
+                            if !s.dna.refs.checked.remove(&id) {
+                                s.dna.refs.checked.insert(id.clone());
                             }
-                        })),
-                ),
-        );
+                            s.source_selection();
+                        },
+                    ))
+                    .child(action(format!("dna-edit-source-{i}"), "Edit", k, {
+                        let id = r.id.clone();
+                        move |s, tx| {
+                            s.dna_form(Form::Source(Some(id.clone())));
+                            tx.focus("dna-field-0", false)
+                        }
+                    }))
+                    .child(action(format!("dna-drop-{i}"), "Remove", k, {
+                        let id = r.id.clone();
+                        move |s, _| s.dna_form(Form::RemoveSource(id.clone()))
+                    })),
+            )
+            .child(separator(k));
     }
-    list
+    list.child(tools)
 }

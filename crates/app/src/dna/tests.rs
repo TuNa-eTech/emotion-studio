@@ -157,3 +157,38 @@ fn excluding_either_end_of_a_move_preserves_the_original() {
     p.after.groups.remove(0);
     assert!(p.partial(&["b".to_string()].into()).is_err());
 }
+
+#[test]
+fn saved_case_changes_validate_before_replacing_and_preserve_other_cases() {
+    let mut profile = Profile {
+        briefs: vec!["dish=sauce".into(), "dish=cake".into()],
+        ..Default::default()
+    };
+    for bad in ["", ",", "oops", "dish=cake", "dish=bread\ncountry=vn"] {
+        assert!(replace_case(&mut profile, 0, bad).is_err());
+        assert_eq!(profile.briefs[0], "dish=sauce");
+    }
+    replace_case(&mut profile, 0, "dish=bread, language=vi").unwrap();
+    assert_eq!(profile.briefs, ["dish=bread, language=vi", "dish=cake"]);
+}
+
+#[test]
+fn observations_keep_distinct_unstructured_notes() {
+    let first = observation("", "", "Keep room tone", "Director");
+    let second = observation("", "", "Start with a question", "Director");
+    assert!(!same_observation(&first, &second));
+    assert!(same_observation(&first, &first));
+    let a = observation("color", "#222222", "Caption", "Local");
+    let b = observation("color", "#222222", "Text", "Remote");
+    assert!(same_observation(&a, &b));
+}
+
+#[test]
+fn chat_retains_the_values_of_similarly_named_notes() {
+    let a = observation("color", "#FFCC00", "Title", "Manual note");
+    let b = observation("color", "#222222", "Title", "Manual note");
+    assert_ne!(observation_text(&a), observation_text(&b));
+    assert!(observation_text(&a).contains("color=#FFCC00"));
+    let invalid = observation("color", "", "Title", "Manual note");
+    assert!(invalid.validate_fields().is_err());
+}

@@ -14,7 +14,10 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | scroll | Scroll the abilities list on a narrow window. The eighth item must fit inside the popup. |
 | home, search | Opening the page or command palette focuses its input. |
 | dna-style, dna-pin | Find Bếp using `@Bep`, supply the matching dish and use a rule once at 860 × 560 or pin its version for the project. |
-| dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, scroll to a project observation and accept it, or approve one simulated proposal in a disposable folder. |
+| dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, select a project observation and accept it, or approve one simulated proposal in a disposable folder. |
+| dna-cancel, dna-duplicate, dna-manage, dna-delete | Cancel creation and duplication without leaving profiles. Publish one copy, edit details, archive, restore, cancel deletion and confirm permanent deletion at 860 × 560. |
+| dna-rules, dna-briefs | Rename a group, edit priority and review removals. Edit, run and remove a saved case without losing another brief being typed. Read versions back from disk. |
+| dna-notes, dna-scroll, dna-starter | Add and edit observations, cancel then confirm removal, scroll to learning controls and prefill a focused Chat message without sending. |
 | dna-variants | Compare a base and two variants against three saved cases at 860 × 560. Each version matches a different case. |
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
 | dna-agent | Approve an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |

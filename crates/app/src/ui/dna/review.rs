@@ -191,36 +191,37 @@ pub(super) fn view(s: &Studio, k: &Kit) -> El {
     )
 }
 
-pub(super) fn history(s: &Studio, p: &Profile, k: &Kit) -> El {
-    let delete = action("dna-delete", "Delete…", k, |s, _| {
-        let Some(p) = &s.dna.current else { return };
-        match s.dna_store().projects(&p.id) {
-            Ok(ids) => {
-                let names = ids
-                    .iter()
-                    .map(|id| {
-                        s.projects
-                            .entries
-                            .iter()
-                            .find(|e| &e.id == id)
-                            .and_then(|e| e.title.as_ref())
-                            .unwrap_or(id)
-                            .clone()
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let pins = if names.is_empty() {
-                    "No projects pinned.".into()
-                } else {
-                    format!("Affected projects · {names}.")
-                };
-                s.dna.affected = ids;
-                let warning = "Delete all versions, sources and Chat for this style? Project pins will be removed. Sent messages in projects and external services remain. This cannot be undone.";
-                s.dna.confirm = Some(format!("{warning} {pins}"));
-            }
-            Err(e) => s.dna.error = Some(e),
+pub(super) fn confirm_delete(s: &mut Studio) {
+    let Some(p) = &s.dna.current else { return };
+    match s.dna_store().projects(&p.id) {
+        Ok(ids) => {
+            let names = ids
+                .iter()
+                .map(|id| {
+                    s.projects
+                        .entries
+                        .iter()
+                        .find(|e| &e.id == id)
+                        .and_then(|e| e.title.as_ref())
+                        .unwrap_or(id)
+                        .clone()
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            let pins = if names.is_empty() {
+                "No projects pinned.".into()
+            } else {
+                format!("Affected projects · {names}.")
+            };
+            s.dna.affected = ids;
+            let warning = "Delete all versions, sources and Chat for this style? Project pins will be removed. Sent messages in projects and external services remain. This cannot be undone.";
+            s.dna.confirm = Some(format!("{warning} {pins}"));
         }
-    });
+        Err(e) => s.dna.error = Some(e),
+    }
+}
+pub(super) fn history(s: &Studio, p: &Profile, k: &Kit) -> El {
+    let delete = action("dna-delete", "Delete…", k, |s, _| confirm_delete(s));
     let mut list = lines().child(
         bar()
             .child(action("dna-copy", "Duplicate", k, |s, _| s.dna_copy(false)))
@@ -237,8 +238,10 @@ pub(super) fn history(s: &Studio, p: &Profile, k: &Kit) -> El {
             .child(delete),
     );
     if let Some(confirm) = &s.dna.confirm {
-        list = list.child(
-            section(k).child(muted(confirm, k)).child(
+        return section(k)
+            .child(heading("Delete this Creative DNA?", k))
+            .child(muted(confirm, k))
+            .child(
                 bar()
                     .child(action("dna-cancel-delete", "Cancel", k, |s, _| {
                         s.dna.confirm = None
@@ -246,8 +249,7 @@ pub(super) fn history(s: &Studio, p: &Profile, k: &Kit) -> El {
                     .child(action("dna-do-delete", "Delete permanently", k, |s, _| {
                         s.dna_delete()
                     })),
-            ),
-        )
+            );
     }
     if let Some(pin) = &p.base {
         let name = s

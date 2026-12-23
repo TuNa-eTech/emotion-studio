@@ -1,18 +1,21 @@
 //! Creative DNA workspace. Tabs share the same state as the split view.
+mod form;
 mod inspect;
+mod library;
 mod review;
 
 use super::{
+    brand::accent,
     card, dna_chat, icons,
-    page::{grid, heading, muted, small, tile, title},
+    page::{heading, muted, small, tile, title},
 };
 use crate::{
     dna::{Form, Tab, condition_text},
     studio::Studio,
 };
 use emotion_library::dna::{Pin, Profile, Rule, resolve};
-use rune::{El, ScrollSpec, TextEdit, Tx, col, icon, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea, TextInput};
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, TextEdit, Tx, col, el, icon, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea, TextInput};
 
 fn bar() -> El {
     row().w_full().center_y().gap(7.)
@@ -26,18 +29,50 @@ fn action(
     k: &Kit,
     f: impl Fn(&mut Studio, &mut Tx) + 'static,
 ) -> El {
-    Button::new(name.into())
-        .variant(ButtonVariant::Outline)
-        .on_press(f)
-        .build(k)
-        .key(key.into())
+    let key = key.into();
+    let glyph = match key.as_str() {
+        "dna-list" => Some(&icons::LEFT),
+        "dna-start" => Some(&icons::CHAT),
+        "dna-capture" => Some(&icons::DEMO),
+        "dna-details" => Some(&icons::PENCIL),
+        "dna-add-group" | "dna-add-source" => Some(&icons::PLUS),
+        "dna-copy" => Some(&icons::COPY),
+        "dna-toggle-archive" => Some(&icons::ARCHIVE),
+        "dna-delete" => Some(&icons::TRASH),
+        _ => None,
+    };
+    let mut btn = Button::new(name.into()).control_size(ControlSize::Large);
+    if let Some(g) = glyph {
+        btn = btn.icon(g)
+    }
+    let variant = if key == "dna-do-delete" {
+        ButtonVariant::Danger
+    } else if key.starts_with("delete-")
+        || key.starts_with("dna-drop-")
+        || key.starts_with("lock-")
+        || key.starts_with("enable-")
+        || key.starts_with("dna-collapse")
+        || key.starts_with("dna-case-remove-")
+        || matches!(key.as_str(), "dna-list" | "dna-delete" | "dna-cancel")
+    {
+        ButtonVariant::GhostMuted
+    } else {
+        ButtonVariant::Outline
+    };
+    btn.variant(variant).on_press(f).build(k).key(key)
 }
 fn primary(key: &str, name: &str, k: &Kit, f: impl Fn(&mut Studio, &mut Tx) + 'static) -> El {
-    Button::new(name.to_owned())
-        .variant(ButtonVariant::Contrast)
-        .on_press(f)
-        .build(k)
-        .key(key.to_owned())
+    let mut btn = Button::new(name.to_owned()).control_size(ControlSize::Large);
+    if key == "new-dna" {
+        btn = btn.icon(&icons::PLUS)
+    }
+    accent(btn, k).on_press(f).build(k).key(key.to_string())
+}
+fn separator(k: &Kit) -> El {
+    el().w_full().h(1.).fill(k.c.border_muted).a11y_hidden()
+}
+fn column() -> El {
+    col().min_w(0.).grow(1.).gap(5.)
 }
 fn label(name: impl Into<String>, k: &Kit) -> El {
     text(name.into())
@@ -68,22 +103,27 @@ fn message(s: &Studio, k: &Kit) -> Option<El> {
 }
 
 pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
+    let room = (width - 44.).min(1140.);
     let page = card("page", k)
         .label("Creative DNA")
         .w(width)
         .h_full()
-        .padding(20.)
-        .gap(14.);
+        .px((width - room) / 2.)
+        .py(18.)
+        .gap(12.);
     let d = &s.dna;
+    if let Some(form) = &d.form {
+        return page.children(message(s, k)).child(form::edit(s, form, k));
+    }
     let Some(p) = &d.current else {
-        return page.child(library(s, width - 40., k));
+        return page.child(library::library(s, k));
     };
-    let wide = width >= 970. && matches!(d.tab, Tab::Rules | Tab::Chat);
+    let wide = room >= 990. && d.tab == Tab::Rules;
     let head = bar()
         .child(action("dna-list", "Library", k, |s, _| s.dna_list()))
         .child(
             text(&p.name)
-                .font(k.ty.ui_medium)
+                .font(title(k))
                 .color(k.c.text_base)
                 .truncate()
                 .grow(1.)
@@ -91,10 +131,12 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
                 .help(&p.name),
         )
         .child(small(
-            if p.revision == 0 {
+            if p.archived {
+                "Archived".into()
+            } else if p.revision == 0 {
                 "Draft".into()
             } else {
-                format!("v{}", p.revision)
+                format!("Draft from v{}", p.revision)
             },
             k,
         ))
@@ -107,23 +149,21 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
                     });
                 }
             })
-            .disabled(p.revision == 0 || p.archived || d.form.is_some())
+            .disabled(p.revision == 0 || p.archived || d.confirm.is_some())
             .help("Attach the last saved version, excluding draft changes"),
         )
         .child(
             primary("dna-publish", "Save version", k, |s, _| s.dna_publish())
-                .disabled(d.form.is_some() || d.proposal.is_some() || p.archived),
+                .disabled(d.confirm.is_some() || d.proposal.is_some() || p.archived),
         );
     let page = page.child(head).children(message(s, k));
-    if let Some(form) = &d.form {
-        return page.child(edit(s, form, k));
-    }
+
     let tabs = [
         (Tab::Rules, "Rules"),
         (Tab::Chat, "Chat"),
         (Tab::Try, "Try a brief"),
         (Tab::References, "Sources"),
-        (Tab::History, "History"),
+        (Tab::History, "Manage & history"),
         (Tab::Review, "Review"),
     ];
     let mut tabbar = bar();
@@ -131,10 +171,12 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         let active = d.tab == tab;
         let mut name = title.to_owned();
         if tab == Tab::Review && d.proposal.is_some() {
-            name.push_str(" •")
+            name.push_str(" (1)")
         }
         tabbar = tabbar.child(
             Button::new(name)
+                .pressed(active)
+                .control_size(ControlSize::Large)
                 .variant(if active {
                     ButtonVariant::Neutral
                 } else {
@@ -152,12 +194,18 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
                 .key(format!("dna-tab-{tab:?}")),
         );
     }
-    let page = page.child(tabbar);
+    let page = page.child(tabbar).child(separator(k)).children(
+        d.notice
+            .as_ref()
+            .filter(|_| d.tab != Tab::Rules)
+            .map(|note| muted(note, k).role("status")),
+    );
+
     if wide {
-        let chat_width = (width * 0.40).clamp(382., 520.);
+        let chat_width = (room * 0.40).clamp(390., 490.);
         let chat = scroll("dna-conversation").child(
             section(k)
-                .child(heading("Chat", k))
+                .child(heading("Style assistant", k))
                 .child(dna_chat::view(s, chat_width - 30., k)),
         );
         return page.child(
@@ -168,7 +216,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
                 .gap(16.)
                 .child(
                     scroll("dna-rules")
-                        .w(width - chat_width - 56.)
+                        .w(room - chat_width - 16.)
                         .child(rules(s, p, k)),
                 )
                 .child(chat.w(chat_width)),
@@ -176,7 +224,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     }
     let content = match d.tab {
         Tab::Rules => rules(s, p, k),
-        Tab::Chat => dna_chat::view(s, width - 40., k),
+        Tab::Chat => dna_chat::view(s, room, k),
         Tab::Try => trials(s, p, k),
         Tab::References => inspect::view(s, p, k),
         Tab::History => review::history(s, p, k),
@@ -185,190 +233,52 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     page.child(scroll(format!("dna-content-{:?}", d.tab)).child(content))
 }
 
-fn library(s: &Studio, width: f32, k: &Kit) -> El {
-    let d = &s.dna;
-    let profiles = d
-        .results
-        .as_ref()
-        .unwrap_or(&d.profiles)
-        .iter()
-        .filter(|p| p.archived == d.archived)
-        .collect::<Vec<_>>();
-    let list = lines()
-        .h_full()
-        .child(
-            bar()
-                .child(icon(&icons::DNA, 25.).color(k.c.icon_accent))
-                .child(
-                    text("Creative DNA")
-                        .font(title(k))
-                        .color(k.c.text_base)
-                        .grow(1.),
-                )
-                .child(action("dna-capture", "From project", k, |s, _| {
-                    s.dna_from_project()
-                }))
-                .child(primary("new-dna", "New Creative DNA", k, |s, _| {
-                    s.dna_new()
-                })),
-        )
-        .child(muted(
-            "Describe your style, try it on different briefs and bring it to any project.",
-            k,
-        ))
-        .children(message(s, k))
-        .child(
-            bar()
-                .child(
-                    TextInput::new(&d.search)
-                        .label("Search Creative DNA")
-                        .placeholder("Search styles, rules, languages or tags")
-                        .leading_icon(&icons::SEARCH)
-                        .width(None)
-                        .on_edit(|s: &mut Studio| &mut s.dna.search)
-                        .build(k)
-                        .key("dna-search")
-                        .grow(1.)
-                        .min_w(0.),
-                )
-                .child(action(
-                    "dna-archive",
-                    if d.archived { "Active" } else { "Archived" },
-                    k,
-                    |s, _| s.dna.archived = !s.dna.archived,
-                )),
-        );
-    let content = if profiles.is_empty() {
-        if d.archived || !d.search.text.is_empty() {
-            muted("No matching styles.", k)
-        } else {
-            section(k).child(heading("Start with a conversation",k))
-             .child(muted("Try “Keep the sound of the kitchen. Show the sauce coating the spoon before the heat goes off.”",k))
-             .child(bar().child(action("dna-start","Start with chat",k,|s,tx|{s.dna_new();s.dna.tab=Tab::Chat;tx.focus("dna-message",false)})))
-             .child(muted("You can also build your own groups and rules offline. Only saved versions appear in project Chat.",k))
+fn group_menu(i: usize, k: &Kit) -> El {
+    let anchor = format!("dna-manage-group-{i}");
+    action(anchor.clone(), "Manage", k, move |_, tx| {
+        let mut items = vec![PopupItem::new("rename", "Rename group")];
+        if i > 0 {
+            items.push(PopupItem::new("up", "Move group up"));
+            items.push(PopupItem::new("merge", "Merge into previous group"));
         }
-    } else {
-        grid(width, 250., profiles.len(), |i, w| {
-            let p = profiles[i];
-            let id = p.id.clone();
-            section(k)
-                .w(w)
-                .key(format!("profile-{id}"))
-                .child(label(&p.name, k))
-                .child(muted(
-                    [
-                        p.language.clone(),
-                        p.description.clone(),
-                        p.tags.join(" · "),
-                    ]
-                    .into_iter()
-                    .filter(|t| !t.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" · "),
-                    k,
-                ))
-                .child(
-                    bar()
-                        .child(
-                            small(
-                                format!(
-                                    "{} · {}",
-                                    if p.base.is_some() {
-                                        "Variant"
-                                    } else {
-                                        "Original"
-                                    },
-                                    if p.revision == 0 {
-                                        "Draft".into()
-                                    } else {
-                                        format!("v{}", p.revision)
-                                    }
-                                ),
-                                k,
-                            )
-                            .grow(1.),
-                        )
-                        .child(action(format!("open-{id}"), "Open", k, move |s, _| {
-                            s.open_dna(&id)
-                        })),
-                )
-        })
-    };
-    list.child(scroll("dna-library").child(content))
-}
-
-fn edit(s: &Studio, form: &Form, k: &Kit) -> El {
-    let (name, labels): (&str, &[(&str, &str, bool)]) = match form {
-        Form::Details => (
-            "Style details",
-            &[
-                ("Name", "Name your DNA", false),
-                ("Description", "When should this be used?", true),
-                ("Language", "Optional, e.g. ja-JP", false),
-                ("Tags", "Travel, Product", false),
-            ],
-        ),
-        Form::Group(_) => ("Group", &[("Name", "For example, Cooking cues", false)]),
-        Form::Rule(..) => (
-            "Rule",
-            &[
-                ("Instruction", "Describe what to do or avoid", true),
-                (
-                    "Apply when · one per line",
-                    "dish=sauce\naspect=in:9:16,4:5\nduration=range:10..45",
-                    true,
-                ),
-                ("Priority", "must, prefer or avoid", false),
-                ("Example", "What does this look like?", true),
-                (
-                    "Property",
-                    "Optional, e.g. font_size, color or volume",
-                    false,
-                ),
-                ("Value", "For example 48, #FFCC00 or 0.75", false),
-                ("Source", "Where the idea came from", false),
-            ],
-        ),
-    };
-    let mut list = scroll("dna-form").child(label(name, k));
-    for (i, (name, hint, multi)) in labels.iter().enumerate() {
-        let field = &s.dna.fields[i];
-
-        let input = if *multi {
-            TextArea::new(field)
-                .auto_grow(2, 6)
-                .width(None)
-                .label(*name)
-                .placeholder(*hint)
-                .on_edit(move |s: &mut Studio| &mut s.dna.fields[i])
-                .build(k)
-        } else {
-            TextInput::new(field)
-                .width(None)
-                .label(*name)
-                .placeholder(*hint)
-                .on_edit(move |s: &mut Studio| &mut s.dna.fields[i])
-                .on_submit(|s: &mut Studio, _: &mut Tx| s.dna_submit())
-                .build(k)
-        };
-        list = list.child(
-            col()
-                .w_full()
-                .gap(5.)
-                .child(small(*name, k))
-                .child(input.key(format!("dna-field-{i}"))),
-        );
-    }
-    lines().grow(1.).min_h(0.).child(list).child(
-        bar()
-            .child(primary("dna-submit", "Save draft", k, |s, _| {
-                s.dna_submit()
-            }))
-            .child(action("dna-cancel", "Cancel", k, |s, _| {
-                s.dna.form = None;
-                s.dna.error = None
-            })),
-    )
+        items.push(PopupItem::new("remove", "Remove group…"));
+        tx.popup_menu(
+            PopupMenu::new().items(items),
+            anchor.as_str(),
+            move |s: &mut Studio, choice, tx| {
+                let Some(p) = &s.dna.current else { return };
+                if i >= p.groups.len() {
+                    return;
+                }
+                match choice {
+                    Some("rename") => {
+                        s.dna_form(Form::Group(Some(i)));
+                        tx.focus("dna-field-0", false)
+                    }
+                    Some("up") if i > 0 => s.dna_update(|p| p.groups.swap(i, i - 1)),
+                    Some(operation @ ("merge" | "remove")) => {
+                        let before = p.clone();
+                        let mut after = before.clone();
+                        let source = after.groups.remove(i);
+                        let reason = if operation == "merge" && i > 0 {
+                            after.groups[i - 1].rules.extend(source.rules);
+                            "Merge both groups and keep all their rules?"
+                        } else {
+                            "Remove group and its rules?"
+                        };
+                        s.dna_propose(crate::dna::Proposal {
+                            before,
+                            after,
+                            variant: false,
+                            reason: reason.into(),
+                        })
+                    }
+                    _ => (),
+                }
+            },
+        )
+    })
+    .help("Rename, move, merge or remove this group")
 }
 
 fn rules(s: &Studio, p: &Profile, k: &Kit) -> El {
@@ -377,7 +287,7 @@ fn rules(s: &Studio, p: &Profile, k: &Kit) -> El {
             .child(action("dna-details", "Edit details", k, |s, _| {
                 s.dna_form(Form::Details)
             }))
-            .child(action("dna-add-group", "+ Add group", k, |s, _| {
+            .child(action("dna-add-group", "Add group", k, |s, _| {
                 s.dna_form(Form::Group(None))
             }))
             .children(
@@ -399,181 +309,150 @@ fn rules(s: &Studio, p: &Profile, k: &Kit) -> El {
            .child(bar().child(action("dna-reference-start","Learn from a project or video",k,|s,_|s.dna.tab=Tab::References))));
     }
     for (i, g) in p.groups.iter().enumerate() {
+        let collapsed = s.dna.collapsed.contains(&g.id);
         let mut group = section(k).key(format!("dna-group-{i}")).child(
             bar()
-                .child(label(&g.name, k).grow(1.).min_w(0.))
                 .child(action(
                     format!("dna-collapse-{i}"),
-                    if s.dna.collapsed.contains(&g.id) {
-                        "Show"
-                    } else {
-                        "Hide"
-                    },
+                    if collapsed { "Show" } else { "Hide" },
                     k,
                     move |s, _| {
-                        let Some(group) = s.dna.current.as_ref().and_then(|p| p.groups.get(i))
-                        else {
+                        let Some(g) = s.dna.current.as_ref().and_then(|p| p.groups.get(i)) else {
                             return;
                         };
-                        if !s.dna.collapsed.remove(&group.id) {
-                            s.dna.collapsed.insert(group.id.clone());
+                        if !s.dna.collapsed.remove(&g.id) {
+                            s.dna.collapsed.insert(g.id.clone());
                         }
                     },
-                )),
+                ))
+                .child(label(&g.name, k).grow(1.).min_w(0.))
+                .child(small(
+                    format!(
+                        "{} enabled / {}",
+                        g.rules.iter().filter(|r| r.enabled).count(),
+                        g.rules.len()
+                    ),
+                    k,
+                ))
+                .child(action(
+                    format!("dna-add-{i}"),
+                    "Add rule",
+                    k,
+                    move |s, t| {
+                        if let Some(g) = s.dna.current.as_ref().and_then(|p| p.groups.get(i)) {
+                            s.dna.collapsed.remove(&g.id);
+                            s.dna_form(Form::Rule(i, None));
+                            t.focus("dna-field-0", false)
+                        }
+                    },
+                ))
+                .child(group_menu(i, k)),
         );
-        if s.dna.collapsed.contains(&g.id) {
+        if collapsed {
             out = out.child(group);
             continue;
         }
-        group = group.child(
-            bar()
-                .child(action(format!("dna-add-{i}"), "+ Rule", k, move |s, _| {
-                    s.dna_form(Form::Rule(i, None))
-                }))
-                .child(action(
-                    format!("dna-rename-{i}"),
-                    "Rename",
-                    k,
-                    move |s, _| s.dna_form(Form::Group(Some(i))),
-                ))
-                .children((i > 0).then(|| {
-                    action(format!("dna-up-{i}"), "Move up", k, move |s, _| {
-                        s.dna_update(|p| p.groups.swap(i, i - 1))
-                    })
-                }))
-                .child(action(
-                    format!("dna-remove-group-{i}"),
-                    "Remove",
-                    k,
-                    move |s, _| {
-                        let before = s.dna.current.clone().unwrap();
-                        let mut after = before.clone();
-                        after.groups.remove(i);
-                        s.dna_propose(crate::dna::Proposal {
-                            before,
-                            after,
-                            variant: false,
-                            reason: "Remove group and its rules?".into(),
-                        })
-                    },
-                )),
-        );
-        if i > 0 {
-            group = group.child(bar().child(action(
-                format!("merge-{i}"),
-                "Merge into previous group",
+        if g.rules.is_empty() {
+            group = group.child(muted(
+                "Add a rule or ask Chat to suggest one for this group.",
                 k,
-                move |s, _| {
-                    let Some(before) = s.dna.current.clone() else {
-                        return;
-                    };
-                    let mut after = before.clone();
-                    let source = after.groups.remove(i);
-                    after.groups[i - 1].rules.extend(source.rules);
-                    s.dna_propose(crate::dna::Proposal {
-                        before,
-                        after,
-                        variant: false,
-                        reason: "Merge both groups and keep all their rules?".into(),
-                    });
-                },
-            )));
+            ));
         }
         for (j, r) in g.rules.iter().enumerate() {
-            if j > 0 {
-                group = group.child(
-                    bar()
-                        .child(action(
-                            format!("split-{i}-{j}"),
-                            "Split here",
-                            k,
-                            move |s, _| {
-                                let Some(before) = s.dna.current.clone() else {
-                                    return;
-                                };
-                                let mut after = before.clone();
-                                let rules = after.groups[i].rules.split_off(j);
-                                after.groups.insert(
-                                    i + 1,
-                                    emotion_library::dna::Group {
-                                        id: emotion_library::dna::uid(),
-                                        name: "New group".into(),
-                                        rules,
-                                    },
-                                );
-                                s.dna_propose(crate::dna::Proposal {
-                                    before,
-                                    after,
-                                    variant: false,
-                                    reason:
-                                        "Move this rule and the following rules into a new group?"
-                                            .into(),
-                                });
-                            },
-                        ))
-                        .child(action(
-                            format!("up-{i}-{j}"),
-                            "Move rule up",
-                            k,
-                            move |s, _| s.dna_update(|p| p.groups[i].rules.swap(j, j - 1)),
-                        )),
-                );
-            }
-            group = group.child(rule(r, k)).child(
-                bar()
-                    .child(
-                        action(format!("edit-{i}-{j}"), "Edit", k, move |s, _| {
-                            s.dna_form(Form::Rule(i, Some(j)))
-                        })
-                        .disabled(r.locked),
-                    )
-                    .child(
-                        action(
-                            format!("enable-{i}-{j}"),
-                            if r.enabled { "Disable" } else { "Enable" },
-                            k,
-                            move |s, _| {
-                                s.dna_update(|p| {
-                                    let r = &mut p.groups[i].rules[j];
-                                    r.enabled = !r.enabled
-                                })
-                            },
-                        )
-                        .disabled(r.locked),
-                    )
-                    .child(action(
-                        format!("lock-{i}-{j}"),
-                        if r.locked { "Unlock" } else { "Lock" },
+            group = group.child(separator(k));
+            group = group.child(rule(r, k));
+            let mut controls = bar()
+                .child(
+                    action(format!("edit-{i}-{j}"), "Edit", k, move |s, _| {
+                        s.dna_form(Form::Rule(i, Some(j)))
+                    })
+                    .disabled(r.locked),
+                )
+                .child(
+                    action(
+                        format!("enable-{i}-{j}"),
+                        if r.enabled { "Disable" } else { "Enable" },
                         k,
                         move |s, _| {
                             s.dna_update(|p| {
                                 let r = &mut p.groups[i].rules[j];
-                                r.locked = !r.locked
+                                r.enabled = !r.enabled
                             })
                         },
-                    ))
-                    .child(
-                        action(format!("delete-{i}-{j}"), "Remove", k, move |s, _| {
-                            let before = s.dna.current.clone().unwrap();
+                    )
+                    .disabled(r.locked),
+                )
+                .child(action(
+                    format!("lock-{i}-{j}"),
+                    if r.locked { "Unlock" } else { "Lock" },
+                    k,
+                    move |s, _| {
+                        s.dna_update(|p| {
+                            let r = &mut p.groups[i].rules[j];
+                            r.locked = !r.locked
+                        })
+                    },
+                ))
+                .child(
+                    action(format!("delete-{i}-{j}"), "Remove", k, move |s, _| {
+                        let before = s.dna.current.clone().unwrap();
+                        let mut after = before.clone();
+                        after.groups[i].rules.remove(j);
+                        s.dna_propose(crate::dna::Proposal {
+                            before,
+                            after,
+                            variant: false,
+                            reason: "Remove rule?".into(),
+                        })
+                    })
+                    .disabled(r.locked),
+                );
+            if j > 0 {
+                controls = controls
+                    .child(action(
+                        format!("split-{i}-{j}"),
+                        "Split here",
+                        k,
+                        move |s, _| {
+                            let Some(before) = s.dna.current.clone() else {
+                                return;
+                            };
                             let mut after = before.clone();
-                            after.groups[i].rules.remove(j);
+                            let rules = after.groups[i].rules.split_off(j);
+                            after.groups.insert(
+                                i + 1,
+                                emotion_library::dna::Group {
+                                    id: emotion_library::dna::uid(),
+                                    name: "New group".into(),
+                                    rules,
+                                },
+                            );
                             s.dna_propose(crate::dna::Proposal {
                                 before,
                                 after,
                                 variant: false,
-                                reason: "Remove rule?".into(),
-                            })
-                        })
-                        .disabled(r.locked),
-                    ),
-            );
+                                reason: "Move this rule and the following rules into a new group?"
+                                    .into(),
+                            });
+                        },
+                    ))
+                    .child(action(format!("up-{i}-{j}"), "Move up", k, move |s, _| {
+                        s.dna_update(|p| p.groups[i].rules.swap(j, j - 1))
+                    }));
+            }
+            group = group.child(controls);
         }
         out = out.child(group)
     }
     out
 }
 fn rule(r: &Rule, k: &Kit) -> El {
-    let mut details = vec![r.priority.clone()];
+    let priority = match r.priority.as_str() {
+        "must" => "Must",
+        "avoid" => "Avoid",
+        _ => "Prefer",
+    };
+    let mut details = vec![];
     if !r.enabled {
         details.push("Disabled".into())
     }
@@ -588,7 +467,17 @@ fn rule(r: &Rule, k: &Kit) -> El {
         .w_full()
         .gap(4.)
         .child(label(&r.instruction, k))
-        .child(muted(details.join(" · "), k))
+        .child(
+            bar()
+                .child(small(priority, k).color(if r.priority == "avoid" {
+                    k.c.danger.fg
+                } else {
+                    k.c.icon_accent
+                }))
+                .children(
+                    (!details.is_empty()).then(|| muted(details.join(" · "), k).grow(1.).min_w(0.)),
+                ),
+        )
         .children((!r.example.is_empty()).then(|| muted(format!("Example · {}", r.example), k)))
         .children((!r.source.is_empty()).then(|| small(&r.source, k).wrap()))
 }
@@ -599,7 +488,7 @@ fn trials(s: &Studio, p: &Profile, k: &Kit) -> El {
         .child(TextArea::new(&s.dna.trial).auto_grow(2,6).width(None).label("Trial context").placeholder("dish=sauce, aspect=9:16\ndish=bread, aspect=16:9")
               .on_edit(|s:&mut Studio|&mut s.dna.trial).build(k).key("dna-trials"))
         .child(bar().child(primary("dna-test","Try",k,|s,_|s.dna_try(false)))
-              .child(action("dna-save-test","Save cases",k,|s,_|s.dna_try(true)))
+              .child(action("dna-save-test","Save cases",k,|s,_|s.dna_try(true)).disabled(s.dna.trial.text.trim().is_empty()))
               .children((!p.briefs.is_empty()).then(||action("dna-retest","Run saved cases",k,|s,_|{
                   s.dna.trial=TextEdit::new(s.dna.current.as_ref().unwrap().briefs.join("\n"));s.dna_try(false);
               }))));
@@ -621,6 +510,16 @@ fn trials(s: &Studio, p: &Profile, k: &Kit) -> El {
                         s.dna.comparisons.clear()
                     })
                 })),
+        );
+    }
+    if !s.dna.trials.is_empty() && s.dna.trial.text.trim() != s.dna.last_trial {
+        out = out.child(
+            muted(
+                "Showing the last run. Choose Try to update the results and Chat context.",
+                k,
+            )
+            .key("dna-last-run")
+            .role("status"),
         );
     }
     for ctx in &s.dna.trials {
@@ -659,5 +558,46 @@ fn trials(s: &Studio, p: &Profile, k: &Kit) -> El {
             );
         }
     }
-    out
+    let mut saved = section(k).child(label(format!("Saved cases ({})", p.briefs.len()), k));
+    if p.briefs.is_empty() {
+        saved = saved.child(muted(
+            "Save a brief to run it again after changing your rules.",
+            k,
+        ))
+    }
+    for (i, b) in p.briefs.iter().enumerate() {
+        saved = saved.child(separator(k)).child(label(b, k)).child(
+            bar()
+                .child(action(
+                    format!("dna-case-run-{i}"),
+                    "Run",
+                    k,
+                    move |s, _| {
+                        s.dna.trial =
+                            TextEdit::new(s.dna.current.as_ref().unwrap().briefs[i].clone());
+                        s.dna_try(false);
+                    },
+                ))
+                .child(action(
+                    format!("dna-case-edit-{i}"),
+                    "Edit",
+                    k,
+                    move |s, t| {
+                        s.dna_form(Form::Case(i));
+                        t.focus("dna-field-0", false)
+                    },
+                ))
+                .child(action(
+                    format!("dna-case-remove-{i}"),
+                    "Remove",
+                    k,
+                    move |s, _| s.dna_form(Form::RemoveCase(i)),
+                )),
+        );
+    }
+    row()
+        .w_full()
+        .gap(18.)
+        .child(column().child(out))
+        .child(saved.w(272.))
 }

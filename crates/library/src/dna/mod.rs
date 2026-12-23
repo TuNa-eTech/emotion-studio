@@ -151,6 +151,31 @@ impl From<&Profile> for Summary {
     }
 }
 
+impl Rule {
+    /// Sources use the same fields as rules, before they belong to any group.
+    pub fn validate_fields(&self) -> Result<()> {
+        check_text(&self.instruction, 32_768, "instruction")?;
+        if !matches!(self.priority.as_str(), "must" | "prefer" | "avoid") {
+            return Err("Choose must, prefer or avoid for the rule priority.".into());
+        }
+        if self.key.trim().is_empty() != self.value.trim().is_empty() {
+            return Err("Specify both the rule key and its value.".into());
+        }
+        if self.when.len() > 128
+            || self.source.len() > 8192
+            || self.example.len() > 32768
+            || self.key.len() > 1024
+            || self.value.len() > 8192
+        {
+            return Err("Shorten the rule or split it into smaller rules.".into());
+        }
+        for condition in &self.when {
+            condition.validate()?;
+        }
+        Ok(())
+    }
+}
+
 impl Profile {
     pub fn validate(&self) -> Result<()> {
         files::validate_id(&self.id)?;
@@ -177,24 +202,7 @@ impl Profile {
             check_text(&group.name, 1024, "group name")?;
             for rule in &group.rules {
                 check_id(&rule.id, &mut ids)?;
-                check_text(&rule.instruction, 32_768, "instruction")?;
-                if !matches!(rule.priority.as_str(), "must" | "prefer" | "avoid") {
-                    return Err("Choose must, prefer or avoid for the rule priority.".into());
-                }
-                if rule.key.trim().is_empty() != rule.value.trim().is_empty() {
-                    return Err("Specify both the rule key and its value.".into());
-                }
-                if rule.when.len() > 128
-                    || rule.source.len() > 8192
-                    || rule.example.len() > 32768
-                    || rule.key.len() > 1024
-                    || rule.value.len() > 8192
-                {
-                    return Err("Shorten the rule or split it into smaller rules.".into());
-                }
-                for condition in &rule.when {
-                    condition.validate()?;
-                }
+                rule.validate_fields()?;
             }
         }
         Ok(())

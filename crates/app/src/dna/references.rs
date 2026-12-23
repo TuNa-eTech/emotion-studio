@@ -25,6 +25,18 @@ pub struct Check {
     pub edits: Vec<Edit>,
 }
 
+pub(super) fn same_observation(a: &Rule, b: &Rule) -> bool {
+    a.key == b.key && a.value == b.value && (!a.key.is_empty() || a.instruction == b.instruction)
+}
+
+pub(super) fn observation_text(r: &Rule) -> String {
+    if r.key.is_empty() {
+        format!("{} · {}", r.source, r.instruction)
+    } else {
+        format!("{}={} · {} · {}", r.key, r.value, r.source, r.instruction)
+    }
+}
+
 pub fn observation(key: &str, value: &str, instruction: &str, source: &str) -> Rule {
     Rule {
         id: uid(),
@@ -318,23 +330,69 @@ impl Studio {
             }
         }
     }
-    pub fn save_sources(&mut self, items: Vec<Rule>) {
-        let Some(p) = &self.dna.current else { return };
-        match self
-            .dna_store()
-            .replace_sources(&p.id, &self.dna.refs.items, &items)
-        {
-            Ok(()) => {
-                self.dna.refs.items = items;
-                self.source_selection();
+    fn commit_sources(&mut self, items: Vec<Rule>) -> Result<(), String> {
+        let p = self.dna.current.as_ref().ok_or("Choose a style.")?;
+        self.dna_store()
+            .replace_sources(&p.id, &self.dna.refs.items, &items)?;
+        self.dna
+            .refs
+            .checked
+            .retain(|id| items.iter().any(|r| &r.id == id));
+        self.dna.refs.items = items;
+        self.source_selection();
+        self.dna.error = None;
+        Ok(())
+    }
+    pub(super) fn edit_observation(&mut self, form: &Form) -> Result<(), String> {
+        let mut items = self.dna.refs.items.clone();
+        let find = |id: &String| {
+            items
+                .iter()
+                .position(|v| &v.id == id)
+                .ok_or("Source changed. Reopen the style.")
+        };
+        match form {
+            Form::RemoveSource(id) => {
+                items.remove(find(id)?);
             }
-            Err(e) => self.dna.error = Some(e),
+            Form::Source(id) => {
+                let index = id.as_ref().map(find).transpose()?;
+                let field = |n: usize| self.dna.fields[n].text.trim().to_string();
+                let mut item = index
+                    .map(|i| items[i].clone())
+                    .unwrap_or_else(|| observation("", "", "", ""));
+                item.instruction = field(0);
+                item.source = field(1);
+                if item.source.is_empty() {
+                    item.source = "Manual note".into()
+                }
+                item.key = field(2);
+                item.value = field(3);
+                if let Some(i) = index
+                    && item != items[i]
+                    && item.source == items[i].source
+                    && item.source != "Manual note"
+                    && !item.source.ends_with(" · Edited")
+                {
+                    item.source.push_str(" · Edited");
+                }
+                item.validate_fields()?;
+                if let Some(i) = index {
+                    items[i] = item
+                } else {
+                    items.push(item)
+                }
+            }
+            _ => return Err("Open a source first.".into()),
         }
+        self.commit_sources(items)
     }
     pub fn add_sources(&mut self, rules: Vec<Rule>) {
         let mut items = self.dna.refs.items.clone();
         append(&mut items, rules);
-        self.save_sources(items);
+        if let Err(e) = self.commit_sources(items) {
+            self.dna.error = Some(e)
+        }
     }
     pub fn source_selection(&mut self) {
         let refs = &self.dna.refs;
@@ -342,11 +400,17 @@ impl Studio {
             .items
             .iter()
             .filter(|r| refs.checked.contains(&r.id))
-            .map(|r| format!("{} · {}", r.source, r.instruction))
+            .map(observation_text)
             .collect();
+        let attached = self.dna_chat.sources.len();
         self.dna_chat
             .sources
             .retain(|r| self.dna.sources.contains(r));
+        if attached != self.dna_chat.sources.len() && self.dna_chat.approval.take().is_some() {
+            self.dna_chat.details = false;
+            self.dna_chat.message =
+                "A selected source changed. Check your attachments and review again.".into();
+        }
     }
     pub fn capture_dna_project(&mut self, selection: bool) {
         if self.locked() {
@@ -385,11 +449,8 @@ impl Studio {
                     .groups
                     .iter()
                     .flat_map(|g| &g.rules)
-                    .any(|i| i.key == r.key && i.value == r.value)
-                && !group
-                    .rules
-                    .iter()
-                    .any(|i| i.key == r.key && i.value == r.value)
+                    .any(|i| same_observation(i, r))
+                && !group.rules.iter().any(|i| same_observation(i, r))
             {
                 group.rules.push(Rule {
                     id: uid(),

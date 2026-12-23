@@ -1,8 +1,9 @@
 //! The Creative DNA composer uses one-shot approvals, even in a trusted project.
 use emotion_agent::{Agent, Missing, Writing};
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, Kit, TextArea};
 
+use super::brand::accent;
 use super::page::{heading, muted, small, tile};
 use crate::chat::Found;
 use crate::dna::Tab;
@@ -18,9 +19,42 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         body = body
             .child(heading("What should your videos feel like?", k))
             .child(muted(
-                "Describe a style or ask a question. Use @ for observations and # for goals.",
+                "Describe a style or choose a starting point. You can review the full message before sending.",
                 k,
             ));
+    }
+    if chat.history.is_empty() && chat.approval.is_none() && chat.job.is_none() {
+        let mut examples = row().w_full().gap(6.);
+        for (i, goal, prompt) in [
+            (
+                0,
+                GOALS[0],
+                "Suggest three concrete editing rules for this style. Ask about my audience and format first.",
+            ),
+            (
+                1,
+                GOALS[1],
+                "Check my rules for conflicts. Explain which rules would apply and why.",
+            ),
+            (
+                3,
+                GOALS[3],
+                "Propose a variant for a new audience. Ask which audience and what should stay the same.",
+            ),
+        ] {
+            examples = examples.child(
+                button(goal)
+                    .disabled(!chat.composer.text.is_empty())
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| {
+                        s.dna_chat.goal = Some(goal);
+                        s.dna_chat.composer = rune::TextEdit::new(prompt);
+                        tx.focus("dna-message", false)
+                    })
+                    .build(k)
+                    .key(format!("dna-starter-{i}")),
+            );
+        }
+        body = body.child(examples);
     }
     if !chat.message.is_empty() {
         body = body.child(
@@ -107,8 +141,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
                             .key("dna-back"),
                     )
                     .child(
-                        button("Allow once")
-                            .variant(ButtonVariant::Contrast)
+                        accent(button("Allow once"), k)
                             .disabled(!matches!(ready, Some(Found::Ready(_))))
                             .on_press(Studio::send_dna_message)
                             .build(k)
@@ -125,11 +158,13 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .and_then(|id| s.dna.current.as_ref()?.groups.iter().find(|g| &g.id == id));
     let scope = group.map_or("All groups", |g| &g.name);
     let refs = if chat.sources.is_empty() {
-        "@".into()
+        "@ Sources".into()
     } else {
         format!("@ {}", chat.sources.len())
     };
-    let goal = chat.goal.map_or("#".into(), |goal| format!("# {goal}"));
+    let goal = chat
+        .goal
+        .map_or("# Goal".into(), |goal| format!("# {goal}"));
     let actions = row()
         .w_full()
         .center_y()
@@ -206,12 +241,14 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         .on_submit(|s: &mut Studio, _: &mut Tx| s.review_dna_message())
         .build(k)
         .key("dna-message");
-    let review = button(if width < 360. {
-        "Review"
-    } else {
-        "Review message"
-    })
-    .variant(ButtonVariant::Contrast)
+    let review = accent(
+        button(if width < 400. {
+            "Review"
+        } else {
+            "Review message"
+        }),
+        k,
+    )
     .disabled(chat.blocked() || chat.composer.text.trim().is_empty() || !Writing::available(agent))
     .on_press(Studio::review_dna_message)
     .build(k)
@@ -239,7 +276,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             .w_full()
             .padding(8.)
             .gap(8.)
-            .child(input)
+            .child(input.fill(k.c.page).radius(6.))
             .child(choices),
     );
     if !chat.history.is_empty() {
@@ -289,9 +326,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
 }
 
 fn button(name: impl Into<String>) -> Button {
-    Button::new(name.into())
-        .variant(ButtonVariant::Outline)
-        .control_size(ControlSize::Small)
+    Button::new(name.into()).variant(ButtonVariant::Outline)
 }
 
 fn chooser(name: &str, k: &Kit) -> El {

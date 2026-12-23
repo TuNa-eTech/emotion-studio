@@ -51,6 +51,7 @@ pub struct Workspace {
     pub form: Option<Form>,
     pub fields: Vec<TextEdit>,
     pub trial: TextEdit,
+    pub last_trial: String,
     pub trials: Vec<Context>,
     pub comparisons: Vec<Profile>,
     pub collapsed: BTreeSet<String>,
@@ -70,6 +71,11 @@ struct Search {
 
 #[derive(Clone)]
 pub enum Form {
+    Create { chat: bool, seed: Box<Profile> },
+    Case(usize),
+    RemoveCase(usize),
+    Source(Option<String>),
+    RemoveSource(String),
     Details,
     Group(Option<usize>),
     Rule(usize, Option<usize>),
@@ -180,7 +186,7 @@ impl Studio {
         changed
     }
     pub fn dna_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
-        if self.dna_chat_key(event, tx) {
+        if self.dna.form.is_none() && self.dna_chat_key(event, tx) {
             return true;
         }
         if event.key != Key::Escape {
@@ -225,30 +231,41 @@ impl Studio {
         self.reset_dna_chat();
         self.load_dna_sources();
     }
-    pub fn dna_new(&mut self) {
-        let mut p = Profile {
-            id: uid(),
-            name: "Untitled DNA".into(),
-            ..Default::default()
-        };
-        if let Err(e) = self.dna_store().save(&mut p) {
+    pub fn begin_dna(&mut self, chat: bool, tx: &mut Tx) {
+        self.dna_form(Form::Create {
+            chat,
+            seed: Box::new(Profile {
+                id: uid(),
+                ..Default::default()
+            }),
+        });
+        tx.focus("dna-field-0", false);
+    }
+    fn create_dna(&mut self, mut profile: Profile, chat: bool) -> bool {
+        if let Err(e) = self.dna_store().save(&mut profile) {
             self.dna.error = Some(e);
-            return;
+            return false;
         }
         self.refresh_dna();
-        self.show_dna(p);
+        self.show_dna(profile);
+        if chat {
+            self.dna.tab = Tab::Chat
+        }
+        true
     }
     pub fn dna_from_project(&mut self) {
         if self.locked() {
             return;
         }
         self.go(Page::CreativeDna);
-        self.dna_new();
-        if self.dna.error.is_some() {
+        let profile = Profile {
+            id: uid(),
+            name: self.history.project().title.clone(),
+            ..Default::default()
+        };
+        if !self.create_dna(profile, false) {
             return;
         }
-        let name = self.history.project().title.clone();
-        self.dna_update(|p| p.name = name);
         self.dna.tab = Tab::References;
         self.capture_dna_project(self.timeline.region.is_some());
     }
@@ -288,6 +305,10 @@ impl Studio {
             *old = summary;
         }
         self.dna.refs.review = None;
+        self.dna
+            .selected
+            .take_if(|id| !next.groups.iter().any(|g| g.id == *id));
+        self.dna.confirm = None;
         self.dna.current = Some(next);
         true
     }
@@ -298,12 +319,11 @@ impl Studio {
     }
     pub fn dna_copy(&mut self, variant: bool) {
         let Some(p) = &self.dna.current else { return };
-        match self.dna_store().copy(p, variant) {
-            Ok(p) => {
-                self.refresh_dna();
-                self.show_dna(p);
-                self.dna_form(Form::Details);
-            }
+        match self.dna_store().prepare_copy(p, variant) {
+            Ok(copy) => self.dna_form(Form::Create {
+                chat: false,
+                seed: Box::new(copy),
+            }),
             Err(e) => self.dna.error = Some(e),
         }
     }
@@ -355,9 +375,35 @@ impl Studio {
         }
     }
     pub fn dna_form(&mut self, form: Form) {
-        let Some(p) = &self.dna.current else { return };
+        let p = match &form {
+            Form::Create { seed, .. } => seed.as_ref(),
+            _ => {
+                let Some(p) = &self.dna.current else { return };
+                p
+            }
+        };
         let fields = match form {
-            Form::Details => vec![
+            Form::Case(i) | Form::RemoveCase(i) => vec![p.briefs[i].clone()],
+            Form::Source(ref id) => {
+                let r = id
+                    .as_ref()
+                    .and_then(|id| self.dna.refs.items.iter().find(|r| r.id == *id))
+                    .cloned()
+                    .unwrap_or_default();
+                let origin = if r.source == "Manual note" {
+                    String::new()
+                } else {
+                    r.source
+                };
+                vec![r.instruction, origin, r.key, r.value]
+            }
+            Form::RemoveSource(ref id) => {
+                let Some(r) = self.dna.refs.items.iter().find(|r| r.id == *id) else {
+                    return;
+                };
+                vec![r.instruction.clone()]
+            }
+            Form::Create { .. } | Form::Details => vec![
                 p.name.clone(),
                 p.description.clone(),
                 p.language.clone(),
@@ -381,19 +427,47 @@ impl Studio {
                 ]
             }
         };
+        self.dna.notice = None;
         self.dna.form = Some(form);
         self.dna.fields = fields.into_iter().map(TextEdit::new).collect();
         self.dna.fields[0].focused = true;
         self.dna.error = None;
     }
     pub fn dna_submit(&mut self) {
-        let Some(mut p) = self.dna.current.clone() else {
+        let Some(form) = self.dna.form.clone() else {
             return;
         };
+        let mut p = match &form {
+            Form::Create { seed, .. } => seed.as_ref().clone(),
+            _ => {
+                let Some(p) = self.dna.current.clone() else {
+                    return;
+                };
+                p
+            }
+        };
         let field = |n: usize| self.dna.fields[n].text.trim().to_owned();
-        match self.dna.form {
-            None => return,
-            Some(Form::Details) => {
+        match form {
+            Form::Source(_) | Form::RemoveSource(_) => {
+                match self.edit_observation(&form) {
+                    Ok(()) => {
+                        self.dna.form = None;
+                        self.dna.notice = Some("Sources updated on this Mac.".into());
+                    }
+                    Err(e) => self.dna.error = Some(e),
+                }
+                return;
+            }
+            Form::Case(i) => {
+                if let Err(e) = replace_case(&mut p, i, &field(0)) {
+                    self.dna.error = Some(e);
+                    return;
+                }
+            }
+            Form::RemoveCase(i) => {
+                p.briefs.remove(i);
+            }
+            Form::Details | Form::Create { .. } => {
                 p.name = field(0);
                 p.description = field(1);
                 p.language = field(2);
@@ -404,7 +478,7 @@ impl Studio {
                     .map(str::to_owned)
                     .collect();
             }
-            Some(Form::Group(i)) => {
+            Form::Group(i) => {
                 if let Some(i) = i {
                     p.groups[i].name = field(0)
                 } else {
@@ -415,7 +489,7 @@ impl Studio {
                     });
                 }
             }
-            Some(Form::Rule(i, j)) => {
+            Form::Rule(i, j) => {
                 let rules = &mut p.groups[i].rules;
                 let mut r = j.map(|j| rules[j].clone()).unwrap_or_else(|| Rule {
                     id: uid(),
@@ -441,7 +515,35 @@ impl Studio {
                 }
             }
         }
+        if let Form::Create { chat, .. } = form {
+            self.create_dna(p, chat);
+            return;
+        }
+        // Only follow the edited case (or the full saved set). The user
+        // may be trying a different, unsaved brief in the same tab.
+        let updated_trial = match (&form, &self.dna.current) {
+            (Form::Case(i) | Form::RemoveCase(i), Some(old)) => {
+                let trial = &self.dna.trial.text;
+                if trial == &old.briefs[*i] {
+                    Some(if matches!(form, Form::Case(_)) {
+                        p.briefs[*i].clone()
+                    } else {
+                        String::new()
+                    })
+                } else if trial == &old.briefs.join("\n") {
+                    Some(p.briefs.join("\n"))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
         if self.dna_write(p, false) {
+            if let Some(text) = updated_trial {
+                self.dna.trial = TextEdit::new(text);
+                self.dna.comparisons.clear();
+                self.dna_try(false);
+            }
             self.dna.form = None;
         }
     }
@@ -465,7 +567,11 @@ impl Studio {
     }
     pub fn dna_try(&mut self, save: bool) {
         let raw = self.dna.trial.text.trim();
-        let mut cases = raw.lines().map(context).collect::<Result<Vec<_>, _>>();
+        let mut cases = raw
+            .lines()
+            .filter(|v| !v.trim().is_empty())
+            .map(trial_context)
+            .collect::<Result<Vec<_>, _>>();
         if raw.is_empty() {
             cases = Ok(vec![Context::new()])
         }
@@ -474,9 +580,15 @@ impl Studio {
                 self.dna.refs.review = None;
                 self.dna.context = cases[0].clone();
                 self.dna.trials = cases;
+                self.dna.last_trial = raw.to_owned();
                 self.dna.error = None;
                 if save && !raw.is_empty() {
-                    let lines = raw.lines().map(str::to_owned).collect::<Vec<_>>();
+                    let lines = raw
+                        .lines()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>();
                     self.dna_update(|p| {
                         for line in lines {
                             if !p.briefs.contains(&line) {
@@ -489,4 +601,29 @@ impl Studio {
             Err(e) => self.dna.error = Some(e),
         }
     }
+}
+
+fn trial_context(value: &str) -> Result<Context, String> {
+    let ctx = context(value)?;
+    if ctx.is_empty() {
+        return Err("Enter a case as key=value.".into());
+    }
+    Ok(ctx)
+}
+
+fn replace_case(profile: &mut Profile, index: usize, value: &str) -> Result<(), String> {
+    if value.is_empty() || value.lines().count() != 1 {
+        return Err("Enter one case per saved entry.".into());
+    }
+    trial_context(value)?;
+    if profile
+        .briefs
+        .iter()
+        .enumerate()
+        .any(|(i, b)| i != index && b == value)
+    {
+        return Err("This case is already saved.".into());
+    }
+    profile.briefs[index] = value.to_owned();
+    Ok(())
 }

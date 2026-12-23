@@ -69,10 +69,145 @@ const CASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "dna-cancel",
+        &["creative-dna", "new-dna", "type:Do not save", "dna-cancel"],
+    ),
+    (
+        "dna-duplicate",
+        &[
+            "creative-dna",
+            "manage-kitchen",
+            "menu:copy",
+            "dna-cancel",
+            "dna-list",
+            "manage-kitchen",
+            "menu:copy",
+            "dna-submit",
+            "dna-publish",
+            "dna-list",
+        ],
+    ),
+    (
+        "dna-scroll",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-References",
+            "scroll-sources",
+            "dna-learn",
+        ],
+    ),
+    (
+        "dna-starter",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-Chat",
+            "dna-starter-1",
+        ],
+    ),
+    (
+        "dna-manage",
+        &[
+            "creative-dna",
+            "manage-kitchen",
+            "menu:edit",
+            "dna-field-1",
+            "type:Recipe videos",
+            "dna-submit",
+            "dna-list",
+            "manage-kitchen",
+            "menu:archive",
+            "dna-archive",
+            "unarchive-kitchen",
+            "dna-publish",
+        ],
+    ),
+    (
+        "dna-delete",
+        &[
+            "creative-dna",
+            "manage-kitchen",
+            "menu:delete",
+            "dna-cancel-delete",
+            "dna-delete",
+            "dna-do-delete",
+        ],
+    ),
+    (
+        "dna-briefs",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-Try",
+            "dna-trials",
+            "type:dish=sauce",
+            "dna-save-test",
+            "dna-case-edit-0",
+            "type:x",
+            "dna-submit",
+            "dna-case-run-0",
+            "dna-publish",
+            "dna-trials",
+            "type:unsaved",
+            "dna-case-remove-0",
+            "dna-submit",
+            "dna-publish",
+        ],
+    ),
+    (
+        "dna-notes",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-tab-References",
+            "dna-add-source",
+            "type:Show bubbles",
+            "dna-submit",
+            "dna-source-0",
+            "dna-add-source",
+            "type:Keep this",
+            "dna-submit",
+            "dna-edit-source-1",
+            "dna-field-1",
+            "type:Sample",
+            "dna-submit",
+            "dna-drop-0",
+            "dna-cancel",
+            "dna-drop-0",
+            "dna-submit",
+        ],
+    ),
+    (
+        "dna-rules",
+        &[
+            "creative-dna",
+            "open-kitchen",
+            "dna-manage-group-0",
+            "menu:rename",
+            "type:x",
+            "dna-submit",
+            "edit-0-0",
+            "dna-priority-must",
+            "dna-submit",
+            "dna-publish",
+            "delete-0-0",
+            "dna-accept",
+            "dna-publish",
+            "dna-manage-group-0",
+            "menu:remove",
+            "dna-accept",
+            "dna-publish",
+        ],
+    ),
+    (
         "dna-author",
         &[
             "creative-dna",
             "new-dna",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
             "dna-add-group",
             "dna-field-0",
             "type:料理 · Bếp · مطبخ",
@@ -95,7 +230,6 @@ const CASES: &[(&str, &[&str])] = &[
         &[
             "creative-dna",
             "dna-capture",
-            "scroll-sources",
             "dna-source-0",
             "dna-promote",
             "dna-accept",
@@ -107,6 +241,9 @@ const CASES: &[(&str, &[&str])] = &[
         &[
             "creative-dna",
             "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
             "dna-message",
             "type:Keep real sounds.",
             "dna-send",
@@ -438,7 +575,19 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let home = tempfile::tempdir()?;
     if matches!(
         name,
-        "dna-style" | "dna-pin" | "dna-agent" | "dna-lesson" | "dna-variants"
+        "dna-style"
+            | "dna-pin"
+            | "dna-agent"
+            | "dna-lesson"
+            | "dna-variants"
+            | "dna-duplicate"
+            | "dna-scroll"
+            | "dna-starter"
+            | "dna-manage"
+            | "dna-delete"
+            | "dna-briefs"
+            | "dna-notes"
+            | "dna-rules"
     ) {
         seed_styles(home.path(), name == "dna-variants")?;
     }
@@ -515,6 +664,15 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let (w, h) = if matches!(
         name,
         "dna-style"
+            | "dna-cancel"
+            | "dna-duplicate"
+            | "dna-scroll"
+            | "dna-starter"
+            | "dna-manage"
+            | "dna-delete"
+            | "dna-briefs"
+            | "dna-notes"
+            | "dna-rules"
             | "dna-author"
             | "dna-sources"
             | "dna-proposal"
@@ -833,6 +991,114 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     !turns[1].contains(private),
                     "first style leaked into the next turn"
                 );
+            }
+        }
+        "dna-duplicate" => {
+            let root = home.path().join("projects/.creative-dna");
+            let files = fs::read_dir(root)?
+                .flatten()
+                .map(|e| e.path())
+                .filter(|d| d.join("head.json").is_file() && !d.ends_with("kitchen"))
+                .collect::<Vec<_>>();
+            ensure!(files.len() == 1, "Canceled duplicate left a profile");
+            let copy: Value = serde_json::from_slice(&fs::read(files[0].join("v1.json"))?)?;
+            ensure!(
+                copy["name"] == "Bếp · Copy"
+                    && copy["groups"][0]["rules"][0]["instruction"] == "Show thickness"
+            );
+            rect("open-kitchen")?;
+        }
+        "dna-scroll" => {
+            rect("dna-learn")?;
+            ensure!(nodes.iter().any(|e| e["text"] == "Turn off suggestions"));
+        }
+        "dna-starter" => {
+            rect("dna-send")?;
+            ensure!(nodes.iter().any(|e| {
+                e["label"] == "Creative DNA message"
+                    && e["focused"] == true
+                    && e["text"]
+                        .as_str()
+                        .is_some_and(|text| text.contains("conflicts"))
+            }));
+            ensure!(find("dna-allow").is_none());
+        }
+        "dna-cancel" | "dna-delete" => {
+            rect("new-dna")?;
+            let root = home.path().join("projects/.creative-dna");
+            ensure!(
+                !root.exists()
+                    || !fs::read_dir(root)?
+                        .flatten()
+                        .any(|e| e.path().join("head.json").is_file()),
+                "Profile still present"
+            );
+        }
+        "dna-manage" | "dna-briefs" | "dna-notes" | "dna-rules" => {
+            let dir = home.path().join("projects/.creative-dna/kitchen");
+            let read = |file: &str| -> Result<Value> {
+                Ok(serde_json::from_slice(
+                    &fs::read(dir.join(file)).with_context(|| format!("Missing {file}"))?,
+                )?)
+            };
+            let original = read("v1.json")?;
+            ensure!(
+                original["groups"][0]["name"] == "Cooking"
+                    && original["briefs"].is_null()
+                    && original["description"].is_null()
+            );
+            match name {
+                "dna-notes" => {
+                    let items = read("sources.json")?;
+                    ensure!(
+                        items.as_array().unwrap().len() == 1
+                            && items[0]["instruction"] == "Keep this"
+                            && items[0]["source"] == "Sample"
+                    );
+                    rect("dna-edit-source-0")?;
+                    ensure!(read("head.json")?["draft"] == 1);
+                }
+                "dna-manage" => {
+                    let p = read("v2.json")?;
+                    ensure!(
+                        p["description"] == "Recipe videos"
+                            && p["archived"] != true
+                            && p["draft"].as_u64().unwrap() >= 4
+                    );
+                }
+                "dna-briefs" => {
+                    ensure!(
+                        nodes
+                            .iter()
+                            .any(|x| x["text"].as_str().is_some_and(|s| s.contains("unsaved"))),
+                        "Removing a saved case lost the unsaved trial"
+                    );
+                    rect("dna-last-run")?;
+                    let saved = read("v2.json")?;
+                    ensure!(saved["briefs"][0].as_str().is_some_and(|v| v.contains('x')));
+                    ensure!(
+                        read("v3.json")?["briefs"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty)
+                    );
+                }
+                _ => {
+                    let edited = read("v2.json")?;
+                    ensure!(
+                        edited["groups"][0]["name"] != "Cooking"
+                            && edited["groups"][0]["rules"][0]["priority"] == "must"
+                    );
+                    ensure!(
+                        read("v3.json")?["groups"][0]["rules"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty)
+                    );
+                    ensure!(
+                        read("v4.json")?["groups"]
+                            .as_array()
+                            .is_none_or(Vec::is_empty)
+                    );
+                }
             }
         }
         "dna-variants" => {

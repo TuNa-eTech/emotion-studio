@@ -255,6 +255,13 @@ impl Store {
     }
 
     pub fn copy(&self, profile: &Profile, variant: bool) -> Result<Profile> {
+        let mut new = self.prepare_copy(profile, variant)?;
+        self.save(&mut new)?;
+        Ok(new)
+    }
+
+    /// Build a standalone copy or a pinned variant without writing it until confirmed.
+    pub fn prepare_copy(&self, profile: &Profile, variant: bool) -> Result<Profile> {
         let pin = Pin {
             id: profile.id.clone(),
             revision: profile.revision,
@@ -272,7 +279,6 @@ impl Store {
         new.learning = false;
         new.name
             .push_str(if variant { " · Variant" } else { " · Copy" });
-        self.save(&mut new)?;
         Ok(new)
     }
 
