@@ -95,10 +95,13 @@ jobs:
         env:
           APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
         run: |
-          rune bundle --manifest-path crates/app/Cargo.toml \
+          df -h .
+          PATH="$GITHUB_WORKSPACE/.github/macos-bundle:$PATH" rune bundle --manifest-path crates/app/Cargo.toml \
             --bin-path target/dist/emotion-studio \
             --build-version "${{ github.run_number }}" \
             --out-dir dist
+          hdiutil verify dist/*.dmg
+          unzip -p dist/*.app.zip "*/Contents/Resources/licenses/webpki-roots.txt" | cmp - crates/app/assets/licenses/webpki-roots.txt
       - uses: actions/upload-artifact@v7
         with:
           name: emotion-studio-macos-${{ github.sha }}
