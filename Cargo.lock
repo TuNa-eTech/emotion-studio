@@ -717,6 +717,7 @@ dependencies = [
  "fframes",
  "fframes_skia_renderer",
  "image",
+ "serde_json",
 ]
 
 [[package]]
@@ -4342,7 +4343,9 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "png 0.18.1",
  "serde_json",
+ "tempfile",
  "xshell",
 ]
 

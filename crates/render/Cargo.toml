@@ -16,3 +16,6 @@ image.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 fframes = { workspace = true, features = ["videotoolbox"] }
 fframes_skia_renderer = { workspace = true, features = ["metal"] }
+
+[dev-dependencies]
+serde_json.workspace = true

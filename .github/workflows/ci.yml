@@ -14,6 +14,7 @@ permissions:
   contents: read
 
 env:
+  VERIFY_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || 'HEAD' }}
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   CARGO_NET_GIT_FETCH_WITH_CLI: true
@@ -24,6 +25,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - run: rustup toolchain install || rustup show
       - uses: Swatinem/rust-cache@v2
         with:
@@ -34,39 +37,43 @@ jobs:
           key: rune-cli-${{ runner.os }}-${{ hashFiles('.rune-pin.json') }}
       - name: Install rune CLI at the revision in .rune-pin.json
         run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
-      - run: cargo fmt --all --check
       - run: rune pins check
       - name: Licences (no GPL encoders), advisories, sources
         uses: EmbarkStudios/cargo-deny-action@v2
-      - run: cargo clippy -p emotion-project -p emotion-library -p xtask --all-targets -- -D warnings
-      - run: cargo test -p emotion-project -p emotion-library -p xtask
+      - run: cargo run --locked -p xtask -- verify --portable --base "$VERIFY_BASE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: portable-checks
+          path: out/verification/report.json
+          retention-days: 14
 
   # The app only builds on macOS so far (Metal backend).
   macos-check:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
       - name: System libraries for fframes
         run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
       - run: rustup toolchain install || rustup show
       - uses: Swatinem/rust-cache@v2
         with:
           key: check
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
-      - name: UI snapshot
-        run: cargo run -p emotion-studio -- --snap out/app.png --scene middle
-        continue-on-error: true
+      - name: Workspace, golden video and Rune interactions
+        run: cargo run --locked -p xtask -- verify --full --base "$VERIFY_BASE"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: ui-snapshot
-          path: out/app.png
-          if-no-files-found: ignore
+          name: studio-verification
+          path: out/verification/
+          if-no-files-found: error
           retention-days: 14
 
   # The shipped build: `dist` profile, packaged by `rune bundle` as .app.zip and .dmg.
   macos-bundle:
+    needs: [quick, macos-check]
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7

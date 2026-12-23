@@ -1,0 +1,10 @@
+{
+  "version": 1, "title": "25fps motion", "size": "16:9", "fps": 25,
+  "background": "#000000", "duration": 50,
+  "tracks": [{"id": "bar", "name": "Bar"}],
+  "clips": [
+    {"id": "bar", "track": "bar", "label": "Marker", "start": 0, "duration": 50,
+     "content": {"Rect": {"x": 200, "y": 0, "width": 200, "height": 1080, "radius": 0, "fill": "#ffffff"}},
+     "motion": [[0, 0], [980, 0]], "fade": [0, 0]}
+  ]
+}

@@ -78,10 +78,14 @@ pub(super) fn execute(job: &Job, project: &Project, files: &Files, root: &Path) 
         return Err("Credential changed".into());
     }
     // Only local preparation can return NotSent. From here a charge is possible.
+    Ok(send(adapter, &key, job, audio, root))
+}
+
+fn send(adapter: &dyn Adapter, key: &str, job: &Job, audio: Option<Audio>, root: &Path) -> Event {
     let result = adapter
-        .generate(&key, req, audio)
+        .generate(key, &job.request, audio)
         .and_then(|o| store(root, job, o));
-    Ok(Event::Completed(job.id, result))
+    Event::Completed(job.id, result)
 }
 fn store(root: &Path, job: &Job, o: Output) -> Answer<ResultInfo> {
     let mut result = ResultInfo {
@@ -169,6 +173,48 @@ pub fn place(
     edits.extend(plan.edits);
     Ok(clips)
 }
+fn placements(
+    data: &Data,
+    project: &str,
+    plan: u64,
+    resolve: impl Fn(&ResultInfo) -> Answer<PathBuf>,
+) -> Answer<(Vec<PathBuf>, Vec<Placement>)> {
+    let mut paths = vec![];
+    let mut items = vec![];
+    let mut ends = std::collections::BTreeMap::new();
+    for j in data
+        .jobs
+        .iter()
+        .filter(|j| j.project == project && j.plan == plan)
+    {
+        if j.active() || j.state == State::Review {
+            return Err("Finish or dismiss pending steps first.".into());
+        }
+        let Some(o) = &j.output else { continue };
+        let offset = match j.request.after {
+            Some(i) => *ends.get(&(plan + i as u64)).ok_or("Missing prerequisite")?,
+            None => 0u32,
+        };
+        let at_ms = offset.checked_add(j.request.at_ms).ok_or("Invalid time")?;
+        ends.insert(j.id, at_ms.saturating_add(o.duration_ms));
+        if !o.file.is_empty() {
+            paths.push(resolve(o)?);
+        }
+        if !o.file.is_empty() || !o.captions.is_empty() {
+            items.push(Placement {
+                at_ms,
+                checksum: o.checksum.clone(),
+                captions: o.captions.clone(),
+            });
+        }
+    }
+    Ok((paths, items))
+}
+
+#[cfg(test)]
+#[path = "simulator.rs"]
+mod simulator;
+
 impl Ai {
     pub fn output_path(&self, out: &ResultInfo) -> Answer<PathBuf> {
         let root = self
@@ -201,35 +247,7 @@ impl Studio {
         }
         let project = self.ai_project()?;
         let data = self.ai.data().ok_or("AI storage unavailable")?;
-        let mut paths = vec![];
-        let mut items = vec![];
-        let mut ends = std::collections::BTreeMap::new();
-        for j in data
-            .jobs
-            .iter()
-            .filter(|j| j.project == project && j.plan == plan)
-        {
-            if j.active() || j.state == State::Review {
-                return Err("Finish or dismiss pending steps first.".into());
-            }
-            let Some(o) = &j.output else { continue };
-            let offset = match j.request.after {
-                Some(i) => *ends.get(&(plan + i as u64)).ok_or("Missing prerequisite")?,
-                None => 0u32,
-            };
-            let at_ms = offset.checked_add(j.request.at_ms).ok_or("Invalid time")?;
-            ends.insert(j.id, at_ms.saturating_add(o.duration_ms));
-            if !o.file.is_empty() {
-                paths.push(self.ai.output_path(o)?);
-            }
-            if !o.file.is_empty() || !o.captions.is_empty() {
-                items.push(Placement {
-                    at_ms,
-                    checksum: o.checksum.clone(),
-                    captions: o.captions.clone(),
-                });
-            }
-        }
+        let (paths, items) = placements(data, &project, plan, |o| self.ai.output_path(o))?;
         if timeline && !items.is_empty() {
             if paths.is_empty() {
                 let mut edits = vec![];

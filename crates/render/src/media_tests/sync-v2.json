@@ -1,0 +1,17 @@
+{
+  "version": 2, "title": "30fps sync", "size": "16:9", "fps": 30,
+  "background": "#000000", "duration": 60,
+  "tracks": [{"id": "bar", "name": "Bar"}, {"id": "cue", "name": "Cue"}, {"id": "tone", "name": "Tone"}],
+  "assets": [{"id": "tone", "name": "tone.wav", "file": "tone.wav", "media": {"Audio": {"frames": 90}}}],
+  "clips": [
+    {"id": "bar", "track": "bar", "label": "Marker", "start": 0, "duration": 60,
+     "content": {"Rect": {"x": 200, "y": 0, "width": 200, "height": 1080, "radius": 0, "fill": "#ffffff"}},
+     "motion": [[0, 0], [1180, 0]], "fade": [0, 0]},
+    {"id": "cue", "track": "cue", "label": "Cue", "start": 30, "duration": 15,
+     "content": {"Rect": {"x": 1680, "y": 0, "width": 240, "height": 1080, "radius": 0, "fill": "#ffffff"}},
+     "motion": [[0, 0], [0, 0]], "fade": [0, 0]},
+    {"id": "tone", "track": "tone", "label": "Tone", "start": 0, "duration": 60,
+     "content": {"Audio": {"asset": "tone", "from": 0, "volume": 1}},
+     "motion": [[0, 0], [0, 0]], "fade": [0, 0]}
+  ]
+}

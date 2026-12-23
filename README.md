@@ -231,3 +231,9 @@ Chi tiết kiến trúc và các giới hạn của fframes, Rune nằm trong [C
 Font Inter đi kèm dùng giấy phép [SIL Open Font License](crates/render/assets/Inter-OFL.txt). Icon là [Phosphor Icons](https://phosphoricons.com), giấy phép [MIT](crates/app/assets/phosphor/LICENSE).
 
 Skill [fframes-video](https://github.com/dmtrKovalenko/fframes/tree/71b9259bdeb19c673afcd8266881d732e29ff6d9/skills/fframes-video) và năm tài liệu tham chiếu được lấy nguyên bản từ commit `71b9259` của Dmitriy Kovalenko, theo [giấy phép MIT](crates/library/project-template/.agents/skills/fframes-video/LICENSE.txt).
+
+## Kiểm tra thay đổi trước khi nghiệm thu
+
+Chạy `cargo xtask verify --plan` để xem phạm vi, sau đó `cargo xtask verify` để kiểm tra.
+Xem [quy trình phát triển, các chế độ kiểm thử và đo chất lượng](docs/verification.md)
+và [quy tắc sản phẩm](docs/product/rules.md).

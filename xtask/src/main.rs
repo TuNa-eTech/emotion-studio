@@ -9,10 +9,18 @@ use std::{env, process::ExitCode};
 use anyhow::{Context, Result, bail};
 use xshell::{Shell, cmd};
 
+mod metrics;
+mod ui_verify;
+mod verify;
+
 const HELP: &str = "\
 Usage: cargo xtask <task> [args]
 
 Tasks:
+  metrics <jsonl>   aggregate reviewed tasks (see docs/verification.md)
+  verify [options]  select checks from Git changes. Add --plan to preview.
+                    --base <commit> or HEAD by default. Choose one of
+                    --quick, --portable, --ai, --ui, --render, --full
   setup             brew libraries for fframes, rune CLI at the pinned rev, dev tools
   setup-hot         Dioxus CLI 0.7.10, which turns `dev` into live hot-patching
   dev [args]        rune dev in crates/app: patch or restart the app on save
@@ -61,6 +69,11 @@ fn run() -> Result<()> {
 
     match task.as_deref() {
         None | Some("help" | "-h" | "--help") => print!("{HELP}"),
+        Some("metrics") => metrics::run(&rest)?,
+        Some("verify") => {
+            env::set_current_dir(workspace_root())?;
+            verify::run(&rest)?;
+        }
         Some("setup") => setup(&sh)?,
         Some("setup-hot") => {
             cmd!(sh, "cargo install --locked dioxus-cli --version 0.7.10").run()?

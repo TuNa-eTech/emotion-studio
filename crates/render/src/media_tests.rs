@@ -1,5 +1,5 @@
 //! Pictures, videos and sounds from files, through the preview, the light copies and the export.
-//! The files are made here, so the tests need no other program.
+//! Media is generated locally. The golden checks also use ffmpeg and ffprobe.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -556,3 +556,5 @@ fn only_sources_visible_or_audible_in_the_selection_are_required() {
     doc.tracks[0].muted = true;
     attempt(&doc, 15..30).unwrap();
 }
+
+mod golden;
