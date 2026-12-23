@@ -322,7 +322,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 &stub,
             )?;
             fs::set_permissions(&stub, fs::Permissions::from_mode(0o700))?;
-            command.env("EMOTION_STUDIO_AGENTS", agents);
+            // CLI replies arrive in wall time. Virtual frames can reach the
+            // next tap before the child process has even started on CI.
+            command
+                .arg("--realtime")
+                .env("EMOTION_STUDIO_AGENTS", agents);
         }
         #[cfg(not(unix))]
         bail!("The offline DNA agent fixture needs a POSIX shell");
