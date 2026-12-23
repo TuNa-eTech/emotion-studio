@@ -202,7 +202,7 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 
 ## Bản build từ CI
 
-Mỗi lần push, GitHub Actions build bản tối ưu trên macOS và đóng gói bằng `rune bundle`. Tải `.dmg` hoặc `.zip` ở mục **Artifacts** của lần chạy trong tab Actions. Bản này chỉ ký ad-hoc, nên lần đầu mở cần chuột phải > Open, hoặc chạy `xattr -dr com.apple.quarantine "Emotion Studio.app"`.
+Khi đẩy tag `v*` hoặc chọn **Actions → CI → Run workflow** và bật tùy chọn đóng gói, GitHub Actions chạy kiểm tra đầy đủ trước khi tạo bản macOS bằng `rune bundle`. Tải `.dmg` hoặc `.zip` ở mục **Artifacts** của lần chạy trong tab Actions. Bản này chỉ ký ad-hoc, nên lần đầu mở cần chuột phải > Open, hoặc chạy `xattr -dr com.apple.quarantine "Emotion Studio.app"`.
 
 ## Đo tốc độ và xuất thử
 

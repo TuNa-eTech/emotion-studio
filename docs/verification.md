@@ -63,6 +63,21 @@ before comparison. Local simulations do not establish real provider or CLI behav
 Do not retry an ambiguous paid submission. Live downloads and live checks require
 appropriate authorization and a separate environment.
 
+## GitHub Actions
+
+| Event | Verification | Distribution |
+| --- | --- | --- |
+| Branch push | Linux portable checks. Skip duplicate work when an open PR to main already covers that SHA. | None |
+| PR to main | Linux portable checks and change-scoped macOS verification against the first parent of the test merge. | None |
+| Push to main | Linux portable and full macOS verification. | None |
+| Push a `v*` tag | Linux portable and full macOS verification. | Signed ZIP and DMG after both pass |
+| Manual dispatch | Linux portable and full macOS verification. | Select `bundle` to package |
+
+For docs-only PRs and known docs-only feature branch diffs, Linux runs formatting
+and architecture checks. Empty or unavailable diffs keep normal verification.
+A push can still run the Linux checks if PR lookup fails or the PR opens later.
+The scope job outputs its selected mode in the Actions log.
+
 ## Review and completion
 
 For L3/L4 use an [independent review](../.agents/skills/independent-review/SKILL.md)
