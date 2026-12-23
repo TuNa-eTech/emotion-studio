@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Emotion Studio is a desktop app for making videos, written in Rust. [fframes](https://github.com/dmtrKovalenko/fframes) renders and encodes, [Rune](https://github.com/anomalyco/rune) draws the UI, and the UI follows the HyperFrames desktop app. The code is a prototype that tests this combination; only macOS works so far.
+Emotion Studio is a desktop app for making videos, written in Rust. [fframes](https://github.com/dmtrKovalenko/fframes) renders and encodes video. [Rune](https://github.com/anomalyco/rune) draws the UI. The code is a prototype that tests this combination; only macOS works so far.
 
 ## Verification and acceptance
 
@@ -160,7 +160,7 @@ xtask           `cargo xtask` development tasks; never depends on the crates abo
 - Pointer presses focus buttons by default, and Space then presses the button again. `ui::view` sets `keyboard_focus_only`, so shortcuts reach `Studio::on_key`.
 - Do not use `truncate()` on text in clips: it lays the text out again at every zoom step. The clip cuts its name off instead.
 - `rune inspect snap` does not overwrite files.
-- `Dock` in `rune-kit` splits panes but has one panel per pane. Tabs like those in HyperFrames have to be built.
+- `Dock` in `rune-kit` splits panes but has one panel per pane. Tabbed panes require a custom implementation.
 
 ## fframes
 
@@ -186,18 +186,4 @@ Ask the owner before building on this:
 
 Not built yet: no button adds new text or shapes (an agent can). What is behind the pages in `ui/later.rs`, and signing in to a workspace, needs a server or an account with others: ask first. Codex has not been run signed in. Sounds are decoded into memory as a whole (about 23 MB a minute).
 
-## UI reference: HyperFrames Studio
-
-The open-source editor is `packages/studio` in [heygen-com/hyperframes](https://github.com/heygen-com/hyperframes) (Apache-2.0, React). Its default layout is `[library | preview | inspector]` above a full-width timeline, with dockable, tabbed panels:
-
-| Zone | Panels |
-| --- | --- |
-| Left | Compositions, Assets, Code, Catalog |
-| Center | Preview, with Timeline below |
-| Right | Design, Layers, Renders, Variables, Blur |
-
-- The header has the project name, Capture (current frame), Inspector, a Window menu that reopens closed panels, Share and Export. Export opens the Renders panel.
-- The timeline toolbar has snapping, ripple edit, split at playhead, audio meters, add beat, fit to width and zoom.
-- `src/components/dock/panelRegistry.ts` and `dockLayout.ts` define the panels, default sizes and minimum sizes.
-
-Some panels exist because HyperFrames compositions are HTML (Code, for example). Decide what each one means here before copying it. Do not reuse the HyperFrames name, logo or brand assets.
+For UI reference, see `.reference-source/`.
