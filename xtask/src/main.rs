@@ -9,6 +9,7 @@ use std::{env, process::ExitCode};
 use anyhow::{Context, Result, bail};
 use xshell::{Shell, cmd};
 
+mod cache;
 mod metrics;
 mod ui_verify;
 mod verify;
@@ -17,6 +18,11 @@ const HELP: &str = "\
 Usage: cargo xtask <task> [args]
 
 Tasks:
+  cache status      show debug size, free space and local thresholds
+  cache optimize    trim debug cache when over budget, keep top-level binaries
+  cache clean       clear target/debug except Cargo locks, preserve Rune Hot Reload
+  build/test/check  pass arguments to cargo with cache checks before and after
+  clippy/nextest/run  same checks for these Cargo commands
   metrics <jsonl>   aggregate reviewed tasks (see docs/verification.md)
   verify [options]  select checks from Git changes. Add --plan to preview.
                     --base <commit> or HEAD by default. Choose one of
@@ -64,15 +70,32 @@ fn run() -> Result<()> {
     let task = args.next();
     let rest: Vec<String> = args.collect();
 
+    let task = task.as_deref();
+    let execute = || dispatch(task, &rest);
+    match task {
+        Some("verify") if rest.iter().any(|a| a == "--plan") => execute(),
+        Some(
+            "build" | "test" | "check" | "clippy" | "nextest" | "run" | "dev" | "lint" | "ci"
+            | "verify",
+        ) => cache::managed(task == Some("build"), &rest, execute),
+        _ => execute(),
+    }
+}
+
+fn dispatch(task: Option<&str>, rest: &[String]) -> Result<()> {
     let sh = Shell::new()?;
     sh.change_dir(workspace_root());
 
-    match task.as_deref() {
+    match task {
+        Some("cache") => cache::run(rest)?,
+        Some(command @ ("build" | "test" | "check" | "clippy" | "nextest" | "run")) => {
+            cmd!(sh, "cargo {command} {rest...}").run()?;
+        }
         None | Some("help" | "-h" | "--help") => print!("{HELP}"),
-        Some("metrics") => metrics::run(&rest)?,
+        Some("metrics") => metrics::run(rest)?,
         Some("verify") => {
             env::set_current_dir(workspace_root())?;
-            verify::run(&rest)?;
+            verify::run(rest)?;
         }
         Some("setup") => setup(&sh)?,
         Some("setup-hot") => {
@@ -95,7 +118,7 @@ fn run() -> Result<()> {
             cmd!(sh, "rune bundle --manifest-path crates/app/Cargo.toml --bin-path target/dist/emotion-studio --out-dir dist").run()?;
         }
         Some("bump-rune") => {
-            let [rev] = rest.as_slice() else {
+            let [rev] = rest else {
                 bail!("usage: cargo xtask bump-rune <40-character Rune commit>");
             };
             bump_rune(&sh, rev)?;

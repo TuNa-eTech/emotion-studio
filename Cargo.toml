@@ -77,6 +77,19 @@ unsafe_code = "deny"
 dbg_macro = "warn"
 todo = "warn"
 
+# Keep file and line numbers in backtraces without retaining incremental object graphs.
+[profile.dev]
+debug = "line-tables-only"
+incremental = false
+
+[profile.test]
+debug = "line-tables-only"
+incremental = false
+
+# The cache manager must remain runnable even when target/debug is full or being cleaned.
+[profile.tools]
+inherits = "dev"
+
 # Rendering in an unoptimised build is too slow to judge playback.
 [profile.dev.package."*"]
 opt-level = 2

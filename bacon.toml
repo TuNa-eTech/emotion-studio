@@ -3,17 +3,17 @@
 default_job = "clippy"
 
 [jobs.clippy]
-command = ["cargo", "clippy", "--workspace", "--all-targets", "--color", "always"]
+command = ["cargo", "xtask", "clippy", "--workspace", "--all-targets", "--color", "always"]
 need_stdout = false
 
 [jobs.test]
-command = ["cargo", "nextest", "run", "--workspace", "--color", "always", "--hide-progress-bar", "--failure-output", "final"]
+command = ["cargo", "xtask", "nextest", "run", "--workspace", "--color", "always", "--hide-progress-bar", "--failure-output", "final"]
 need_stdout = true
 analyzer = "nextest"
 
 # The document crate alone builds in seconds: the quickest loop for model and edit logic.
 [jobs.document]
-command = ["cargo", "nextest", "run", "-p", "emotion-project", "--color", "always", "--hide-progress-bar", "--failure-output", "final"]
+command = ["cargo", "xtask", "nextest", "run", "-p", "emotion-project", "--color", "always", "--hide-progress-bar", "--failure-output", "final"]
 need_stdout = true
 analyzer = "nextest"
 

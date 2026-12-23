@@ -236,6 +236,28 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 | `⌘A` `⌘D` | Chọn hết, nhân bản |
 | `⌘Z` và `⇧⌘Z` | Hoàn tác và làm lại |
 
+## Giới hạn cache Rust trên máy
+
+Khi phát triển, dùng `cargo xtask build -p emotion-studio`, `cargo xtask test` hoặc `cargo xtask check` để kiểm tra dung lượng trước và sau tác vụ. `cargo xtask dev` kiểm tra khi mở và thoát bình thường, không dọn giữa các lần vá nóng. `cargo xtask verify`, `cargo xtask lint`, `cargo xtask ci`, `cargo lint`, `cargo snap` và các tác vụ Bacon cũng dùng cơ chế này. Lệnh Cargo gốc như `cargo build` hoặc `cargo test` chỉ dùng cấu hình biên dịch tiết kiệm dung lượng. Chạy `cargo xtask cache optimize` sau các lệnh đó nếu cần.
+
+| Lệnh | Tác dụng |
+| --- | --- |
+| `cargo xtask cache status` | Xem dung lượng `target/debug`, chỗ trống trên ổ đĩa và ngưỡng hiện tại. |
+| `cargo xtask cache optimize` | Dọn khi vượt giới hạn hoặc thiếu chỗ trống. Giữ file thực thi ở ngay dưới `target/debug`. |
+| `cargo xtask cache clean` | Xóa toàn bộ nội dung `target/debug` trừ file khóa Cargo, kể cả file thực thi. Lần build kế tiếp sẽ lâu hơn. |
+
+Mặc định cảnh báo từ **8 GiB**, dọn khi vượt **10 GiB** hoặc khi ổ đĩa còn dưới **15 GiB** trước khi build. Đây là giới hạn mềm cho riêng `target/debug`. Dung lượng có thể tăng tạm thời trong lúc chạy. Trình dọn thử xóa `incremental` trước rồi đo lại. Nếu vẫn vượt ngưỡng, nó xóa `deps`, `build`, `.fingerprint` và `examples`. Nếu vẫn thiếu chỗ, nó cảnh báo và dừng dọn. Khi có tác vụ khác đang build hoặc test, việc dọn được hoãn đến lần kiểm tra tiếp theo. Lệnh tạo file để chạy sau như `test --no-run` và `build --example` bỏ qua lượt dọn cuối.
+
+Các profile `dev` và `test` tắt biên dịch tăng dần và giữ thông tin file, dòng cho backtrace. Debugger sẽ có ít thông tin về biến hơn. Rune Hot Reload vẫn bật biên dịch tăng dần. Cache Rune, `target/tools` của xtask, bản release, thư viện dự án và model AI nằm ngoài phạm vi dọn.
+
+Đặt biến môi trường trong shell để tùy chỉnh trên từng máy. Ví dụ sau nâng giới hạn lên 16 GiB và cảnh báo từ 12 GiB cho một lần chạy.
+
+```sh
+EMOTION_CACHE_LIMIT_GIB=16 EMOTION_CACHE_WARN_GIB=12 cargo xtask verify
+```
+
+Các ngưỡng nhận số nguyên GiB. Nếu chỉ đổi giới hạn thì cảnh báo ở 80% giới hạn. Dùng `EMOTION_CACHE_MIN_FREE_GIB` để đổi mức trống tối thiểu hoặc `EMOTION_CACHE_AUTO=0` để tắt tự dọn. CI, `verify --plan` và thư mục build tùy chỉnh không tự dọn.
+
 ## Bản build từ CI
 
 Push nhánh và PR chỉ chạy kiểm tra Linux. Để chạy kiểm thử đầy đủ trên macOS, vào **Actions → Verify → Run workflow**.
