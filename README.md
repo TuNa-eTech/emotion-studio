@@ -202,7 +202,9 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 
 ## Bản build từ CI
 
-Khi đẩy tag `v*` hoặc chọn **Actions → CI → Run workflow** và bật tùy chọn đóng gói, GitHub Actions chạy kiểm tra đầy đủ trước khi tạo bản macOS bằng `rune bundle`. Tải `.dmg` hoặc `.zip` ở mục **Artifacts** của lần chạy trong tab Actions. Bản này chỉ ký ad-hoc, nên lần đầu mở cần chuột phải > Open, hoặc chạy `xattr -dr com.apple.quarantine "Emotion Studio.app"`.
+Push nhánh và PR chỉ chạy kiểm tra Linux. Để chạy kiểm thử đầy đủ trên macOS, vào **Actions → Verify → Run workflow**.
+
+Để đóng gói bản macOS, chọn **Actions → Release → Run workflow**. Sau khi kiểm tra đầy đủ, tải ZIP, DMG và `SHA256SUMS` trong **Artifacts**. Khi đẩy tag `v*`, workflow còn tạo bản nháp GitHub Release để duyệt trước khi công bố. Nếu thiếu danh tính ký, Rune ký ad-hoc. Xem [kế hoạch Windows và Linux](docs/cross-platform.md).
 
 ## Đo tốc độ và xuất thử
 

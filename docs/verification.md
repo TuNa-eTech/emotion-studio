@@ -67,16 +67,21 @@ appropriate authorization and a separate environment.
 
 | Event | Verification | Distribution |
 | --- | --- | --- |
-| Branch push | Linux portable checks. Skip duplicate work when an open PR to main already covers that SHA. | None |
-| PR to main | Linux portable checks and change-scoped macOS verification against the first parent of the test merge. | None |
-| Push to main | Linux portable and full macOS verification. | None |
-| Push a `v*` tag | Linux portable and full macOS verification. | Signed ZIP and DMG after both pass |
-| Manual dispatch | Linux portable and full macOS verification. | Select `bundle` to package |
+| Branch push, PR to main, merge to main, or manual CI | Linux portable checks only | None |
+| Manual Verify | Full macOS workspace, golden render and Rune tests | None |
+| Manual Release | Linux CI and Verify in parallel | macOS ZIP, DMG and SHA-256 checksums in Actions |
+| Push a `v*` tag | Same as manual Release | Also stage a GitHub Release draft for review |
 
-For docs-only PRs and known docs-only feature branch diffs, Linux runs formatting
-and architecture checks. Empty or unavailable diffs keep normal verification.
-A push can still run the Linux checks if PR lookup fails or the PR opens later.
-The scope job outputs its selected mode in the Actions log.
+CI uses Linux to check formatting, architecture, Rune pins, licenses, advisories,
+Clippy and portable tests. It compiles tools and test targets without building the
+desktop app. Docs-only diffs with a known base run formatting and architecture.
+Unknown or empty diffs retain the portable checks. When an open PR to main covers
+a branch SHA, the duplicate push exits after scope detection. A lookup error
+keeps the Linux checks enabled.
+
+Use Verify on the desired ref for native evidence. Release calls both checks
+before packaging. Only the draft job receives write access. See the
+[platform roadmap](cross-platform.md) for native release requirements.
 
 ## Review and completion
 
