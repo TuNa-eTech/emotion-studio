@@ -14,17 +14,20 @@ mod edit;
 mod folders;
 pub use folders::MediaFolders;
 mod history;
+mod publishing;
 mod review;
 
 pub use arrange::{Gesture, Spot};
 pub use asset::{Asset, Files, Media};
 pub use edit::{Edit, EditError, Placement};
 pub use history::{Author, History};
+pub use publishing::{Cover, Layer, Post};
 pub use review::ReviewError;
 
 /// The document version this code writes. Raise it when older code would misread the file.
-/// 2 added assets, 3 added logical media folders, 4 adds project-local text fonts.
-pub const VERSION: u32 = 4;
+/// 2 added assets, 3 added logical media folders, 4 added project-local text fonts, 5 adds the
+/// cover and the post.
+pub const VERSION: u32 = 5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -45,6 +48,11 @@ pub struct Project {
     pub assets: Vec<Asset>,
     #[serde(default)]
     pub folders: MediaFolders,
+    /// `None` until one is made. Older projects have none.
+    #[serde(default)]
+    pub cover: Option<Cover>,
+    #[serde(default)]
+    pub post: Post,
 }
 
 /// The frame's aspect ratio. A closed list, because fframes needs each size at compile time.
@@ -159,12 +167,16 @@ pub enum DocumentError {
     Newer(u32),
     #[error("fps and duration must be at least 1")]
     Empty,
-    #[error("two tracks, clips or assets share the id {0:?}")]
+    #[error("two tracks, clips, assets or cover layers share the id {0:?}")]
     DuplicateId(String),
     #[error("clip {clip:?} is on the missing track {track:?}")]
     MissingTrack { clip: String, track: String },
     #[error("clip {clip:?} uses the missing asset {asset:?}")]
     MissingAsset { clip: String, asset: String },
+    #[error("cover layer {layer:?} uses the missing asset {asset:?}")]
+    MissingCoverAsset { layer: String, asset: String },
+    #[error("cover layer {0:?} must be a Text, Rect, Glow or Image")]
+    CoverLayer(String),
     #[error("{0:?} is not the name of a file in the project's folder")]
     BadFile(String),
     #[error("Invalid media folder or membership: {0}")]
@@ -192,6 +204,8 @@ impl Project {
             groups: vec![],
             assets: Vec::new(),
             folders: MediaFolders::default(),
+            cover: None,
+            post: Post::default(),
         }
     }
 
@@ -222,6 +236,9 @@ impl Project {
             }
         }
         self.folders.check(&assets)?;
+        if let Some(cover) = &self.cover {
+            cover.check(&assets)?;
+        }
         let mut clips = HashSet::new();
         for clip in &self.clips {
             if !clips.insert(clip.id.as_str()) {

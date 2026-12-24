@@ -128,6 +128,17 @@ mod tests {
         assert!(write(folder.path(), "{ \"version\": 2,")[0].contains("project.json is broken"));
 
         let mut json = serde_json::to_value(&project).unwrap();
+        json["post"]["hashtags"] = "#rust".into();
+        json["cover"] = serde_json::json!({ "frame": 45, "layer": [] });
+        assert_eq!(
+            write(folder.path(), &json.to_string()),
+            [
+                "cover.layer is not a field of the document",
+                "post.hashtags is not a field of the document"
+            ]
+        );
+
+        let mut json = serde_json::to_value(&project).unwrap();
         json["clips"][1]["colour"] = "#ffffff".into();
         json["fps"] = 60.into();
         assert_eq!(

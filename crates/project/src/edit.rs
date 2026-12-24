@@ -1,6 +1,6 @@
 //! Every change to a document is an [`Edit`]: the user's and, later, the agent's.
 
-use crate::{Asset, Clip, Content, DocumentError, Project, Size, Track, asset};
+use crate::{Asset, Clip, Content, Cover, DocumentError, Post, Project, Size, Track, asset};
 
 /// Where a clip moves or is trimmed to.
 #[derive(Clone, Debug, PartialEq)]
@@ -61,7 +61,7 @@ pub enum Edit {
     AddAsset {
         asset: Asset,
     },
-    /// Removes an asset and the clips that use it. The file stays.
+    /// Removes an asset with the clips and cover layers that use it. The file stays.
     RemoveAsset {
         asset: String,
     },
@@ -78,6 +78,10 @@ pub enum Edit {
     RemoveTrack {
         track: String,
     },
+    /// Replaces the cover. `None` removes it.
+    SetCover(Option<Cover>),
+    /// Replaces the title and description for posting the video.
+    SetPost(Post),
 }
 
 /// Why an edit was refused. The document is then unchanged.
@@ -144,6 +148,9 @@ impl Project {
                 for clip in &mut self.clips {
                     clip.content.shift(by);
                 }
+                for layer in self.cover.iter_mut().flat_map(|c| &mut c.layers) {
+                    layer.content.shift(by);
+                }
                 self.size = size;
             }
             Edit::Place { clip, to } => {
@@ -207,6 +214,9 @@ impl Project {
                     return Err(EditError::Locked(clip.track.clone()));
                 }
                 self.clips.retain(|c| c.content.asset() != Some(&asset));
+                if let Some(cover) = &mut self.cover {
+                    cover.layers.retain(|l| l.content.asset() != Some(&asset));
+                }
                 self.assets.retain(|a| a.id != asset);
                 self.folders.members.remove(&asset);
             }
@@ -227,6 +237,13 @@ impl Project {
                 self.tracks.retain(|t| t.id != track);
                 self.clips.retain(|c| c.track != track);
             }
+            Edit::SetCover(cover) => {
+                if let Some(cover) = &cover {
+                    cover.check(&self.assets.iter().map(|a| a.id.as_str()).collect())?;
+                }
+                self.cover = cover;
+            }
+            Edit::SetPost(post) => self.post = post,
         }
         if removing && !self.groups.is_empty() {
             let live: std::collections::HashSet<_> = self.clips.iter().map(|c| &c.id).collect();

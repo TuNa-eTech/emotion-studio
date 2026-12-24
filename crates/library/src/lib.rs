@@ -528,6 +528,46 @@ mod tests {
     }
 
     #[test]
+    fn older_documents_open_without_a_cover_and_copies_keep_theirs() {
+        use emotion_project::{Cover, Post};
+
+        let (_dir, library) = library();
+        let mut project = Project::demo();
+        let id = library.create(&project).unwrap();
+        let path = library.folder(&id).join(DOCUMENT);
+        let json = fs::read(&path).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        for part in ["cover", "post"] {
+            json.as_object_mut().unwrap().remove(part).unwrap();
+        }
+        json["version"] = 4.into();
+        fs::write(&path, json.to_string()).unwrap();
+        assert_eq!(library.load(&id).unwrap(), project);
+
+        project.cover = Some(Cover {
+            frame: 45,
+            ..Cover::default()
+        });
+        project.post = Post {
+            title: "Dựng video bằng Rust".into(),
+            description: "Dòng một\nDòng hai".into(),
+        };
+        library.save(&id, &project).unwrap();
+        // An app that would drop them must not open the file.
+        let head: Head = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(head.version, 5);
+        let copy = library.duplicate(&id, "Copy").unwrap();
+        let adopted = library.adopt(&library.folder(&id)).unwrap();
+        for id in [id, copy, adopted] {
+            let read = library.load(&id).unwrap();
+            assert_eq!(
+                (read.cover, read.post),
+                (project.cover.clone(), project.post.clone())
+            );
+        }
+    }
+
+    #[test]
     fn projects_elsewhere_are_found_and_copied() {
         let (dir, library) = library();
         library.create(&Project::new("Mine")).unwrap();

@@ -327,6 +327,20 @@ mod tests {
         );
     }
 
+    /// The app has a like test, which only runs on macOS.
+    #[test]
+    fn the_format_shows_a_current_document_with_a_cover_and_a_post() {
+        let json = PROJECT_FORMAT.split("```json").nth(1).unwrap();
+        let json = json.split("```").next().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("project.json"), json).unwrap();
+        let project = crate::review(folder.path(), None).unwrap();
+        let version = format!("\"version\": {},", emotion_project::VERSION);
+        assert!(json.contains(&version));
+        assert_eq!(project.cover.unwrap().layers.len(), 1);
+        assert_ne!(project.post, Default::default());
+    }
+
     #[test]
     fn migrate_an_existing_project_without_changing_its_document_or_custom_guidance() {
         let (_base, library) = fixture();

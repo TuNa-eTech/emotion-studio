@@ -10,6 +10,8 @@ for the applicable crates. Add a failing example before changing an established 
 | TL-02 | Trim retains at least one frame and stays within source bounds. | `trimming_keeps_one_frame_and_ripple_takes_the_rest_along`, `a_trim_stops_where_the_file_does` |
 | TL-03 | Undo restores the original document. A cut outside fades preserves the picture. | `undoing_everything_gives_back_the_first_document`, `a_cut_outside_the_fades_does_not_change_the_picture` |
 | PRJ-01 | Save order is preserved. Supported legacy fixtures must reopen with the same project state. | `finishing_writes_every_save_in_order`, `golden_motion_and_sync` |
+| PUB-01 | A cover and a post are saved, copied and undone with the project. Older projects open without them. Neither changes the timeline or the project's title. | `a_cover_and_a_post_are_set_undone_and_leave_the_video_alone`, `older_documents_open_without_a_cover_and_copies_keep_theirs` |
+| PUB-02 | A cover that cannot be drawn is refused whole. Agent mistakes name the layer. A shorter video keeps the chosen frame. | `a_cover_that_cannot_be_drawn_is_refused_whole`, `a_cover_and_a_post_may_be_written_and_mistakes_name_their_layer`, `a_shorter_video_does_not_blame_its_cover` |
 | MEDIA-01 | Library reuse checks the source and uses destination frame rate. | `library_reuse_checks_the_file_before_copying_and_uses_destination_fps` |
 | VIDEO-01 | Preview and decoded MP4 match the authored frame and audio cue. | [Golden projects](../../crates/render/GOLDEN.md) |
 | EXP-01 | Cancelling an export preserves the destination file. | `a_cancelled_export_keeps_the_file_that_was_there` |

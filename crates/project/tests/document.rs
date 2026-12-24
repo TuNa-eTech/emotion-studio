@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use emotion_project::{
-    Asset, Author, Clip, Content, Edit, EditError, Gesture, History, Media, Placement, Project,
-    Size, Track,
+    Asset, Author, Clip, Content, Cover, DocumentError, Edit, EditError, Gesture, History, Layer,
+    Media, Placement, Post, Project, Size, Track,
 };
 use proptest::prelude::*;
 
@@ -74,6 +74,179 @@ fn a_new_size_keeps_everything_around_the_middle() {
         }
     }
     assert_eq!(project, Project::demo());
+}
+
+/// A cover with words and an image.
+fn cover(asset: &str) -> Cover {
+    let layer = |id: &str, content| Layer {
+        id: id.into(),
+        content,
+    };
+    Cover {
+        frame: 45,
+        hide_text: true,
+        layers: vec![
+            layer(
+                "logo",
+                Content::Image {
+                    asset: asset.into(),
+                    x: 100.0,
+                    y: 80.0,
+                    width: 200.0,
+                    height: 100.0,
+                },
+            ),
+            layer(
+                "headline",
+                Content::Text {
+                    font: None,
+                    x: 960.0,
+                    y: 800.0,
+                    size: 150.0,
+                    fill: "#ffffff".into(),
+                    text: "Mở đầu".into(),
+                },
+            ),
+        ],
+    }
+}
+
+fn with_logo() -> Project {
+    let mut project = Project::demo();
+    let asset = Asset {
+        id: "logo".into(),
+        name: "logo.png".into(),
+        file: "logo.png".into(),
+        media: Media::Image {
+            width: 200,
+            height: 100,
+        },
+    };
+    project.apply(Edit::AddAsset { asset }).unwrap();
+    project
+}
+
+#[test]
+fn a_cover_and_a_post_are_set_undone_and_leave_the_video_alone() {
+    let first = Arc::new(with_logo());
+    let mut history = History::new(first.clone());
+    let post = Post {
+        title: "Dựng video bằng Rust".into(),
+        description: "Dòng một\n#rust".into(),
+    };
+    let edits = [
+        Edit::SetCover(Some(cover("logo"))),
+        Edit::SetPost(post.clone()),
+    ];
+    assert_eq!(history.edit("Cover", Author::You, edits), Ok(true));
+    let project = history.project();
+    assert_eq!(project.check(), Ok(()));
+    assert_eq!(project.cover, Some(cover("logo")));
+    assert_eq!(project.post, post);
+    assert_eq!(project.title, first.title);
+    assert_eq!(project.clips, first.clips);
+    assert_eq!(project.duration, first.duration);
+    let json = serde_json::to_string(&**project).unwrap();
+    assert_eq!(&serde_json::from_str::<Project>(&json).unwrap(), &**project);
+
+    assert!(history.undo());
+    assert_eq!(history.project(), &first);
+    assert!(history.redo());
+    let edits = [Edit::SetCover(None), Edit::SetPost(Post::default())];
+    assert_eq!(history.edit("Remove", Author::You, edits), Ok(true));
+    assert_eq!(**history.project(), *first);
+}
+
+#[test]
+fn a_cover_that_cannot_be_drawn_is_refused_whole() {
+    let refused = |change: fn(&mut Cover)| {
+        let mut project = with_logo();
+        let before = project.clone();
+        let mut cover = cover("logo");
+        change(&mut cover);
+        let refused = project.apply(Edit::SetCover(Some(cover.clone())));
+        assert_eq!(project, before);
+        // A file with the same cover is refused for the same reason.
+        project.cover = Some(cover);
+        let error = project.check().unwrap_err();
+        assert_eq!(
+            refused,
+            Err(EditError::Document(project.check().unwrap_err()))
+        );
+        error
+    };
+    assert_eq!(
+        refused(|c| c.layers[1].id = "logo".into()),
+        DocumentError::DuplicateId("logo".into())
+    );
+    assert_eq!(
+        refused(|c| c.layers[0].content = cover("gone").layers[0].content.clone()),
+        DocumentError::MissingCoverAsset {
+            layer: "logo".into(),
+            asset: "gone".into()
+        }
+    );
+    assert!(matches!(
+        refused(
+            |c| if let Content::Text { font, .. } = &mut c.layers[1].content {
+                *font = Some("../escape".into());
+            }
+        ),
+        DocumentError::BadFile(_)
+    ));
+    let moving = DocumentError::CoverLayer("headline".into());
+    assert_eq!(
+        refused(|c| c.layers[1].content = Content::Audio {
+            asset: "logo".into(),
+            from: 0,
+            volume: 1.0
+        }),
+        moving
+    );
+    assert_eq!(
+        refused(|c| c.layers[1].content = Content::FrameCounter {
+            x: 0.0,
+            y: 0.0,
+            size: 40.0,
+            fill: "#ffffff".into()
+        }),
+        moving
+    );
+}
+
+#[test]
+fn a_cover_follows_the_size_and_loses_only_removed_media() {
+    let mut project = with_logo();
+    let set = Edit::SetCover(Some(cover("logo")));
+    project.apply(set).unwrap();
+    assert_eq!(project.used_assets().collect::<Vec<_>>(), ["logo"]);
+
+    let landscape = project.clone();
+    let size = Size::Portrait;
+    project.apply(Edit::SetSize { size }).unwrap();
+    let headline = &project.cover.as_ref().unwrap().layers[1].content;
+    // The middle moves from 960 × 540 to 540 × 960.
+    assert!(
+        matches!(
+            headline,
+            Content::Text {
+                x: 540.0,
+                y: 1220.0,
+                ..
+            }
+        ),
+        "{headline:?}"
+    );
+    let size = Size::Landscape;
+    project.apply(Edit::SetSize { size }).unwrap();
+    assert_eq!(project, landscape);
+
+    let asset = "logo".into();
+    project.apply(Edit::RemoveAsset { asset }).unwrap();
+    assert_eq!(project.check(), Ok(()));
+    let left = project.cover.unwrap();
+    assert_eq!(left.frame, 45);
+    assert_eq!(left.layers, cover("logo").layers[1..]);
 }
 
 #[test]
@@ -179,6 +352,12 @@ fn any_edit() -> impl Strategy<Value = Edit> {
         }),
         (clip(), any::<[u32; 2]>()).prop_map(|(clip, fade)| Edit::SetFade { clip, fade }),
         track().prop_map(|track| Edit::RemoveTrack { track }),
+        file().prop_map(|asset| Edit::SetCover(Some(cover(&asset)))),
+        Just(Edit::SetCover(None)),
+        "[a-z]{1,6}".prop_map(|title| Edit::SetPost(Post {
+            title,
+            description: String::new()
+        })),
     ]
 }
 

@@ -140,6 +140,8 @@ impl Project {
             clips,
             assets: Vec::new(),
             folders: Default::default(),
+            cover: None,
+            post: Default::default(),
         }
     }
 }

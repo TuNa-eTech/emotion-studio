@@ -126,6 +126,15 @@ impl Project {
         self.clips.iter().filter(uses)
     }
 
+    /// The asset of each clip and cover layer that has one, as often as it is used.
+    pub fn used_assets(&self) -> impl Iterator<Item = &str> {
+        let clips = self.clips.iter().map(|c| &c.content);
+        let layers = self.cover.iter().flat_map(|c| &c.layers);
+        clips
+            .chain(layers.map(|l| &l.content))
+            .filter_map(Content::asset)
+    }
+
     /// The file a clip plays, and how many frames of it are left behind the clip's end.
     pub(crate) fn rest(&self, clip: &Clip) -> Option<u32> {
         let frames = self.asset(clip.content.asset()?)?.media.frames()?;

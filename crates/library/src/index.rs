@@ -25,10 +25,8 @@ impl Library {
         let mut add = |id: &str, project: &Project| {
             let files = self.files(id);
             let mut counts = HashMap::new();
-            for clip in &project.clips {
-                if let Some(key) = clip.content.asset() {
-                    *counts.entry(key).or_insert(0usize) += 1;
-                }
+            for key in project.used_assets() {
+                *counts.entry(key).or_insert(0usize) += 1;
             }
             for asset in &project.assets {
                 let Ok(meta) = files.asset(asset).symlink_metadata() else {
@@ -73,7 +71,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use emotion_project::Media;
+    use emotion_project::{Cover, Layer, Media};
 
     #[test]
     fn skips_broken_projects_and_prefers_unsaved_local_edits() {
@@ -98,7 +96,21 @@ mod tests {
         std::fs::write(&path, "test").unwrap();
         let index = lib.media_index(&id, &doc).unwrap();
         assert_eq!(index.skipped, 1);
-        assert_eq!(index.items["x"].sources, [(id, "Local".to_string())]);
+        assert_eq!(index.items["x"].uses, 0);
+        assert_eq!(
+            index.items["x"].sources,
+            [(id.clone(), "Local".to_string())]
+        );
+
+        let content = doc.assets[0].content(doc.size.pixels());
+        doc.cover = Some(Cover {
+            layers: vec![Layer {
+                id: "logo".into(),
+                content,
+            }],
+            ..Cover::default()
+        });
+        assert_eq!(lib.media_index(&id, &doc).unwrap().items["x"].uses, 1);
     }
 
     #[test]
