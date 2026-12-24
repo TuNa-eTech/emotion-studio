@@ -397,7 +397,7 @@ impl Studio {
             );
             return true;
         }
-        let over = self.canvas.is_over(held.at);
+        let over = self.is_over_stage(held.at);
         if over {
             self.use_media(
                 self.dragged_ids(&held.asset),
@@ -437,7 +437,7 @@ impl Studio {
                 track: on(&landing).map(str::to_owned),
                 at: landing.start,
             },
-            None if at.is_some_and(|at| self.canvas.is_over(at)) => Then::Add {
+            None if at.is_some_and(|at| self.is_over_stage(at)) => Then::Add {
                 track: None,
                 at: self.timeline.playhead(),
             },

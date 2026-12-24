@@ -6,6 +6,7 @@ use emotion_project::{Content, Edit, Project, Size};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
 use crate::layout::Panel;
+use crate::post::Tab;
 use crate::request::Message;
 use crate::studio::Studio;
 
@@ -31,6 +32,7 @@ impl Studio {
     }
 
     pub fn toggle_full_screen(&mut self, tx: &mut Tx) {
+        self.show_tab(Tab::Video);
         tx.set_full_screen(self.canvas.toggle_full());
     }
 
@@ -211,6 +213,7 @@ impl Studio {
             self.pause();
         }
         if self.shows_selected() && self.chat.takes_messages() {
+            self.show_tab(Tab::Video);
             self.finish_writing();
             self.canvas.palette = false;
             self.canvas.asking.get_or_insert_default().focused = true;

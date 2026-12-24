@@ -16,6 +16,7 @@ use crate::layout::{Panel, Panels};
 use crate::media::Media;
 use crate::pages::Pages;
 use crate::pictures::Pictures;
+use crate::post::{Editor, Tab};
 use crate::projects::{NEW, Projects};
 use crate::shelf::Shelf;
 use crate::speaker;
@@ -70,6 +71,7 @@ pub struct Studio {
     pub engine: PreviewEngine,
     pub monitor: speaker::Monitor,
     pub review: crate::review::Review,
+    pub post: crate::post::Editor,
     /// What the transport bar shows, refreshed a few times a second.
     pub stats: PreviewStats,
     pub error: Option<String>,
@@ -181,6 +183,7 @@ impl Studio {
             chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
             mixing_draft: None,
             pictures: Pictures::spawn(),
+            post: Editor::open(&project.post),
             history: History::new(project),
             projects,
             pages: Pages::default(),
@@ -310,6 +313,7 @@ impl Studio {
         redraw |= self.pictures.poll();
         redraw |= self.media.posters.poll();
         redraw |= self.review.photos.poll(&mut self.review.notice);
+        redraw |= self.post.poll(now);
         if self.review.photos.waiting > 0 {
             tx.wake_after(Duration::from_millis(45));
         }
@@ -430,6 +434,8 @@ impl Studio {
                     | "comment-body"
                     | "search-media"
                     | "rename-track"
+                    // What the kit calls the inside of every field it draws.
+                    | "input"
             ) || id.starts_with("media-item-")
                 || id == "media-list"
         }) && event.key != rune::Key::Escape
@@ -470,6 +476,7 @@ impl Studio {
         if self.engine.is_playing() {
             self.pause();
         } else {
+            self.show_tab(Tab::Video);
             self.timeline.browsing.set(false);
             self.engine.play_at(self.review.rate());
         }
@@ -602,6 +609,11 @@ impl Studio {
     /// Shows the new document and plans to save it.
     fn changed(&mut self) {
         self.show_document();
+        self.save_soon();
+    }
+
+    /// Saves once nothing changed for a moment.
+    pub fn save_soon(&mut self) {
         self.unsaved = true;
         self.save_at = None;
     }
@@ -610,6 +622,7 @@ impl Studio {
     pub fn show_document(&mut self) {
         self.mixing_draft = None;
         let project = self.history.project();
+        self.post.show(&project.post);
         self.engine.set_project(project.clone());
         self.media.look_for(project);
         self.pictures.want(project, &self.media.files);
@@ -805,6 +818,7 @@ impl Studio {
         self.pictures.want(&project, &self.media.files);
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.canvas.leave();
+        self.post = Editor::open(&project.post);
         self.history = History::new(project);
         self.chat.show(self.read_chats());
         self.prepare_skills(self.chat.choice.agent);

@@ -83,6 +83,7 @@ pub enum Leave {
     Shuttle(f64),
     Dismiss,
     Show(Box<Annotation>),
+    Tab(crate::post::Tab),
 }
 #[derive(Default)]
 pub struct Review {

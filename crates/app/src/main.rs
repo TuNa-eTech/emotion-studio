@@ -34,6 +34,8 @@ mod models;
 mod page_actions;
 mod pages;
 mod pictures;
+mod post;
+mod post_actions;
 mod projects;
 mod request;
 mod review;

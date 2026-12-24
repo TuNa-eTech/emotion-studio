@@ -37,6 +37,54 @@ pub struct Post {
     pub description: String,
 }
 
+/// How much of what a network takes a post uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Limit {
+    pub name: &'static str,
+    pub used: usize,
+    pub most: usize,
+}
+
+impl Limit {
+    /// How much there is too much of.
+    pub fn over(&self) -> usize {
+        self.used.saturating_sub(self.most)
+    }
+}
+
+impl Post {
+    /// The title and the description as one text, for networks that have a single field.
+    pub fn caption(&self) -> String {
+        let parts = [self.title.trim(), self.description.trim()];
+        parts
+            .map(str::to_owned)
+            .into_iter()
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    }
+
+    /// What the networks take, as their help pages say. All count what would be pasted.
+    pub fn limits(&self) -> [Limit; 3] {
+        let limit = |name, text: &str, most| Limit {
+            name,
+            used: length(text),
+            most,
+        };
+        [
+            limit("YouTube title", &self.title, 100),
+            limit("YouTube description", &self.description, 5000),
+            limit("TikTok, Instagram", &self.caption(), 2200),
+        ]
+    }
+}
+
+/// Characters of a text without the space around it. TikTok counts UTF-16 units. The others only
+/// say "characters", of which there are never more than that.
+fn length(text: &str) -> usize {
+    text.trim().encode_utf16().count()
+}
+
 impl Cover {
     pub(crate) fn check(&self, assets: &HashSet<&str>) -> Result<(), DocumentError> {
         let mut layers = HashSet::new();
@@ -63,5 +111,41 @@ impl Cover {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn post(title: &str, description: &str) -> Post {
+        Post {
+            title: title.into(),
+            description: description.into(),
+        }
+    }
+
+    #[test]
+    fn a_caption_has_no_gap_for_what_is_missing() {
+        assert_eq!(post(" Tea ", "Hot.\n#tea\n").caption(), "Tea\n\nHot.\n#tea");
+        assert_eq!(post("Tea", " ").caption(), "Tea");
+        assert_eq!(post("", "Hot.").caption(), "Hot.");
+        assert_eq!(post("", "").caption(), "");
+    }
+
+    #[test]
+    fn limits_count_what_would_be_pasted() {
+        let used = |post: Post| post.limits().map(|l| l.used);
+        assert_eq!(used(post("", "")), [0, 0, 0]);
+        // Marks above letters cost nothing extra, an emoji counts twice.
+        assert_eq!(used(post("Trà đá ", "Mát 🧊\n")), [6, 6, 14]);
+    }
+
+    #[test]
+    fn only_what_is_past_a_limit_is_over_it() {
+        let over = |post: Post| post.limits().map(|l| l.over());
+        assert_eq!(over(post(&"a".repeat(100), &"b".repeat(2098))), [0, 0, 0]);
+        assert_eq!(over(post(&"a".repeat(101), &"b".repeat(2098))), [1, 0, 1]);
+        assert_eq!(over(post("", &"b".repeat(5003))), [0, 3, 2803]);
     }
 }

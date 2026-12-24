@@ -3,6 +3,7 @@
 use emotion_project::{Clip, Edit, Project, Track};
 use rune::{Key, KeyEvent, TextEdit};
 
+use crate::post::Tab;
 use crate::studio::Studio;
 use crate::timeline::{Switches, Tool};
 
@@ -81,6 +82,7 @@ impl Studio {
             return;
         }
         self.review.active = None;
+        self.show_tab(Tab::Video);
         let now = self.engine.rate() * direction;
         let faster = if now > 0.0 { now * 2.0 } else { 1.0 };
         self.timeline.browsing.set(false);

@@ -1,6 +1,7 @@
 //! Commands for the main stage. An annotation owns a frozen view of its source frame.
 use crate::annotation::{Annotation, COLORS, Line, Pen, Point, distance, scale, stamp};
 use crate::layout::Panel;
+use crate::post::Tab;
 use crate::request::{Attachment, Pick};
 use crate::review::{Change, Gesture, Leave, Mode, Sketch};
 use crate::studio::Studio;
@@ -92,6 +93,7 @@ impl Studio {
             Leave::Shuttle(speed) => self.shuttle(speed),
             Leave::Dismiss => {}
             Leave::Show(mark) => self.show_mark(*mark),
+            Leave::Tab(tab) => self.show_tab(tab),
         }
     }
     pub fn choose_tool(&mut self, mode: Mode) {
@@ -107,6 +109,7 @@ impl Studio {
         self.canvas.asking = None;
         self.review.reset();
         self.review.mode = mode;
+        self.show_tab(Tab::Video);
         if mode != Mode::Select {
             self.review.hidden = false;
         }

@@ -468,6 +468,34 @@ const CASES: &[(&str, &[&str])] = &[
     ("forward", &["forward"]),
     ("keyboard", &["key:."]),
     ("export", &["export"]),
+    (
+        "post",
+        &[
+            "key:cmd+a",
+            "tab-post",
+            "post-title",
+            "type:Trà đá",
+            "key:Enter",
+            "type:Mát lạnh",
+            // With every clip selected, these would copy and group them all.
+            "key:cmd+d",
+            "key:cmd+g",
+            "copy-both",
+        ],
+    ),
+    (
+        "post-undo",
+        &[
+            "tab-post",
+            "post-title",
+            "type:Trà đá",
+            "key:Enter",
+            "type:Mát lạnh",
+            "timeline-undo",
+        ],
+    ),
+    ("cover-tab", &["preview-draw", "tab-cover"]),
+    ("video-tab", &["tab-cover", "key:c"]),
 ];
 
 pub fn reset_evidence(root: &Path) -> Result<()> {
@@ -652,6 +680,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
             } else if let Some(text) = key.strip_prefix("type:") {
                 json!({"t":t,"type":"type","text":text,"every":0.01})
+            } else if let Some(key) = key.strip_prefix("key:cmd+") {
+                json!({"t":t,"type":"key","name":key,"cmd":true})
             } else if let Some(key) = key.strip_prefix("key:") {
                 json!({"t":t,"type":"key","name":key})
             } else if let Some(id) = key.strip_prefix("menu:") {
@@ -687,6 +717,10 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "brand-recovery"
             | "brand-variant"
             | "brand-exception"
+            | "post"
+            | "post-undo"
+            | "cover-tab"
+            | "video-tab"
     ) {
         (860, 560)
     } else if matches!(name, "narrow" | "scroll") {
@@ -769,6 +803,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let doc: Value = serde_json::from_slice(&fs::read(tree)?)?;
     let nodes = doc["elements"].as_array().context("missing tree")?;
     let find = |key: &str| nodes.iter().find(|x| x["key"] == key);
+    // What fades out may still be there for a few frames.
+    let gone = |key: &str| find(key).is_none_or(|n| n["opacity"].as_f64().is_some_and(|o| o < 0.1));
     let rect = |key: &str| -> Result<[f64; 4]> {
         let node = find(key).with_context(|| format!("missing {key}"))?;
         let r @ [x, y, a, b] = serde_json::from_value(node["rect"].clone())?;
@@ -963,6 +999,50 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 ensure!(find("timeline-redo").is_some_and(|n| n["focusable"] == true));
                 ensure!(find("timeline-undo").is_some_and(|n| n["disabled"] == true));
             }
+        }
+        "post" | "post-undo" => {
+            let saved = fs::read_dir(home.path().join("projects"))?
+                .flatten()
+                .map(|entry| entry.path().join("project.json"))
+                .find(|file| file.is_file())
+                .context("missing Demo project")?;
+            let project: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let undone = name == "post-undo";
+            let description = if undone { "" } else { "Mát lạnh" };
+            ensure!(
+                project["post"] == json!({"title":"Trà đá","description":description}),
+                "post unexpectedly saved as {}",
+                project["post"]
+            );
+            for key in ["tab-post", "post-title", "post-description", "copy-both"] {
+                rect(key)?;
+            }
+            if undone {
+                ensure!(find("timeline-redo").is_some_and(|n| n["focusable"] == true));
+            } else {
+                let clips = project["clips"].as_array().context("missing clips")?;
+                let titles = clips
+                    .iter()
+                    .filter(|c| c["content"]["Text"]["text"] == "Emotion Studio");
+                ensure!(titles.count() == 1, "typing reached the timeline");
+                ensure!(
+                    project["groups"].as_array().is_none_or(Vec::is_empty),
+                    "typing grouped the clips"
+                );
+                ensure!(find("copy-both").is_some_and(|n| n["label"] == "Copied"));
+            }
+        }
+        "cover-tab" => {
+            rect("cover")?;
+            rect("timeline-panel")?;
+            for key in ["preview-draw", "zoom-preview", "transport"] {
+                ensure!(gone(key), "{key} is left without a video");
+            }
+        }
+        "video-tab" => {
+            rect("stage")?;
+            rect("transport")?;
+            ensure!(gone("cover"), "a tool left the cover on screen");
         }
         "dna-agent" => {
             let read = |file: &str| -> Result<Value> {

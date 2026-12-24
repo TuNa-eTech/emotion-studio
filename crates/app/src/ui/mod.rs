@@ -18,6 +18,7 @@ mod mix;
 pub(crate) mod page;
 mod palette;
 mod picks;
+mod post;
 mod preview;
 mod references;
 mod review;

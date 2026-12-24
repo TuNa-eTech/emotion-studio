@@ -67,6 +67,7 @@ impl Studio {
         if page != Page::Editor && self.pages.now == Page::Editor {
             // Nothing half done stays behind where nobody sees it.
             self.finish_writing();
+            self.post.stop_typing();
             if self.engine.is_playing() {
                 self.pause();
             }

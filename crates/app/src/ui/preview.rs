@@ -1,14 +1,17 @@
-//! The preview: the stage, a seek bar and the transport. Full screen shows nothing else.
+//! The preview: the stage, a seek bar and the transport, or what goes with the video when it is
+//! posted. Full screen shows only the video.
 
 use emotion_project::Size;
 use rune::{Cursor, Drag, El, Icon, PopupItem, PopupMenu, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
-use super::{card, icons, stage};
+use super::{card, icons, post, stage};
 use crate::canvas::{Detail, Safe, timecode};
+use crate::post::Tab;
 use crate::studio::Studio;
 use crate::theme;
 
+const TOOLS: f32 = 44.0;
 const TRANSPORT: f32 = 44.0;
 const SEEK: f32 = 14.0;
 const THUMB: f32 = 10.0;
@@ -33,14 +36,26 @@ pub fn full_screen(s: &Studio, size: [f32; 2]) -> El {
 }
 
 fn content(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> El {
-    let stage = (height - SEEK - TRANSPORT - 44.).max(1.0);
-    col()
+    let below = (height - TOOLS).max(1.0);
+    let panel = col()
         .w_full()
         .h_full()
-        .child(super::review::tools(s, width, k))
-        .child(stage::view(s, [width, stage], k))
-        .child(seek_bar(s, width, k))
-        .child(transport(s, width, k))
+        .child(super::review::tools(s, width, k));
+    // Above the buttons at the bottom.
+    let notice = super::review::notice(s, [width, height - TRANSPORT], k);
+    match s.post.tab {
+        Tab::Video => {
+            let stage = (below - SEEK - TRANSPORT).max(1.0);
+            panel
+                .child(stage::view(s, [width, stage], k))
+                .child(seek_bar(s, width, k))
+                .child(transport(s, width, k))
+        }
+        Tab::Cover => panel.child(post::cover(k)).children(notice),
+        Tab::Post => panel
+            .child(post::view(s, [width, below], k))
+            .children(notice),
+    }
 }
 
 fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
