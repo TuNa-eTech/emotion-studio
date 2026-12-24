@@ -16,6 +16,8 @@ for the applicable crates. Add a failing example before changing an established 
 | PUB-04 | Limits are shown and never cut the words. They count what would be pasted. | `limits_count_what_would_be_pasted`, `only_what_is_past_a_limit_is_over_it` |
 | PUB-05 | The cover is drawn and edited like the video, with the video's clips below the layers and out of reach. Working on it never changes a clip or moves the timeline's playhead. | `a_scene_draws_the_layers_over_the_video_and_keeps_it_out_of_reach`, `layers_come_back_from_a_scene_as_they_were_changed_there`, Rune `cover`, `cover-delete` |
 | PUB-06 | A file used only on the cover counts as used, and deleting it is confirmed. | `deleting_files_says_what_goes_with_them`, `skips_broken_projects_and_prefers_unsaved_local_edits` |
+| PUB-07 | The cover is saved as a JPEG or PNG in the size of the video, from the original files. It replaces a file only once it is drawn, and is refused if a file it shows is missing. | `a_cover_is_as_large_as_the_video_and_becomes_the_poster`, `a_picture_is_written_in_the_format_of_its_name`, `a_cover_replaces_a_file_only_once_it_is_drawn`, `a_name_without_an_ending_gets_one_but_takes_no_other_files_place`, Rune `cover-save` |
+| PUB-08 | A project with a cover shows it as its picture in lists. | `a_cover_is_as_large_as_the_video_and_becomes_the_poster` |
 | MEDIA-01 | Library reuse checks the source and uses destination frame rate. | `library_reuse_checks_the_file_before_copying_and_uses_destination_fps` |
 | VIDEO-01 | Preview and decoded MP4 match the authored frame and audio cue. | [Golden projects](../../crates/render/GOLDEN.md) |
 | EXP-01 | Cancelling an export preserves the destination file. | `a_cancelled_export_keeps_the_file_that_was_there` |

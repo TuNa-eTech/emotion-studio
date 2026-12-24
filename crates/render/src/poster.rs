@@ -1,9 +1,14 @@
+use std::collections::HashSet;
+use std::fs::File;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::sync::Arc;
 
 use emotion_project::{Files, Project};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
+use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
+use image::{ExtendedColorType, ImageEncoder};
 
 use crate::composition::with_composition;
 use crate::sources::Sources;
@@ -12,16 +17,65 @@ use crate::{Error, FrameRender, gpu};
 /// Size of a poster against the composition: 192 x 108 pixels in 16:9.
 const SCALE: f64 = 0.1;
 
+/// Of a cover as a JPEG, out of 100. Text keeps clean edges.
+const QUALITY: u8 = 92;
+
 /// Pixels shown around a clip in a close-up.
 const AROUND: f32 = 24.0;
 /// The least a close-up shows, so that small things are not torn from their surroundings.
 const LEAST: [f32; 2] = [320.0, 180.0];
 
-/// Writes a small PNG that stands for the project in lists: the frame a quarter of the way in,
-/// because the first one is often empty.
+/// Writes a small PNG that stands for the project in lists: its cover, or else the frame a quarter
+/// of the way in, because the first one is often empty.
 pub fn poster(project: Arc<Project>, files: &Arc<Files>, output: &Path) -> Result<(), Error> {
-    let frame = project.duration / 4;
-    still(project, files, frame, SCALE, output)
+    match project.cover_frame() {
+        Some(frame) => still(Arc::new(project.cover_scene()), files, frame, SCALE, output),
+        None => {
+            let frame = project.duration / 4;
+            still(project, files, frame, SCALE, output)
+        }
+    }
+}
+
+/// Writes the cover in the size of the composition, as a PNG or else as a JPEG, by the ending of
+/// `output`. Refuses if a file it shows is gone.
+pub fn cover(project: &Project, files: &Arc<Files>, output: &Path) -> Result<(), Error> {
+    let none = || Error::Custom("There is no cover".into());
+    let frame = project.cover_frame().ok_or_else(none)?;
+    let mut scene = project.cover_scene();
+    let shown: HashSet<_> = scene.visible_at(frame).map(|c| c.id.clone()).collect();
+    scene.clips.retain(|c| shown.contains(&c.id));
+    let used: HashSet<_> = scene
+        .clips
+        .iter()
+        .filter_map(|c| c.content.asset())
+        .collect();
+    scene.assets.retain(|a| used.contains(a.id.as_str()));
+    if let Some(gone) = scene.assets.iter().find(|a| !files.asset(a).is_file()) {
+        return Err(Error::MissingRequiredMedia(gone.name.clone()));
+    }
+    let picture = FrameRender::new()?.with_project(&Arc::new(scene), files, 1.0, |frames| {
+        frames.render(frame, true)
+    })?;
+    write(&picture.bgra, [picture.width, picture.height], output)
+        .map_err(|error| std::io::Error::other(error).into())
+}
+
+/// The stage has no holes, so the picture has no use for its alpha.
+fn write(bgra: &[u8], [width, height]: [u32; 2], output: &Path) -> image::ImageResult<()> {
+    let rgb = |[b, g, r, _]: &[u8; 4]| [*r, *g, *b];
+    let rgb: Vec<u8> = bgra.as_chunks::<4>().0.iter().flat_map(rgb).collect();
+    let mut file = BufWriter::new(File::create(output)?);
+    let color = ExtendedColorType::Rgb8;
+    let png = output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("png"));
+    match png {
+        true => PngEncoder::new(&mut file).write_image(&rgb, width, height, color)?,
+        false => JpegEncoder::new_with_quality(&mut file, QUALITY)
+            .write_image(&rgb, width, height, color)?,
+    }
+    Ok(file.flush()?)
 }
 
 /// Writes one frame as a PNG, `scale` times the size of the composition.
@@ -111,7 +165,7 @@ fn part(rect: [f32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use emotion_project::{Edit, Size};
+    use emotion_project::{Content, Edit, Size};
 
     use super::*;
 
@@ -136,6 +190,69 @@ mod tests {
             Some([0, 0, 1920, 1080])
         );
         assert_eq!(part([1930.0, 0.0, 20.0, 20.0], frame), None);
+    }
+
+    #[test]
+    fn a_picture_is_written_in_the_format_of_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        // Blue, green, red and opacity, as they come from the GPU.
+        let bgra = [20, 90, 200, 255].repeat(32 * 16);
+        for (name, png) in [("a.png", true), ("a.PNG", true), ("a.jpg", false)] {
+            let path = dir.path().join(name);
+            write(&bgra, [32, 16], &path).unwrap();
+            let bytes = std::fs::read(&path).unwrap();
+            assert_eq!(bytes.starts_with(b"\x89PNG"), png, "{name}");
+            let shown = image::load_from_memory(&bytes).unwrap().to_rgb8();
+            assert_eq!(shown.dimensions(), (32, 16));
+            let pixel = shown.get_pixel(9, 9).0;
+            let near = pixel.iter().zip([200u8, 90, 20]);
+            assert!(near.clone().all(|(a, b)| a.abs_diff(b) < 4), "{pixel:?}");
+        }
+    }
+
+    #[test]
+    fn a_cover_is_as_large_as_the_video_and_becomes_the_poster() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cover.png");
+        let files = Arc::default();
+        let mut project = Project::demo();
+        assert!(cover(&project, &files, &path).is_err());
+        // One layer over all of the video, so that every pixel is known.
+        let mut red = emotion_project::Cover::default();
+        red.add(Content::Rect {
+            x: 0.0,
+            y: 0.0,
+            width: 1920.0,
+            height: 1080.0,
+            radius: 0.0,
+            fill: "#ff0000".into(),
+        });
+        project.apply(Edit::SetCover(Some(red.clone()))).unwrap();
+        let is_red = |path: &Path, size: (u32, u32)| {
+            let shown = image::open(path).unwrap().to_rgb8();
+            assert_eq!(shown.dimensions(), size);
+            assert_eq!(shown.get_pixel(size.0 / 2, size.1 / 2).0, [255, 0, 0]);
+        };
+        cover(&project, &files, &path).unwrap();
+        is_red(&path, (1920, 1080));
+        poster(Arc::new(project.clone()), &files, &path).unwrap();
+        is_red(&path, (192, 108));
+
+        project.assets.push(emotion_project::Asset {
+            id: "logo".into(),
+            name: "Logo.png".into(),
+            file: "logo.png".into(),
+            media: emotion_project::Media::Image {
+                width: 10,
+                height: 10,
+            },
+        });
+        red.add(project.assets[0].content([1920, 1080]));
+        project.apply(Edit::SetCover(Some(red))).unwrap();
+        assert!(matches!(
+            cover(&project, &files, &path),
+            Err(Error::MissingRequiredMedia(name)) if name == "Logo.png"
+        ));
     }
 
     #[test]

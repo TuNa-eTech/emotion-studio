@@ -506,6 +506,17 @@ const CASES: &[(&str, &[&str])] = &[
             "cover-forward",
         ],
     ),
+    (
+        "cover-save",
+        &[
+            "tab-cover",
+            "cover-text",
+            "type:Trà đá",
+            "key:Enter",
+            "cover-save",
+            "save:cover.jpg",
+        ],
+    ),
     // Delete is for the layer, not for a clip of the video.
     (
         "cover-delete",
@@ -708,6 +719,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 json!({"t":t,"type":"key","name":key})
             } else if let Some(id) = key.strip_prefix("menu:") {
                 json!({"t":t,"type":"menu-pick","id":id})
+            } else if let Some(file) = key.strip_prefix("save:") {
+                json!({"t":t,"type":"file-dialog","path":home.path().join(file)})
             } else {
                 json!({"t":t,"type":"tap","key":key})
             })
@@ -744,6 +757,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "cover-tab"
             | "cover"
             | "cover-delete"
+            | "cover-save"
             | "video-tab"
     ) {
         (860, 560)
@@ -1063,6 +1077,15 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             for key in ["preview-draw", "zoom-preview", "transport"] {
                 ensure!(gone(key), "{key} is left without a video");
             }
+        }
+        "cover-save" => {
+            rect("preview-notice")?;
+            let picture = fs::read(home.path().join("cover.jpg"))?;
+            ensure!(picture.starts_with(&[0xff, 0xd8, 0xff]), "not a JPEG");
+            let left = fs::read_dir(home.path())?
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with(".emotion-"));
+            ensure!(!left, "the export left something behind");
         }
         "cover" | "cover-delete" => {
             let saved = fs::read_dir(home.path().join("projects"))?

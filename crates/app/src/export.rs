@@ -1,5 +1,6 @@
 //! The export dialog has its own draft. An export in flight owns its snapshot.
 mod actions;
+mod cover;
 mod destination;
 use destination::Policy;
 
@@ -194,6 +195,8 @@ pub struct Exporter {
     request: Option<Request>,
     job: Option<Job>,
     waker: Option<Waker>,
+    /// The cover is saved apart from the video, and may be while a video is exported.
+    pub cover: cover::CoverSaver,
 }
 impl Exporter {
     pub fn new(choice: Choice) -> Self {
@@ -215,6 +218,7 @@ impl Exporter {
             request: None,
             job: None,
             waker: None,
+            cover: Default::default(),
         }
     }
     // A previous export may have been on a disconnected volume. Do not block
@@ -338,6 +342,7 @@ impl Exporter {
         }
     }
     pub fn finish(&mut self) {
+        self.cover.finish();
         self.cancel();
         if let Some(j) = self.job.take() {
             let _ = j.worker.join();

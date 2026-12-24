@@ -2,9 +2,9 @@
 
 Người dùng làm ảnh cover, title và description cho video ngay trong panel xem trước, qua ba tab **Video · Cover · Post**. Cover và nội dung đăng thuộc về từng project.
 
-**Trạng thái** — Xong bước 1 (dữ liệu), bước 2 (ba tab, trang Post) và bước 3 (tab Cover). Chưa xuất được cover ra file và agent chưa có skill riêng.
+**Trạng thái** — Xong bước 1 (dữ liệu), bước 2 (ba tab, trang Post), bước 3 (tab Cover) và bước 4 (lưu cover ra file). Agent chưa có skill riêng.
 
-- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-06.
+- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-08.
 - Giữ nguyên: timeline, tên project, cách dựng và xuất video.
 
 ## Quyết định đã duyệt
@@ -36,7 +36,7 @@ Ba tab nằm trong hàng công cụ của panel xem trước nên không tốn t
 
 ### Tab Cover
 
-Stage nhận một tài liệu dẫn xuất, `Project::cover_scene()`: clip của video bị khóa ở dưới, mỗi lớp của cover là một clip đứng yên ở trên. Nhờ vậy preview, kéo thả, bắt dính, sửa chữ, đổi màu và sau này là xuất file dùng chung mã với video. Đã bỏ cách vẽ cover bằng đường riêng vì hình có thể lệch với bản xuất.
+Stage nhận một tài liệu dẫn xuất, `Project::cover_scene()`: clip của video bị khóa ở dưới, mỗi lớp của cover là một clip đứng yên ở trên. Nhờ vậy preview, kéo thả, bắt dính, sửa chữ, đổi màu và lưu ra file dùng chung mã với video. Đã bỏ cách vẽ cover bằng đường riêng vì hình có thể lệch với bản xuất.
 
 - Thanh dưới stage chọn khung hình của cover. Kéo là một bước hoàn tác, bấm từng khung liền nhau cũng là một bước.
 - Playhead của timeline đứng yên khi làm cover. **Use playhead** lấy khung ở playhead làm cover.
@@ -45,6 +45,17 @@ Stage nhận một tài liệu dẫn xuất, `Project::cover_scene()`: clip củ
 - Thêm được chữ, hình chữ nhật, quầng sáng và ảnh. Ảnh kéo thả từ Media hoặc Finder vào stage cũng được. Video và âm thanh bị từ chối kèm thông báo.
 - Chọn lớp trên cover thì bỏ chọn clip trên timeline, nên phím Delete chỉ có một nghĩa.
 - Media ghi "On cover" cho file chỉ dùng trong cover, và nút xác nhận xóa ghi số lớp mất theo.
+
+### Lưu cover ra file
+
+Nút lưu ở thanh dưới stage mở hộp thoại của hệ điều hành, có hai định dạng JPEG và PNG. Nút chỉ hiện khi đã có cover.
+
+- JPEG đứng đầu vì nhẹ hơn PNG nhiều với hình quay thật, mà các nền tảng đều giới hạn dung lượng. Với YouTube, các nguồn bên thứ ba ghi khác nhau, 2 MB hoặc 50 MB, chưa xác nhận được trên trang chính thức. App không kiểm tra dung lượng.
+- Ảnh to bằng khung hình của project, ví dụ 1920 × 1080, và lấy từ file gốc chứ không từ bản nhẹ.
+- Vẽ xong mới thay file cũ. Tên thiếu đuôi thì thêm `.jpg`, và khi đó không ghi đè file có sẵn vì chưa ai được hỏi.
+- Cover được chụp lại lúc bấm nút, nên sửa tiếp trong khi lưu không ảnh hưởng.
+- Thiếu file media đang hiện trên cover thì từ chối và nêu tên file.
+- Ảnh đại diện của project trong danh sách dùng cover. Project có cover từ trước đổi ảnh ở lần lưu kế tiếp.
 
 ### Giới hạn độ dài
 
@@ -71,6 +82,8 @@ Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16
 | Đang gõ dở title | Có thay đổi khác xen vào rồi gõ tiếp | Hoàn tác từng bước, không mất thay đổi xen giữa | `another_edit_while_typing_keeps_its_own_step` |
 | Tab Cover đang mở | Thêm chữ, gõ, bấm Enter rồi Delete | Lớp mất, clip của video còn nguyên | Rune `cover-delete` |
 | Chưa có cover, playhead ở khung 40 | Bấm sang ba khung rồi hoàn tác một lần | Không còn cover | `steps_in_a_row_are_undone_at_once` |
+| Đích đã có file cùng tên | Vẽ cover bị lỗi | File cũ còn nguyên, không sót file tạm | `a_cover_replaces_a_file_only_once_it_is_drawn` |
+| Đã có cover | Bấm lưu và chọn chỗ | Có file JPEG và thông báo tên file | Rune `cover-save` |
 | Tab Cover đang mở | Chọn công cụ Comment | Video hiện lại | Rune `video-tab` |
 | Project phiên bản 1–4 | Mở, sao chép hoặc nhập | Mở được, chưa có cover. Bản sao giữ cover và nội dung đăng | `older_documents_open_without_a_cover_and_copies_keep_theirs` |
 
@@ -80,7 +93,6 @@ Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16
 
 ## Các bước tiếp theo
 
-4. Xuất cover PNG và JPG, ảnh thu nhỏ của project dùng cover.
 5. Skill `social-post`, ability `#Cover` và `#Post`, lệnh `studio cover`.
 
 ## Review
@@ -91,4 +103,6 @@ Bước 2: trang Post, hàng tab và test của `crates/app/src/post.rs` đã ch
 
 Bước 3: `canvas`, `stage`, `cover` và các lệnh của chúng đã chạy trên Linux trong khung thử, engine Metal và phần còn lại của app là giả lập. Đã chạy hơn 30 tình huống thêm, kéo, đổi cỡ, xóa, tua, hoàn tác, đổi tab, khóa khi agent làm, và xem ảnh chụp ở panel rộng 200 đến 700 điểm. Kéo thả file vào cover chưa chạy trong khung thử.
 
-Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả `post`, `post-undo`, `cover-tab`, `cover`, `cover-delete`, `video-tab`. Chưa có review độc lập.
+Bước 4: việc ghi file, thay file và mã hóa JPEG, PNG đã chạy trên Linux, cả qua nút lưu trong khung thử. Hình do engine Metal vẽ thì chưa.
+
+Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả `post`, `post-undo`, `cover-tab`, `cover`, `cover-delete`, `cover-save`, `video-tab`. Chưa có review độc lập.

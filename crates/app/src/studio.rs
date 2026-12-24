@@ -339,6 +339,7 @@ impl Studio {
         }
         redraw |= self.take_rendered();
         redraw |= self.poll_export();
+        redraw |= self.poll_cover();
         redraw |= self.settings.disk.poll();
         redraw |= self.poll_media();
         redraw |= self.poll_finder();

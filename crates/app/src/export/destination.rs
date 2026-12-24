@@ -5,6 +5,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use emotion_project::Files;
 use emotion_render::{Error, Progress};
 use rustix::fs::{CWD, RenameFlags, renameat_with, statvfs};
 
@@ -25,7 +26,7 @@ pub enum Policy {
     Replace(Existing),
 }
 
-fn existing(file: &Path) -> Result<Option<Existing>, String> {
+pub(super) fn existing(file: &Path) -> Result<Option<Existing>, String> {
     match fs::symlink_metadata(file) {
         Ok(m) if !m.is_file() || m.nlink() != 1 => {
             Err("Choose a different name. The destination is a link or a directory.".into())
@@ -51,7 +52,7 @@ fn alternate(file: &Path) -> Result<PathBuf, String> {
     Err("Choose another file name.".into())
 }
 
-fn check_space(dir: &Path, target: u64) -> Result<(), String> {
+pub(super) fn check_space(dir: &Path, target: u64) -> Result<(), String> {
     let stats =
         statvfs(dir).map_err(|e| format!("Cannot check disk space in {}. {e}", dir.display()))?;
     let free = stats.f_bavail.saturating_mul(stats.f_frsize);
@@ -67,7 +68,7 @@ fn check_space(dir: &Path, target: u64) -> Result<(), String> {
     Ok(())
 }
 
-fn publish(staged: &Path, file: &Path, replace: Option<Existing>) -> Result<(), String> {
+pub(super) fn publish(staged: &Path, file: &Path, replace: Option<Existing>) -> Result<(), String> {
     if let Some(expected) = replace {
         if existing(file)? != Some(expected) {
             return Err(
@@ -78,21 +79,17 @@ fn publish(staged: &Path, file: &Path, replace: Option<Existing>) -> Result<(), 
     } else {
         // A concurrent export must never overwrite a new, unconfirmed file.
         renameat_with(CWD, staged, CWD, file, RenameFlags::NOREPLACE)
-            .map_err(|e| format!("Could not save the video. Choose another name or folder. {e}"))
+            .map_err(|e| format!("Could not save the file. Choose another name or folder. {e}"))
     }
 }
 
-pub(super) fn run(r: &Request, policy: Policy, progress: &Arc<Progress>) -> Result<End, String> {
-    let dir = r.file.parent().ok_or("Choose a folder.")?;
+/// The real folder of a file to write, unless it is in a project's own storage.
+pub(super) fn folder(files: &Files, file: &Path) -> Result<PathBuf, String> {
+    let dir = file.parent().ok_or("Choose a folder.")?;
     let dest = dir
         .canonicalize()
         .map_err(|e| format!("Folder unavailable. Choose a folder and retry. {e}"))?;
-    if let Some(root) = r
-        .files
-        .assets
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-    {
+    if let Some(root) = files.assets.parent().filter(|p| !p.as_os_str().is_empty()) {
         let root = root
             .canonicalize()
             .map_err(|e| format!("Project folder unavailable. {e}"))?;
@@ -105,6 +102,11 @@ pub(super) fn run(r: &Request, policy: Policy, progress: &Arc<Progress>) -> Resu
             return Err("Choose a folder outside the project’s internal storage.".into());
         }
     }
+    Ok(dest)
+}
+
+pub(super) fn run(r: &Request, policy: Policy, progress: &Arc<Progress>) -> Result<End, String> {
+    let dest = folder(&r.files, &r.file)?;
     let mut file = dest.join(r.file.file_name().ok_or("Enter a file name.")?);
     let replace = match policy {
         Policy::Both => {
@@ -133,7 +135,7 @@ pub(super) fn run(r: &Request, policy: Policy, progress: &Arc<Progress>) -> Resu
         .map_err(|e| {
             format!(
                 "Cannot write to {}. Choose another folder. {e}",
-                dir.display()
+                dest.display()
             )
         })?;
     let staged = staging.path().join("video.mp4");

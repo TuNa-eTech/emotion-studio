@@ -169,6 +169,16 @@ pub fn bar(s: &Studio, width: f32, height: f32, k: &Kit) -> El {
         .child(action("cover-video-text", words, glyph, k, |s, _| {
             s.toggle_video_text();
         }))
+        .children(made.then(|| {
+            let save = |s: &mut Studio, tx: &mut Tx| s.save_cover(tx);
+            action(
+                "cover-save",
+                "Save the cover as a picture",
+                &icons::EXPORT,
+                k,
+                save,
+            )
+        }))
         .child(action(
             "cover-more",
             "Cover options",
