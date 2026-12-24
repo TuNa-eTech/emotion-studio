@@ -226,6 +226,8 @@ fn ability_icon(a: Ability) -> &'static rune::Icon {
         Ability::RemoveBackground => &icons::ERASER,
         Ability::Multicam => &icons::SPLIT,
         Ability::Storyboard => &icons::PROJECTS,
+        Ability::Cover => &icons::MEDIA,
+        Ability::SocialPost => &icons::PUBLISH,
     }
 }
 
@@ -278,6 +280,7 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
                     let label = match next {
                         Group::Audio => "AUDIO",
                         Group::Video => "VIDEO",
+                        Group::Publish => "PUBLISH",
                     };
                     list.push(small(label, k).pl(7.).pt(6.).pb(2.));
                     group = Some(next);

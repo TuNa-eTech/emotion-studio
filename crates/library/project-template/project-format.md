@@ -15,7 +15,7 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 
 ```json
 {
-  "version": 4,
+  "version": 5,
   "title": "Name of the project",
   "size": "16:9",
   "fps": 30,
@@ -38,7 +38,18 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
     }
   ],
   "assets": [],
-  "folders": {"paths": [], "members": {}}
+  "folders": {"paths": [], "members": {}},
+  "cover": {
+    "frame": 90,
+    "hide_text": true,
+    "layers": [
+      {
+        "id": "headline",
+        "content": { "Text": { "x": 960, "y": 800, "size": 150, "fill": "#ffffff", "text": "Hello" } }
+      }
+    ]
+  },
+  "post": { "title": "Hello, in five seconds", "description": "What the video shows.\n\n#hello" }
 }
 ```
 
@@ -49,6 +60,9 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 - `fade` is the number of frames it takes to appear and to disappear, picture and sound.
 - Colours are always written as `#rrggbb`.
 - `version`, `fps`, `folders`, and the entries of `assets` cannot be changed.
+- `cover` is the picture shown before the video plays, or `null`. It is the video at `frame`, without the video's own `Text` when `hide_text` is true, with `layers` drawn over it from back to front. Every layer needs its own `id` and stands still. Its `content` is a `Text`, `Rect`, `Glow` or `Image`. Changes to the clips at `frame` show on the cover too.
+- `post` is what is posted with the video: `title`, one line, and `description`, which may have several. The `title` at the top is the project's name, not the post's.
+- Keep `cover` and `post` as they are unless the person asks for a change to them.
 
 `content` is one of these, with all its fields:
 

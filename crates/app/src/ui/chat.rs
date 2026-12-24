@@ -14,7 +14,7 @@ use crate::layout::{Panel, Zone};
 use crate::projects::count;
 use crate::request::Message;
 use crate::studio::Studio;
-use crate::tools::parse_name;
+use crate::tools::{COVER, parse_name};
 
 const MESSAGES: &str = "messages";
 /// Space beside the messages.
@@ -406,6 +406,7 @@ pub fn says(step: &Step) -> String {
             StepKind::Read => "Read project".into(),
             _ => "Edit project".into(),
         },
+        StepKind::Read if file.strip_suffix(".png") == Some(COVER) => "View cover".into(),
         StepKind::Read => match still {
             Some((frame, Some(clip))) => format!("View {clip} in frame {frame}"),
             Some((frame, None)) => format!("View frame {frame}"),
@@ -414,6 +415,7 @@ pub fn says(step: &Step) -> String {
         StepKind::Edit => format!("Edit {file}"),
         StepKind::Command => match what.strip_prefix("studio ").map(str::trim) {
             Some("check") => "Check project".into(),
+            Some("cover") => "Render cover".into(),
             Some("tools list") => "Find editing tools".into(),
             Some(cmd) if cmd.starts_with("tools run ") => "Use editing tools".into(),
             Some(cmd) if cmd.starts_with("ai generate") => "Generate audio".into(),
@@ -611,6 +613,11 @@ mod tests {
         assert_eq!(
             says(StepKind::Read, "/a/.cache/still-75-clip-3.png"),
             "View clip-3 in frame 75"
+        );
+        assert_eq!(says(StepKind::Command, "studio cover"), "Render cover");
+        assert_eq!(
+            says(StepKind::Read, "/a/.cache/still-cover.png"),
+            "View cover"
         );
         assert_eq!(says(StepKind::Command, "ls -la"), "Run ls -la");
     }

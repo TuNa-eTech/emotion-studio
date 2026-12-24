@@ -2,11 +2,13 @@
 
 use std::path::PathBuf;
 
-use emotion_project::{Asset, Clip, Content, Edit, Media, Project, Spot, Track};
+use emotion_project::{Asset, Clip, Content, Edit, Layer, Media, Project, Spot, Track};
 use rune::{FileDialogOptions, Tx};
 
 use crate::actions::free_track_name;
 use crate::browser::MediaSource;
+use crate::canvas_actions::with;
+use crate::cover_actions::is_picture;
 use crate::importer::{Done, IMAGES, SOUNDS, Then, VIDEOS};
 use crate::media::Held;
 use crate::projects::count;
@@ -170,6 +172,25 @@ impl Studio {
         }
         let mut clips = Vec::new();
         let mentions = then == Then::Mention;
+        let mut layers = Vec::new();
+        if then == Then::Cover && !ids.is_empty() {
+            let draft = with(project, edits.clone());
+            let mut cover = self.cover_now();
+            for asset in ids
+                .iter()
+                .filter_map(|id| draft.asset(id))
+                .filter(is_picture)
+            {
+                let content = asset.content(draft.size.pixels());
+                layers.push(Layer::clip(&cover.add(content)));
+            }
+            match layers.is_empty() {
+                true => self
+                    .media
+                    .complain("Only pictures can go on the cover.".into()),
+                false => edits.push(Edit::SetCover(Some(cover))),
+            }
+        }
         if let Then::Generated(ref items) = then {
             if !failed.is_empty() {
                 return;
@@ -220,7 +241,11 @@ impl Studio {
             }
         }
         if !edits.is_empty() {
-            self.edit("Import media", edits);
+            let label = match layers.is_empty() {
+                true => "Import media",
+                false => "Add a picture to the cover",
+            };
+            self.edit(label, edits);
         }
         if self.media.browser.source != MediaSource::Catalog && !ids.is_empty() {
             let visible: std::collections::HashSet<_> = self.media_ids().into_iter().collect();
@@ -233,6 +258,10 @@ impl Studio {
         if mentions {
             self.attach_assets(&ids);
         }
+        layers.retain(|id| self.on_cover() && self.shown().clip(id).is_some());
+        if !layers.is_empty() {
+            *self.cover.pick(&mut self.timeline) = layers.into_iter().collect();
+        }
         if !clips.is_empty() {
             self.timeline.selected = clips.into_iter().collect();
             self.timeline.show_selected(self.history.project());
@@ -240,6 +269,17 @@ impl Studio {
     }
 
     // Using them
+
+    /// Puts one of the project's pictures on the cover.
+    pub fn add_cover_picture(&mut self, asset: &str) {
+        if self.locked() {
+            return;
+        }
+        let asset = self.history.project().asset(asset).cloned();
+        if let Some(asset) = asset {
+            self.take_in(vec![asset], &[], Then::Cover, MediaFolders::default());
+        }
+    }
 
     /// Puts an asset on the timeline, on a track or where there is room, and selects its clip.
     pub fn add_media(&mut self, asset: &str, track: Option<&str>, at: u32) {
@@ -281,7 +321,8 @@ impl Studio {
                 .complain("Unlock the tracks that use this media first.".into());
             return;
         }
-        if ids.iter().any(|id| p.uses(id).next().is_some())
+        if p.used_assets()
+            .any(|a| self.media.browser.selected.contains(a))
             && (!confirmed || ids != self.media.browser.confirm)
         {
             self.media.browser.confirm = ids;
@@ -397,15 +438,9 @@ impl Studio {
             );
             return true;
         }
-        let over = self.canvas.is_over(held.at);
+        let over = self.is_over_stage(held.at);
         if over {
-            self.use_media(
-                self.dragged_ids(&held.asset),
-                Then::Add {
-                    track: None,
-                    at: self.timeline.playhead(),
-                },
-            );
+            self.use_media(self.dragged_ids(&held.asset), self.onto_stage());
         }
         if !over
             && self.media.browser.source == MediaSource::Project
@@ -415,6 +450,17 @@ impl Studio {
             return true;
         }
         over
+    }
+
+    /// What becomes of files let go of over the stage.
+    fn onto_stage(&self) -> Then {
+        match self.on_cover() {
+            true => Then::Cover,
+            false => Then::Add {
+                track: None,
+                at: self.timeline.playhead(),
+            },
+        }
     }
 
     pub fn cancel_media(&mut self) {
@@ -437,10 +483,7 @@ impl Studio {
                 track: on(&landing).map(str::to_owned),
                 at: landing.start,
             },
-            None if at.is_some_and(|at| self.canvas.is_over(at)) => Then::Add {
-                track: None,
-                at: self.timeline.playhead(),
-            },
+            None if at.is_some_and(|at| self.is_over_stage(at)) => self.onto_stage(),
             None => Then::Nothing,
         };
         self.import(files.to_vec(), then);
@@ -622,6 +665,10 @@ impl Studio {
                     self.timeline.selected = clips.into_iter().collect();
                     self.timeline.show_selected(self.history.project());
                 } else {
+                    if then == Then::Cover {
+                        self.media
+                            .complain("Templates go on the timeline, not on the cover.".into());
+                    }
                     return;
                 }
                 *self

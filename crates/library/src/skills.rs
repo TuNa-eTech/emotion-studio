@@ -16,6 +16,9 @@ pub const PROJECT_FORMAT: &str = include_str!("../project-template/project-forma
 pub const FFRAMES_VIDEO: &str =
     include_str!("../project-template/.agents/skills/fframes-video/SKILL.md");
 
+pub const SOCIAL_POST: &str =
+    include_str!("../project-template/.agents/skills/social-post/SKILL.md");
+
 macro_rules! reference {
     ($topic:literal) => {
         (
@@ -41,7 +44,10 @@ const LICENSE: &str = include_str!("../project-template/.agents/skills/fframes-v
 // All paths come from the embedded bundle. The same inventory drives versioning,
 // storage and both agent layouts, including the upstream skill's relative links.
 static FILES: LazyLock<Vec<(PathBuf, &str)>> = LazyLock::new(|| {
-    let mut files = vec![(PathBuf::from("fframes-video/SKILL.md"), FFRAMES_VIDEO)];
+    let mut files = vec![
+        (PathBuf::from("fframes-video/SKILL.md"), FFRAMES_VIDEO),
+        (PathBuf::from("social-post/SKILL.md"), SOCIAL_POST),
+    ];
     for (name, body) in FFRAMES_REFERENCES {
         files.push((
             PathBuf::from(format!("fframes-video/references/{name}.md")),
@@ -274,14 +280,17 @@ mod tests {
             assert_eq!(fs::read_to_string(path).unwrap(), *body);
         }
         assert!(FFRAMES_VIDEO.starts_with("---\nname: fframes-video\ndescription:"));
-        assert!(RULES.contains(".agents/skills/fframes-video/SKILL.md"));
+        assert!(SOCIAL_POST.starts_with("---\nname: social-post\ndescription:"));
+        for name in ["fframes-video", "social-post"] {
+            assert!(RULES.contains(&format!(".agents/skills/{name}/SKILL.md")));
+        }
     }
 
-    fn assert_only_fframes(folder: &Path, home: &str) {
+    fn assert_only_ours(folder: &Path, home: &str) {
         assert_skills(folder, home);
         assert_eq!(
             folder.join(home).join("skills").read_dir().unwrap().count(),
-            1
+            2
         );
     }
 
@@ -303,10 +312,10 @@ mod tests {
         for id in [&original, &copy, &imported] {
             let folder = library.folder(id);
             assert_eq!(fs::read_to_string(folder.join("AGENTS.md")).unwrap(), RULES);
-            assert_only_fframes(&folder, ".agents");
+            assert_only_ours(&folder, ".agents");
             assert!(!folder.join(".claude").exists());
             library.prepare_skills(id, true).unwrap();
-            assert_only_fframes(&folder, ".claude");
+            assert_only_ours(&folder, ".claude");
             assert_eq!(fs::read_to_string(folder.join("CLAUDE.md")).unwrap(), RULES);
             #[cfg(unix)]
             {
@@ -325,6 +334,20 @@ mod tests {
             fs::read_to_string(external.join("AGENTS.md")).unwrap(),
             "external instructions"
         );
+    }
+
+    /// The app has a like test, which only runs on macOS.
+    #[test]
+    fn the_format_shows_a_current_document_with_a_cover_and_a_post() {
+        let json = PROJECT_FORMAT.split("```json").nth(1).unwrap();
+        let json = json.split("```").next().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("project.json"), json).unwrap();
+        let project = crate::review(folder.path(), None).unwrap();
+        let version = format!("\"version\": {},", emotion_project::VERSION);
+        assert!(json.contains(&version));
+        assert_eq!(project.cover.unwrap().layers.len(), 1);
+        assert_ne!(project.post, Default::default());
     }
 
     #[test]
@@ -391,7 +414,7 @@ mod tests {
             RULES
         );
         for home in [".agents", ".claude"] {
-            assert_only_fframes(&project, home);
+            assert_only_ours(&project, home);
         }
     }
 

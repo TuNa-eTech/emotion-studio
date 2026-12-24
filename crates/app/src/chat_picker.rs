@@ -810,6 +810,10 @@ mod tests {
             ("#khử ồn", CleanAudio),
             ("#kịch bản", Storyboard),
             ("#multicam", Multicam),
+            ("#ảnh bìa", Cover),
+            ("#thumbnail", Cover),
+            ("#tiêu đề", SocialPost),
+            ("#bai dang", SocialPost),
         ] {
             let (_, sign, q) = token(input, input.len()).unwrap();
             assert_eq!(sign, '#');

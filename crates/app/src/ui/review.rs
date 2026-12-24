@@ -2,6 +2,7 @@
 use super::{icons, media_tools::action};
 use crate::annotation::{Annotation, COLORS, Line, Pen, scale};
 use crate::canvas::{Fit, timecode};
+use crate::post::Tab;
 use crate::review::{Gesture, Mode};
 use crate::studio::Studio;
 use rune::{Color, El, Key, PopupItem, PopupMenu, Shape, SurfaceFit, Tx, col, el, row, text};
@@ -103,6 +104,8 @@ pub fn chip(s: &Studio, n: &Annotation, index: Option<usize>, k: &Kit) -> El {
 }
 
 pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
+    // The tabs of the panel take some of the row.
+    let named = width >= if s.canvas.is_full() { 466. } else { 610. };
     let modes = [
         (Mode::Select, &icons::SELECT, "Select (V)"),
         (Mode::Comment, &icons::CHAT, "Comment (C)"),
@@ -114,7 +117,7 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
             s.choose_tool(mode);
             tx.focus("stage", false);
         };
-        let button = if width >= 466. {
+        let button = if named {
             rune_kit::Button::new(mode.name())
                 .variant(rune_kit::ButtonVariant::Ghost)
                 .icon(glyph)
@@ -141,6 +144,7 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
         k,
         |s, _| s.review.focus ^= true,
     );
+    let video = s.post.tab == Tab::Video;
     let zoom = if s.canvas.zoom == 1. {
         "Fit".into()
     } else {
@@ -155,25 +159,34 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
         .center_y()
         .px(8.)
         .gap(2.)
-        .children(choices)
+        .children((!s.canvas.is_full()).then(|| super::post::tabs(s, width, k)))
+        .children(video.then_some(choices).into_iter().flatten())
+        .children(
+            s.on_cover()
+                .then(|| super::cover::tools(s, width, k))
+                .into_iter()
+                .flatten(),
+        )
         .child(el().grow(1.))
-        .children((width >= 270.).then(|| {
+        .children((video && width >= 270.).then(|| {
             link("zoom-preview", zoom, k, zoom_menu).help("Zoom · pinch, scroll or Alt-drag to pan")
         }))
-        .child(action(
-            "toggle-marks",
-            "Show or hide feedback",
-            if s.review.hidden {
-                &icons::EYE_OFF
-            } else {
-                &icons::EYE
-            },
-            k,
-            |s, _| {
-                s.review.hidden ^= true;
-                s.review.active = None;
-            },
-        ))
+        .children(video.then(|| {
+            action(
+                "toggle-marks",
+                "Show or hide feedback",
+                if s.review.hidden {
+                    &icons::EYE_OFF
+                } else {
+                    &icons::EYE
+                },
+                k,
+                |s, _| {
+                    s.review.hidden ^= true;
+                    s.review.active = None;
+                },
+            )
+        }))
         .children((!s.canvas.is_full()).then(|| {
             if s.review.focus {
                 focus.fill(k.c.pressed)
@@ -459,31 +472,23 @@ pub fn overlay(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
     } else if r.can_draw() {
         out.push(paint_tools(s, stage, k));
     }
-    if let Some(error) = &r.notice {
-        out.push(
-            panel("preview-notice", stage[0] - 12., 32., 6., stage[1] - 36., k).child(
-                row()
-                    .center_y()
-                    .w_full()
-                    .child(
-                        text(error.clone())
-                            .min_w(0.)
-                            .truncate()
-                            .grow(1.)
-                            .font(k.ty.small)
-                            .color(k.c.text_base),
-                    )
-                    .child(action(
-                        "hide-notice",
-                        "Dismiss",
-                        &icons::CLOSE,
-                        k,
-                        |s, _| s.review.notice = None,
-                    )),
-            ),
-        );
-    }
+    out.extend(notice(s, stage, k));
     out
+}
+/// What went wrong last, at the bottom of the video or of what is shown instead.
+pub fn notice(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> Option<El> {
+    let words = s.review.notice.clone()?;
+    let words = text(words)
+        .min_w(0.)
+        .truncate()
+        .grow(1.)
+        .font(k.ty.small)
+        .color(k.c.text_base);
+    let hide = action("hide-notice", "Dismiss", &icons::CLOSE, k, |s, _| {
+        s.review.notice = None
+    });
+    let line = row().center_y().w_full().child(words).child(hide);
+    Some(panel("preview-notice", width - 12., 32., 6., height - 36., k).child(line))
 }
 fn panel(id: &str, w: f32, h: f32, x: f32, y: f32, k: &Kit) -> El {
     col()

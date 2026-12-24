@@ -3,7 +3,7 @@ source: crates/project/tests/document.rs
 expression: "Project::demo()"
 ---
 {
-  "version": 4,
+  "version": 5,
   "title": "Demo",
   "size": "16:9",
   "fps": 30,
@@ -1432,5 +1432,10 @@ expression: "Project::demo()"
   "folders": {
     "paths": [],
     "members": {}
+  },
+  "cover": null,
+  "post": {
+    "title": "",
+    "description": ""
   }
 }

@@ -28,6 +28,11 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | chat, reference, workflow, escape | Start suggestions using the three shortcuts. Escape dismisses abilities while keeping the draft and focus. |
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |
 | forward, keyboard | The button and period shortcut each move forward one frame. |
+| post, post-undo | At 860 × 560, type a title and a description with every clip selected. ⌘D and ⌘G stay away from the timeline, the button says "Copied", and undo takes back only the description. |
+| cover, cover-delete | At 860 × 560, add a line of text to the cover, hide the video's text and go one frame on. Delete removes the layer and leaves the clips alone. |
+| cover-save | Save the cover as a JPEG in the test's own folder, with nothing else left there. |
+| post-ask | The Post tab's chat button adds the ability to the message and puts the cursor there. Nothing is sent. |
+| cover-tab, video-tab | The tools of the video leave with it, and picking one brings the video back. |
 | export | The dialog is on screen with focus on its close action. |
 
 The four PNGs here are macOS reference images captured with Rune at scale 1. For desktop, narrow, chat and typing, a pixel counts as changed if any RGBA channel differs by more than 32. More than 1% changed pixels fails the scenario. This catches broad changes while allowing small rasterization differences. The tree checks cover specific controls that may be smaller than this threshold.

@@ -183,10 +183,8 @@ impl Browser {
             return presets.iter().map(|v| v.id.to_string()).collect();
         }
         let mut counts = HashMap::new();
-        for c in &p.clips {
-            if let Some(key) = c.content.asset() {
-                *counts.entry(key).or_insert(0usize) += 1;
-            }
+        for key in p.used_assets() {
+            *counts.entry(key).or_insert(0usize) += 1;
         }
         let fits = |a: &Asset, n: usize| {
             q.filter.takes(a.media)

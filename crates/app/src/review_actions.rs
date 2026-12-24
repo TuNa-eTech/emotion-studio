@@ -1,6 +1,7 @@
 //! Commands for the main stage. An annotation owns a frozen view of its source frame.
 use crate::annotation::{Annotation, COLORS, Line, Pen, Point, distance, scale, stamp};
 use crate::layout::Panel;
+use crate::post::Tab;
 use crate::request::{Attachment, Pick};
 use crate::review::{Change, Gesture, Leave, Mode, Sketch};
 use crate::studio::Studio;
@@ -92,6 +93,7 @@ impl Studio {
             Leave::Shuttle(speed) => self.shuttle(speed),
             Leave::Dismiss => {}
             Leave::Show(mark) => self.show_mark(*mark),
+            Leave::Tab(tab) => self.show_tab(tab),
         }
     }
     pub fn choose_tool(&mut self, mode: Mode) {
@@ -107,6 +109,7 @@ impl Studio {
         self.canvas.asking = None;
         self.review.reset();
         self.review.mode = mode;
+        self.show_tab(Tab::Video);
         if mode != Mode::Select {
             self.review.hidden = false;
         }
@@ -180,6 +183,7 @@ impl Studio {
         }
         if let Key::Text(t) = &event.key {
             match t.to_lowercase().as_str() {
+                "v" if self.on_cover() => {}
                 "v" if self.review.mode != Mode::Select || tx.focused() == Some("stage") => {
                     self.choose_tool(Mode::Select)
                 }
@@ -482,24 +486,18 @@ impl Studio {
             tx.focus("stage", false);
             if !(0.0..=w).contains(&x) || !(0.0..=h).contains(&y) {
                 if self.review.mode == Mode::Select && !mods.shift && !mods.cmd {
-                    self.timeline.selected.clear();
+                    self.cover.pick(&mut self.timeline).clear();
                     self.canvas.asking = None;
                     self.canvas.palette = false;
                 }
                 return true;
             }
             if self.review.mode == Mode::Select {
-                if !self.canvas.on_handle(
-                    drag.x,
-                    drag.y,
-                    &self.timeline.selected,
-                    self.history.project(),
-                ) && (mods.shift
-                    || self
-                        .canvas
-                        .element_at([x, y], self.history.project())
-                        .is_none()
-                        && !mods.cmd)
+                if !self
+                    .canvas
+                    .on_handle(drag.x, drag.y, self.picked(), self.shown())
+                    && (mods.shift
+                        || self.canvas.element_at([x, y], self.shown()).is_none() && !mods.cmd)
                 {
                     self.review.gesture =
                         Some(Gesture::Box([x, y], [x, y], mods.shift || mods.cmd));
@@ -564,10 +562,11 @@ impl Studio {
                     if (u - a).hypot(v - b) * fit.zoom < 3. {
                         self.pick_canvas(drag.x, drag.y, add);
                     } else {
+                        let doc = self.shown().clone();
+                        let selected = self.cover.pick(&mut self.timeline);
                         if !add {
-                            self.timeline.selected.clear();
+                            selected.clear();
                         }
-                        let doc = self.history.project();
                         for found in &self.canvas.boxes {
                             let [x, y, w, h] = found.rect;
                             if x <= a.max(u)
@@ -578,10 +577,10 @@ impl Studio {
                                     .clip(&found.clip)
                                     .is_some_and(|c| !doc.is_locked(&c.track))
                             {
-                                self.timeline.selected.insert(found.clip.clone());
+                                selected.insert(found.clip.clone());
                             }
                         }
-                        self.timeline.show_selected(doc);
+                        self.timeline.show_selected(self.history.project());
                     }
                 }
                 _ => {}
@@ -591,13 +590,16 @@ impl Studio {
     }
 
     pub fn arrange_selected(&mut self, action: &str) {
-        let doc = self.history.project();
-        let Some([x, y, w, h]) = self.canvas.around(&self.timeline.selected) else {
+        if self.on_cover() && matches!(action, "front" | "back") {
+            return self.stack_layers(action == "front");
+        }
+        let doc = self.shown();
+        let Some([x, y, w, h]) = self.canvas.around(self.picked()) else {
             return;
         };
         let [width, height] = self.canvas.fit().size;
         let mut edits = vec![];
-        for id in &self.timeline.selected {
+        for id in self.picked() {
             let Some(clip) = doc.clip(id) else {
                 continue;
             };
@@ -642,7 +644,7 @@ impl Studio {
             });
         }
         if !edits.is_empty() {
-            self.edit("Arrange layers", edits);
+            self.edit_shown("Arrange layers", edits);
         }
     }
 }

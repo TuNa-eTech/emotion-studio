@@ -8,6 +8,11 @@ all-features = false
 [advisories]
 # Unmaintained crates deep in Rune or fframes are reported but do not fail the build.
 unmaintained = "workspace"
+ignore = [
+    # We read font names with ttf-parser, and so does usvgr, which fframes draws with. It gets no
+    # more fixes, but has no known hole. Moving to skrifa is only worth it once fframes does.
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained, no safe upgrade, still used by fframes" },
+]
 
 [licenses]
 confidence-threshold = 0.9

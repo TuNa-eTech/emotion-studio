@@ -5,9 +5,11 @@ use std::time::Instant;
 
 use emotion_agent::{About, Agent, Event, Failure, Missing, Reply, Run, Turn};
 use emotion_project::{Author, Project};
-use rune::TextEdit;
+use rune::{TextEdit, Tx};
 
+use crate::abilities::Ability;
 use crate::chat::{Asking, Chats, Found, Item, Note, Working};
+use crate::layout::Panel;
 use crate::pages::Page;
 use crate::request::{AgentTool, Attachment, Message, Pick, Request};
 use crate::studio::Studio;
@@ -152,7 +154,7 @@ impl Studio {
     /// The words with what is selected and shown now, which can have changed when an agent gets to
     /// them.
     pub fn request(&self, words: String) -> Request {
-        let (project, frame) = (self.history.project(), self.engine.frame());
+        let (project, frame) = (self.history.project(), self.playhead());
         // Where things are is only known while the picture stands still.
         let still = !self.engine.is_playing();
         let selected = self.timeline.selected.iter();
@@ -167,6 +169,19 @@ impl Studio {
             picks: picks.collect(),
             frame,
         }
+    }
+
+    /// Starts a message about one goal. What to say about it is up to the person.
+    pub fn ask_for(&mut self, goal: Ability, tx: &mut Tx) {
+        self.finish_writing();
+        if !self.chat.chats.now().steps.is_empty() {
+            self.set_open(Panel::Chat, true);
+            return self.local_error("Finish or clear the manual steps before asking the agent.");
+        }
+        self.attach(Attachment::Tool(AgentTool::Ability(goal)));
+        self.save_chats();
+        tx.focus("composer", false);
+        tx.scroll_to_bottom("attachments");
     }
 
     /// Keeps a request until the person sends all of them.

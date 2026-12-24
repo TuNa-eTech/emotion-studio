@@ -1,6 +1,9 @@
 //! What a document written by an agent must keep, on top of what every document must.
 
-use crate::{Clip, Content, DocumentError, Project};
+use std::collections::HashMap;
+use std::fmt;
+
+use crate::{Clip, Content, DocumentError, Layer, Media, Project};
 
 /// Colours are text in the document, and the renderer draws what it cannot read as black.
 fn is_color(text: &str) -> bool {
@@ -34,6 +37,31 @@ pub enum ReviewError {
     Kind(String),
     #[error("clip {0:?} has a volume below 0 or above 2")]
     Volume(String),
+    #[error("cover layer {layer:?} {problem}")]
+    CoverLayer {
+        layer: String,
+        problem: &'static str,
+    },
+    #[error("the cover shows frame {frame}, but the video has {has} frames, counted from 0")]
+    CoverFrame { frame: u32, has: u32 },
+    #[error("the title of the post must be one line")]
+    PostTitle,
+}
+
+/// Where content is. A clip and a cover layer may have the same id.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Place<'a> {
+    Clip(&'a str),
+    Layer(&'a str),
+}
+
+impl fmt::Display for Place<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Clip(id) => write!(f, "clip {id:?}"),
+            Self::Layer(id) => write!(f, "cover layer {id:?}"),
+        }
+    }
 }
 
 impl Project {
@@ -67,21 +95,20 @@ impl Project {
         }
         // Agents may split or duplicate text, but must not invent a local
         // file reference or silently discard a reviewed font on an edit.
-        let mut fonts = std::collections::HashMap::new();
-        for clip in &before.clips {
-            if let Content::Text { font, .. } = &clip.content {
-                fonts.insert(&clip.id, font);
-            }
-        }
-        for clip in &self.clips {
-            if let Content::Text { font, .. } = &clip.content {
-                let changed = match fonts.get(&clip.id) {
-                    Some(original) => *original != font,
-                    None => font.is_some() && !fonts.values().any(|f| *f == font),
-                };
-                if changed {
-                    wrong.push(ReviewError::Font(clip.id.clone()))
-                }
+        let fonts: HashMap<_, _> = before.fonts().collect();
+        for (place, font) in self.fonts() {
+            let changed = match fonts.get(&place) {
+                Some(original) => *original != font,
+                None => font.is_some() && !fonts.values().any(|f| *f == font),
+            };
+            if changed {
+                wrong.push(match place {
+                    Place::Clip(id) => ReviewError::Font(id.into()),
+                    Place::Layer(id) => ReviewError::CoverLayer {
+                        layer: id.into(),
+                        problem: "must preserve its font",
+                    },
+                });
             }
         }
         // A track that the new document unlocks was meant to change.
@@ -100,54 +127,59 @@ impl Project {
             }
         };
         color("background".into(), &self.background);
-        for clip in &self.clips {
-            if let Some(found) = clip.content.color() {
-                color(format!("clip {:?}", clip.id), found);
+        for (place, content) in self.contents() {
+            if let Some(found) = content.color() {
+                color(place.to_string(), found);
             }
         }
         wrong.extend(self.clips.iter().filter_map(|c| self.review_clip(c)));
         wrong.extend(self.overlaps(before));
+        if let Some(cover) = &self.cover {
+            wrong.extend(cover.layers.iter().filter_map(|l| self.review_layer(l)));
+            // A video that got shorter is no mistake in its cover.
+            let chosen = before.cover.as_ref().map(|c| c.frame) != Some(cover.frame);
+            let (frame, has) = (cover.frame, self.end());
+            if chosen && frame >= has {
+                wrong.push(ReviewError::CoverFrame { frame, has });
+            }
+        }
+        if self.post.title.contains(['\n', '\r']) {
+            wrong.push(ReviewError::PostTitle);
+        }
         wrong
+    }
+
+    /// All that is drawn or heard in the video and on its cover.
+    fn contents(&self) -> impl Iterator<Item = (Place<'_>, &Content)> {
+        let clips = self.clips.iter();
+        let layers = self.cover.iter().flat_map(|c| &c.layers);
+        clips
+            .map(|c| (Place::Clip(&c.id), &c.content))
+            .chain(layers.map(|l| (Place::Layer(&l.id), &l.content)))
+    }
+
+    fn fonts(&self) -> impl Iterator<Item = (Place<'_>, &Option<String>)> {
+        self.contents()
+            .filter_map(|(place, content)| match content {
+                Content::Text { font, .. } => Some((place, font)),
+                _ => None,
+            })
+    }
+
+    /// The first frame after the last clip.
+    fn end(&self) -> u32 {
+        let end = self.clips.iter().map(Clip::end).max();
+        end.unwrap_or(self.duration)
     }
 
     /// The video ends with its last clip. One without clips keeps its length.
     pub fn settle(&mut self) {
-        if let Some(end) = self.clips.iter().map(Clip::end).max() {
-            self.duration = end;
-        }
+        self.duration = self.end();
     }
 
     fn review_clip(&self, clip: &Clip) -> Option<ReviewError> {
         let id = || clip.id.clone();
-        let (numbers, sizes): (Vec<f32>, Vec<f32>) = match &clip.content {
-            Content::Rect {
-                x,
-                y,
-                width,
-                height,
-                radius,
-                ..
-            } => (vec![*x, *y, *radius], vec![*width, *height]),
-            Content::Glow { x, y, radius, .. } => (vec![*x, *y], vec![*radius]),
-            Content::Text { x, y, size, .. } | Content::FrameCounter { x, y, size, .. } => {
-                (vec![*x, *y], vec![*size])
-            }
-            Content::Image {
-                x,
-                y,
-                width,
-                height,
-                ..
-            }
-            | Content::Video {
-                x,
-                y,
-                width,
-                height,
-                ..
-            } => (vec![*x, *y], vec![*width, *height]),
-            Content::Audio { .. } => Default::default(),
-        };
+        let (numbers, sizes) = measures(&clip.content);
         let motion = clip.motion.as_flattened();
         if !numbers
             .iter()
@@ -184,6 +216,24 @@ impl Project {
         })
     }
 
+    fn review_layer(&self, layer: &Layer) -> Option<ReviewError> {
+        let (numbers, sizes) = measures(&layer.content);
+        let asset = layer.content.asset().and_then(|id| self.asset(id));
+        let problem = if !numbers.iter().chain(&sizes).all(|n| n.is_finite()) {
+            "has a position that is not a number"
+        } else if sizes.iter().any(|size| *size <= 0.0) {
+            "needs a size above 0"
+        } else if asset.is_some_and(|a| !matches!(a.media, Media::Image { .. })) {
+            "shows an asset that is not an image"
+        } else {
+            return None;
+        };
+        Some(ReviewError::CoverLayer {
+            layer: layer.id.clone(),
+            problem,
+        })
+    }
+
     /// Clips that are in each other's way on a track and were not in `before`.
     fn overlaps(&self, before: &Self) -> Vec<ReviewError> {
         let together =
@@ -207,10 +257,43 @@ impl Project {
     }
 }
 
+/// The numbers of what is drawn: those that may be anything, and those that must be above 0.
+fn measures(content: &Content) -> (Vec<f32>, Vec<f32>) {
+    match content {
+        Content::Rect {
+            x,
+            y,
+            width,
+            height,
+            radius,
+            ..
+        } => (vec![*x, *y, *radius], vec![*width, *height]),
+        Content::Glow { x, y, radius, .. } => (vec![*x, *y], vec![*radius]),
+        Content::Text { x, y, size, .. } | Content::FrameCounter { x, y, size, .. } => {
+            (vec![*x, *y], vec![*size])
+        }
+        Content::Image {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | Content::Video {
+            x,
+            y,
+            width,
+            height,
+            ..
+        } => (vec![*x, *y], vec![*width, *height]),
+        Content::Audio { .. } => Default::default(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Asset, Media};
+    use crate::{Asset, Cover};
 
     /// What is wrong after `change`.
     fn after(change: impl FnOnce(&mut Project)) -> Vec<String> {
@@ -342,6 +425,104 @@ mod tests {
         assert_eq!(after.review(&before), [ReviewError::Locked(track.clone())]);
         lock(&mut after, false);
         assert_eq!(after.review(&before), []);
+    }
+
+    fn words(id: &str) -> Layer {
+        let title = film().clip("title").unwrap().content.clone();
+        Layer {
+            id: id.into(),
+            content: title,
+        }
+    }
+
+    #[test]
+    fn a_cover_and_a_post_may_be_written_and_mistakes_name_their_layer() {
+        let cover = |change: fn(&mut Cover)| {
+            move |p: &mut Project| {
+                // The id of a clip, to tell the two apart in what is said.
+                let layers = vec![words("title")];
+                let cover = p.cover.insert(Cover {
+                    frame: 299,
+                    hide_text: true,
+                    layers,
+                });
+                change(cover);
+            }
+        };
+        assert!(after(cover(|_| {})).is_empty());
+        for (change, told) in [
+            (
+                (|c| c.layers[0].content.set_color("white")) as fn(&mut Cover),
+                "cover layer \"title\": \"white\" is not a colour",
+            ),
+            (
+                |c| c.layers[0].content.set_font_size(0.0),
+                "cover layer \"title\" needs a size",
+            ),
+            (
+                |c| c.layers[0].content.shift([f32::NAN, 0.0]),
+                "cover layer \"title\" has a position",
+            ),
+            (
+                |c| {
+                    c.layers[0].content = Content::Image {
+                        asset: "sea".into(),
+                        x: 0.0,
+                        y: 0.0,
+                        width: 10.0,
+                        height: 10.0,
+                    }
+                },
+                "cover layer \"title\" shows an asset that is not an image",
+            ),
+            (|c| c.frame = 300, "frame 300, but the video has 300"),
+        ] {
+            let wrong = one(cover(change));
+            assert!(wrong.contains(told), "{wrong}");
+        }
+        assert!(after(|p| p.post.description = "Two\nlines".into()).is_empty());
+        assert!(one(|p| p.post.title = "Two\nlines".into()).contains("one line"));
+    }
+
+    #[test]
+    fn a_shorter_video_does_not_blame_its_cover() {
+        let mut before = film();
+        before.cover = Some(Cover {
+            frame: 299,
+            ..Cover::default()
+        });
+        let mut after = before.clone();
+        after.clips.retain(|c| c.end() < 200);
+        assert_eq!(after.review(&before), []);
+        assert_eq!(after.cover, before.cover);
+    }
+
+    #[test]
+    fn agents_preserve_the_fonts_of_a_cover() {
+        let set = |p: &mut Project, font: Option<String>| {
+            let layer = &mut p.cover.as_mut().unwrap().layers[0];
+            if let Content::Text { font: current, .. } = &mut layer.content {
+                *current = font;
+            }
+        };
+        let mut plain = film();
+        plain.cover = Some(Cover {
+            layers: vec![words("headline")],
+            ..Cover::default()
+        });
+        let mut branded = plain.clone();
+        set(&mut branded, Some("a".repeat(64)));
+        for (after, before) in [(&branded, &plain), (&plain, &branded)] {
+            let wrong = after.review(before);
+            assert_eq!(wrong.len(), 1, "{wrong:?}");
+            assert!(wrong[0].to_string().contains("\"headline\" must preserve"));
+        }
+        // A new layer may use a font the project already has.
+        let mut more = branded.clone();
+        let mut copy = more.cover.as_ref().unwrap().layers[0].clone();
+        copy.id = "second".into();
+        more.cover.as_mut().unwrap().layers.push(copy);
+        assert_eq!(more.review(&branded), []);
     }
 
     #[test]
