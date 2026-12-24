@@ -132,7 +132,7 @@ Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI 
 
 Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Agent tự chọn công cụ theo yêu cầu, vùng chọn và các thẻ đã ghim. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
 
-Gõ **#** để xem tám khả năng, sắp xếp theo ngữ cảnh dự án. Nhóm Audio gồm Voiceover, Music, Sound effects và Clean audio. Nhóm Video gồm Captions, Remove background, Multicam và Storyboard. Tìm bằng tiếng Việt có hoặc không dấu, ví dụ `#phu de`. Bạn có thể chọn nhiều thẻ cho một tin nhắn. Chọn lại thẻ để bỏ hoặc nhấn dấu ×. Nếu muốn dùng một dịch vụ cụ thể, ghi rõ trong tin nhắn, ví dụ “Dùng Gemini đọc đoạn này”. Bấm **Export video** trên thanh công cụ khi cần xuất.
+Gõ **#** để xem mười khả năng, sắp xếp theo ngữ cảnh dự án. Nhóm Audio gồm Voiceover, Music, Sound effects và Clean audio. Nhóm Video gồm Captions, Remove background, Multicam và Storyboard. Nhóm Publish gồm Cover và Post. Tìm bằng tiếng Việt có hoặc không dấu, ví dụ `#phu de`. Bạn có thể chọn nhiều thẻ cho một tin nhắn. Chọn lại thẻ để bỏ hoặc nhấn dấu ×. Nếu muốn dùng một dịch vụ cụ thể, ghi rõ trong tin nhắn, ví dụ “Dùng Gemini đọc đoạn này”. Bấm **Export video** trên thanh công cụ khi cần xuất.
 
 Gõ **/tools** rồi nhấn Enter để tự chạy công cụ local, kể cả khi chưa cài agent. Chọn **Plan an edit** tại đây nếu muốn nhờ model local đề xuất các bước.
 
@@ -142,9 +142,9 @@ Gõ **/tools** rồi nhấn Enter để tự chạy công cụ local, kể cả 
 4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
 5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
 
-### Skill dựng video
+### Skill cho agent
 
-Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và duy nhất một skill tích hợp là [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md), kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D.
+Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và hai skill tích hợp. [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md) dùng để dựng video, kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D. [social-post](crates/library/project-template/.agents/skills/social-post/SKILL.md) dùng để làm cover và viết title, description đăng mạng xã hội.
 
 Trong Chat, bạn có thể nhắn “Emotion Studio, làm intro 5 giây” hoặc “Làm intro 5 giây”. Mỗi lượt chat đều kèm hướng dẫn dùng `fframes-video` mặc định khi dựng, chỉnh sửa, kiểm tra và xuất video. Bạn không cần gọi tên skill hay gắn thẻ `#`. Nếu bạn chỉ hỏi về app, agent sẽ trả lời và giữ nguyên project.
 
@@ -152,7 +152,7 @@ App dùng `fframes` và `fframes_skia_renderer` cùng phiên bản `1.5.1-rc.2` 
 
 App đóng gói sẵn nội dung và tạo một bộ dùng chung cho mỗi phiên bản trong thư mục `.emotion-studio` của thư viện. [Codex](https://developers.openai.com/codex/skills/) và [Antigravity](https://antigravity.google/docs/skills/) dùng `.agents/skills`. Khi chọn [Claude](https://code.claude.com/docs/en/skills), app bổ sung `CLAUDE.md` và `.claude/skills`. Trên macOS các file này là liên kết tương đối. App giữ lại file riêng của bạn và cập nhật liên kết do app quản lý khi mở project cũ. Nếu chuyển riêng một project sang thư viện khác, mở lại bằng Emotion Studio để khôi phục các liên kết.
 
-Agent có thể đọc skill bằng `studio skill fframes-video` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
+Agent có thể đọc skill bằng `studio skill fframes-video`, `studio skill social-post` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
 
 ### Thêm ngữ cảnh với dấu +
 

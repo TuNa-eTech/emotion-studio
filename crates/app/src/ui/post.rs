@@ -7,8 +7,10 @@ use rune_kit::{
     TextArea, TextInput,
 };
 
+use super::media_tools::action;
 use super::page::{muted, small};
 use super::{icons, sidebar::picture};
+use crate::abilities::Ability;
 use crate::canvas::timecode;
 use crate::post::{Field, Part, Tab};
 use crate::studio::Studio;
@@ -20,7 +22,7 @@ const ROW: f32 = 320.0;
 /// From this width the preview is beside the fields.
 const BESIDE: f32 = 400.0;
 /// From this width all three buttons that copy fit side by side.
-const BUTTONS: f32 = 360.0;
+const BUTTONS: f32 = 376.0;
 const ACTIONS: f32 = 44.0;
 /// A line of the description, and the height of all around it when the preview is beside it.
 const LINE: f32 = 17.55;
@@ -306,6 +308,15 @@ fn actions(s: &Studio, post: &Post, width: f32, k: &Kit) -> El {
         .px(8.0)
         .gap(4.0)
         .center_y()
+        .children((!s.chat.is_working()).then(|| {
+            action(
+                "post-ask",
+                "Ask your agent to write the post",
+                &icons::CHAT,
+                k,
+                |s, tx| s.ask_for(Ability::SocialPost, tx),
+            )
+        }))
         .children(wide.then(|| button(Part::Title)))
         .children(wide.then(|| button(Part::Description)))
         .child(el().grow(1.0))

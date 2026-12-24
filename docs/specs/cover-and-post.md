@@ -2,9 +2,9 @@
 
 Người dùng làm ảnh cover, title và description cho video ngay trong panel xem trước, qua ba tab **Video · Cover · Post**. Cover và nội dung đăng thuộc về từng project.
 
-**Trạng thái** — Xong bước 1 (dữ liệu), bước 2 (ba tab, trang Post), bước 3 (tab Cover) và bước 4 (lưu cover ra file). Agent chưa có skill riêng.
+**Trạng thái** — Xong bước 1 (dữ liệu), bước 2 (ba tab, trang Post), bước 3 (tab Cover), bước 4 (lưu cover ra file) và bước 5 (skill cho agent). Chưa chạy trên macOS, xem phần Review.
 
-- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-08.
+- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-09.
 - Giữ nguyên: timeline, tên project, cách dựng và xuất video.
 
 ## Quyết định đã duyệt
@@ -57,6 +57,15 @@ Nút lưu ở thanh dưới stage mở hộp thoại của hệ điều hành, c
 - Thiếu file media đang hiện trên cover thì từ chối và nêu tên file.
 - Ảnh đại diện của project trong danh sách dùng cover. Project có cover từ trước đổi ảnh ở lần lưu kế tiếp.
 
+### Nhờ agent
+
+Skill [social-post](../../crates/library/project-template/.agents/skills/social-post/SKILL.md) hướng dẫn xem video trước, chọn khung hình, đặt chữ, viết title và description, không bịa thông tin. Skill nằm trong mọi project như `fframes-video`.
+
+- `studio cover` vẽ cover hiện tại để agent tự xem lại. `studio check` báo số ký tự đã dùng của từng nền tảng, vì agent đếm chữ hay sai.
+- Ability **Cover** và **Post** nằm trong nhóm Publish của menu `#`. Nút trò chuyện ở tab Cover và tab Post gắn sẵn ability đó và đặt con trỏ vào ô chat. Người dùng tự gửi.
+- Agent chỉ sửa `cover` và `post`. Phương án khác thì ghi trong chat. Cả lượt là một bước hoàn tác.
+- Agent không đăng bài được.
+
 ### Giới hạn độ dài
 
 Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16 của phần sẽ được dán, không tính khoảng trắng hai đầu.
@@ -84,16 +93,14 @@ Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16
 | Chưa có cover, playhead ở khung 40 | Bấm sang ba khung rồi hoàn tác một lần | Không còn cover | `steps_in_a_row_are_undone_at_once` |
 | Đích đã có file cùng tên | Vẽ cover bị lỗi | File cũ còn nguyên, không sót file tạm | `a_cover_replaces_a_file_only_once_it_is_drawn` |
 | Đã có cover | Bấm lưu và chọn chỗ | Có file JPEG và thông báo tên file | Rune `cover-save` |
+| Project chưa có cover | Agent chạy `studio cover` | Báo chưa có cover và cách tạo | `an_agent_can_look_at_the_cover_and_sees_how_long_the_post_is` |
+| Tab Post đang mở | Bấm nút hỏi agent | Ability có trong tin nhắn, chưa gửi gì | Rune `post-ask` |
 | Tab Cover đang mở | Chọn công cụ Comment | Video hiện lại | Rune `video-tab` |
 | Project phiên bản 1–4 | Mở, sao chép hoặc nhập | Mở được, chưa có cover. Bản sao giữ cover và nội dung đăng | `older_documents_open_without_a_cover_and_copies_keep_theirs` |
 
 ## Tương thích và khôi phục
 
 `VERSION` lên 5, vì app cũ bỏ mất hai trường mới khi lưu. App cũ báo project mới hơn và không mở. Project phiên bản 1–4 được nâng khi lưu lần sau. Cách ghi file an toàn không đổi.
-
-## Các bước tiếp theo
-
-5. Skill `social-post`, ability `#Cover` và `#Post`, lệnh `studio cover`.
 
 ## Review
 
@@ -105,4 +112,6 @@ Bước 3: `canvas`, `stage`, `cover` và các lệnh của chúng đã chạy t
 
 Bước 4: việc ghi file, thay file và mã hóa JPEG, PNG đã chạy trên Linux, cả qua nút lưu trong khung thử. Hình do engine Metal vẽ thì chưa.
 
-Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả `post`, `post-undo`, `cover-tab`, `cover`, `cover-delete`, `cover-save`, `video-tab`. Chưa có review độc lập.
+Bước 5: lệnh `studio`, ability và cách tìm ability đã chạy trên Linux với phần vẽ giả lập. Hai nút hỏi agent chỉ được thử là bấm được và gọi đúng ability. Chưa cho agent thật dùng skill, nên chất lượng cover và bài viết chưa được đánh giá.
+
+Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả `post`, `post-undo`, `cover-tab`, `cover`, `cover-delete`, `cover-save`, `post-ask`, `video-tab`. Ảnh chuẩn `chat.png` còn ghi 8 ability, cần xem lại khi chạy. Chưa có review độc lập.

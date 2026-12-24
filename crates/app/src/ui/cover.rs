@@ -7,6 +7,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use super::icons;
 use super::media_tools::action;
 use super::page::small;
+use crate::abilities::Ability;
 use crate::canvas::timecode;
 use crate::cover_actions::is_picture;
 use crate::importer::Then;
@@ -51,6 +52,12 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
                 tx.popup_menu(pictures(s), "cover-picture", picked);
             },
         ),
+        button(
+            "cover-ask",
+            "Ask your agent for a cover",
+            &icons::CHAT,
+            |s, tx| s.ask_for(Ability::Cover, tx),
+        ),
     ]
 }
 
@@ -58,7 +65,9 @@ fn add(s: &mut Studio, tx: &mut Tx) {
     let menu = PopupMenu::new()
         .item(PopupItem::new("text", "Text"))
         .submenu("Shape", shapes())
-        .submenu("Picture", pictures(s));
+        .submenu("Picture", pictures(s))
+        .separator()
+        .item(PopupItem::new("ask", "Ask your agent"));
     tx.popup_menu(menu, "cover-add", picked);
 }
 
@@ -87,6 +96,7 @@ fn picked(s: &mut Studio, key: Option<&str>, tx: &mut Tx) {
         Some("text") => s.add_cover_text(),
         Some("box") => s.add_cover_box(),
         Some("glow") => s.add_cover_glow(),
+        Some("ask") => s.ask_for(Ability::Cover, tx),
         Some("import") => s.choose_media(Then::Cover, tx),
         Some(key) => {
             if let Some(asset) = key.strip_prefix("asset-") {

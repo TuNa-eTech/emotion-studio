@@ -6,7 +6,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use emotion_project::{Content, Files, Project};
+use emotion_project::{Content, Files, Post, Project};
 
 /// The name the program goes by when an agent runs it.
 pub const NAME: &str = "studio";
@@ -22,11 +22,13 @@ studio ai providers    lists supported providers. Use studio ai models or studio
 studio ai voices CONNECTION   lists voices and aliases
 studio ai usage        shows project request limits and reservations
 studio ai status PLAN  checks a proposal. Use studio ai results PLAN for outputs.
-studio skill           lists the built-in skill
+studio skill           lists the built-in skills
+studio skill social-post     reads how to make a cover and write a post
 studio skill fframes-video   reads the bundled fframes guide
 studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
 studio annotation ID   shows the path of a marked frame from chat\n\
 studio check           checks project.json and lists all that is wrong with it
+studio cover           draws the cover as a PNG file and prints its path
 studio still FRAME...  draws frames of the video as PNG files and prints their paths
 studio still FRAME... --around CLIP
                        draws only the part around a clip, in full size";
@@ -35,6 +37,8 @@ studio still FRAME... --around CLIP
 const STILLS: usize = 12;
 /// Size of a still against the video. Words stay readable.
 const SCALE: f64 = 0.5;
+/// The name of a picture of the cover, without its ending.
+pub const COVER: &str = "still-cover";
 /// How long to wait for the app to draw a frame.
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -80,9 +84,10 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
         ["tools", ..] => crate::agent_tools::command(args, folder),
         ["ai"] | ["ai", "help" | "--help"] => Ok(HELP.into()),
         ["ai", rest @ ..] => crate::ai::bridge::command(rest, folder),
-        ["skill"] => Ok("studio skill fframes-video".into()),
+        ["skill"] => Ok("studio skill fframes-video\nstudio skill social-post".into()),
+        ["skill", "social-post"] => Ok(emotion_library::skills::SOCIAL_POST.into()),
         ["skill", "fframes-video"] => Ok(emotion_library::skills::FFRAMES_VIDEO.into()),
-        ["skill", _] => Err("Unknown skill. Use studio skill fframes-video.".into()),
+        ["skill", _] => Err("Unknown skill. Use studio skill to list them.".into()),
         ["skill", "fframes-video", topic] => emotion_library::skills::FFRAMES_REFERENCES
             .iter()
             .find(|(name, _)| name == topic)
@@ -104,8 +109,20 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
             let (clips, frames) = (project.clips.len(), project.duration);
             let seconds = f64::from(frames) / f64::from(project.fps);
             Ok(format!(
-                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s)"
+                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s){}",
+                used(&project.post)
             ))
+        }
+        ["cover"] => {
+            let project = load(folder)?;
+            if project.cover.is_none() {
+                return Err("There is no cover. Set `cover` in project.json first.".into());
+            }
+            let files = files(&folder.canonicalize().map_err(|e| e.to_string())?);
+            let path = files.cache.join(format!("{COVER}.png"));
+            draw_or_ask(&path, |path| draw_cover(&project, &files, path))
+                .map_err(|e| format!("the cover was not drawn: {e}"))?;
+            Ok(path.display().to_string())
         }
         ["still", frames @ .., "--around", clip] if (1..=STILLS).contains(&frames.len()) => {
             let project = load(folder)?;
@@ -164,6 +181,21 @@ pub(crate) fn load(folder: &Path) -> Result<Project, String> {
         .map_err(|problems| format!("project.json cannot be used:\n{}", list(&problems)))
 }
 
+/// How much of what the networks take a post uses. Agents are bad at counting letters.
+fn used(post: &Post) -> String {
+    if *post == Post::default() {
+        return String::new();
+    }
+    let limits = post.limits().map(|limit| {
+        let over = match limit.over() {
+            0 => String::new(),
+            over => format!(", {over} too many"),
+        };
+        format!("\n- {}: {} of {}{over}", limit.name, limit.used, limit.most)
+    });
+    format!("\nCharacters in the post:{}", limits.concat())
+}
+
 /// One line for each problem.
 pub fn list(problems: &[emotion_library::Problem]) -> String {
     let lines = problems.iter().map(|problem| {
@@ -220,23 +252,34 @@ fn stills(
     around: Option<&str>,
     folder: &Path,
 ) -> Result<String, String> {
-    let folder = folder.canonicalize().map_err(|e| e.to_string())?;
-    let files = Arc::new(Files {
-        assets: folder.join("assets"),
-        cache: folder.join(".cache"),
-    });
+    let files = files(&folder.canonicalize().map_err(|e| e.to_string())?);
     let mut drawn = Vec::new();
     for frame in frames {
         let path = files.cache.join(format!("{}.png", name(*frame, around)));
-        draw(project, &files, *frame, around, &path)
-            .or_else(|error| match ask_app(&path) {
-                true => Ok(()),
-                false => Err(error),
-            })
+        draw_or_ask(&path, |path| draw(project, &files, *frame, around, path))
             .map_err(|e| format!("frame {frame} was not drawn: {e}"))?;
         drawn.push(path.display().to_string());
     }
     Ok(drawn.join("\n"))
+}
+
+fn files(folder: &Path) -> Arc<Files> {
+    Arc::new(Files {
+        assets: folder.join("assets"),
+        cache: folder.join(".cache"),
+    })
+}
+
+fn draw_cover(project: &Project, files: &Arc<Files>, path: &Path) -> Result<(), String> {
+    let frame = project.cover_frame().ok_or("there is no cover")?;
+    draw(&Arc::new(project.cover_scene()), files, frame, None, path)
+}
+
+fn draw_or_ask(path: &Path, draw: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    draw(path).or_else(|error| match ask_app(path) {
+        true => Ok(()),
+        false => Err(error),
+    })
 }
 
 /// Has the app draw a still: the sandboxes of agents keep programs away from the GPU. Returns
@@ -261,19 +304,19 @@ pub fn draw_wanted(folder: &Path) {
     let Ok(cache) = std::fs::read_dir(folder.join(".cache")) else {
         return;
     };
-    let files = cache.flatten().map(|entry| entry.path());
-    for wanted in files.filter(|f| f.extension().is_some_and(|e| e == "want")) {
+    let cache = cache.flatten().map(|entry| entry.path());
+    for wanted in cache.filter(|f| f.extension().is_some_and(|e| e == "want")) {
         let asked = wanted.file_stem().and_then(|name| name.to_str());
-        let asked = asked.and_then(parse_name);
-        if let (Some((frame, around)), Ok(project)) = (asked, load(folder)) {
-            let files = Arc::new(Files {
-                assets: folder.join("assets"),
-                cache: folder.join(".cache"),
-            });
+        if let (Some(name), Ok(project)) = (asked, load(folder)) {
+            let files = files(folder);
             let path = wanted.with_extension("png");
-            let drawn = draw(&Arc::new(project), &files, frame, around, &path);
+            let drawn = match parse_name(name) {
+                Some((frame, around)) => draw(&Arc::new(project), &files, frame, around, &path),
+                None if name == COVER => draw_cover(&project, &files, &path),
+                None => Ok(()),
+            };
             if let Err(error) = drawn {
-                tracing::warn!(%error, frame, "no still for the agent");
+                tracing::warn!(%error, name, "no still for the agent");
             }
         }
         let _ = std::fs::remove_file(wanted);
@@ -296,6 +339,7 @@ mod tests {
             "ai list",
             "annotation",
             "still",
+            "cover",
             "check",
             "skill",
         ] {
@@ -319,7 +363,12 @@ mod tests {
         use emotion_library::skills::{FFRAMES_VIDEO, RULES};
         let empty = tempfile::tempdir().unwrap();
         let run = |args: &[&str]| command(args, empty.path());
-        assert_eq!(run(&["skill"]).unwrap(), "studio skill fframes-video");
+        for line in run(&["skill"]).unwrap().lines() {
+            assert!(RULES.contains(line), "{line}");
+            let args: Vec<_> = line.split(' ').skip(1).collect();
+            let name = args[1];
+            assert!(run(&args).unwrap().contains(&format!("name: {name}\n")));
+        }
         assert!(RULES.contains("studio skill fframes-video`"));
         assert_eq!(run(&["skill", "fframes-video"]).unwrap(), FFRAMES_VIDEO);
         for &(topic, body) in emotion_library::skills::FFRAMES_REFERENCES {
@@ -330,6 +379,41 @@ mod tests {
             assert!(run(&["skill", topic]).is_err());
         }
         assert_eq!(empty.path().read_dir().unwrap().count(), 0);
+    }
+
+    #[test]
+    fn an_agent_can_look_at_the_cover_and_sees_how_long_the_post_is() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let mut project = Project::demo();
+        let id = library.create(&project).unwrap();
+        let folder = library.folder(&id);
+        assert!(!command(&["check"], &folder).unwrap().contains('\n'));
+        let none = command(&["cover"], &folder).unwrap_err();
+        assert!(none.contains("no cover"), "{none}");
+
+        project.cover = Some(emotion_project::Cover::default());
+        project.post.title = "é".repeat(101);
+        library.save(&id, &project).unwrap();
+        let told = command(&["check"], &folder).unwrap();
+        assert!(
+            told.contains("- YouTube title: 101 of 100, 1 too many\n"),
+            "{told}"
+        );
+        assert!(told.ends_with("- TikTok, Instagram: 101 of 2200"), "{told}");
+
+        let path = command(&["cover"], &folder).unwrap();
+        assert!(path.ends_with(".cache/still-cover.png"), "{path}");
+        let png = PathBuf::from(path);
+        assert_eq!(&std::fs::read(&png).unwrap()[1..4], b"PNG");
+        // In a sandbox without a GPU the app draws.
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| ask_app(&png));
+            while !asked.is_finished() {
+                draw_wanted(&folder);
+            }
+            assert!(asked.join().unwrap());
+        });
     }
 
     #[test]

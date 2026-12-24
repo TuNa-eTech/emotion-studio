@@ -5,10 +5,11 @@ use emotion_ai_core::{Config, Task};
 use emotion_project::{Content, Media};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Audio,
     Video,
+    Publish,
 }
 
 pub struct Spec {
@@ -63,6 +64,12 @@ catalog! {
     Storyboard => "storyboard", Video, "Storyboard", true,
     "Build editable scenes", "story board scenes phân cảnh kịch bản dựng cảnh",
     "Plan scenes with fframes-video. For editable text scenes use storyboard with one line per scene and duration in frames. Preserve the script and requested timing.";
+    Cover => "cover", Publish, "Cover", false,
+    "Make a picture to post the video with", "thumbnail poster ảnh bìa ảnh thu nhỏ hình nền video",
+    "Follow studio skill social-post. Change only cover in project.json. Look at it with studio cover before you finish.";
+    SocialPost => "social-post", Publish, "Post", false,
+    "Write the title and description", "social caption youtube tiktok instagram hashtag tiêu đề mô tả bài đăng nội dung đăng",
+    "Follow studio skill social-post. Change only post in project.json. Check its length with studio check.";
 }
 
 impl Ability {
@@ -169,7 +176,10 @@ impl Context {
             .iter()
             .min_by_key(|a| self.rank(**a))
             .map(|a| a.spec().group);
-        list.sort_by_key(|a| (Some(a.spec().group) != first, self.rank(*a)));
+        list.sort_by_key(|a| {
+            let group = a.spec().group;
+            (Some(group) != first, group, self.rank(*a))
+        });
         list
     }
 
@@ -199,6 +209,7 @@ impl Context {
             }
             Multicam if self.videos < 2 && self.sound_sources < 2 => "Add two recordings to sync",
             Multicam if self.videos < 2 => return local.setup(Op::Sync),
+            Cover | SocialPost if self.empty => "Add clips to the video first",
             _ => return None,
         };
         Some(hint.into())
@@ -212,7 +223,7 @@ mod tests {
     #[test]
     fn catalog_has_stable_unique_ids_and_no_group_interleaving() {
         let mut ids = std::collections::HashSet::new();
-        assert_eq!(Ability::ALL.len(), 8);
+        assert_eq!(Ability::ALL.len(), 10);
         for &a in Ability::ALL {
             let id = a.spec().id;
             assert!(ids.insert(id));
@@ -264,7 +275,7 @@ mod tests {
                 rows.windows(2)
                     .filter(|w| w[0].spec().group != w[1].spec().group)
                     .count(),
-                1
+                2
             );
         }
     }
@@ -282,5 +293,6 @@ mod tests {
         assert!(ctx.hint(Storyboard, None, &local).is_none());
         assert!(Voiceover.spec().needs_words && SoundEffects.spec().needs_words);
         assert!(!CleanAudio.spec().needs_words);
+        assert!(!Cover.spec().needs_words && !SocialPost.spec().needs_words);
     }
 }

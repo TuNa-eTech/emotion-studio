@@ -517,6 +517,7 @@ const CASES: &[(&str, &[&str])] = &[
             "save:cover.jpg",
         ],
     ),
+    ("post-ask", &["tab-post", "post-ask"]),
     // Delete is for the layer, not for a clip of the video.
     (
         "cover-delete",
@@ -758,6 +759,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "cover"
             | "cover-delete"
             | "cover-save"
+            | "post-ask"
             | "video-tab"
     ) {
         (860, 560)
@@ -884,7 +886,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         }
         "scroll" => {
             let [_, top, _, height] = rect("chat-options")?;
-            let [_, y, _, h] = rect("suggestion-7")?;
+            let [_, y, _, h] = rect("suggestion-9")?;
             ensure!(
                 y >= top && y + h <= top + height + 0.1,
                 "last ability clipped after scroll"
@@ -1077,6 +1079,10 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             for key in ["preview-draw", "zoom-preview", "transport"] {
                 ensure!(gone(key), "{key} is left without a video");
             }
+        }
+        "post-ask" => {
+            rect("attachments")?;
+            ensure!(focused("Chat message", ""));
         }
         "cover-save" => {
             rect("preview-notice")?;
