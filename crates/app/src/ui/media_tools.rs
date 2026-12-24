@@ -143,7 +143,7 @@ fn filter(s: &mut Studio, tx: &mut Tx) {
         .separator();
     for (usage, name) in [
         (Usage::Any, "Any use"),
-        (Usage::Used, "In video"),
+        (Usage::Used, "Used"),
         (Usage::Unused, "Not used"),
         (Usage::Missing, "Missing"),
     ] {
@@ -175,7 +175,7 @@ fn filter(s: &mut Studio, tx: &mut Tx) {
             q.scope = key.strip_prefix("project-").map(str::to_owned);
         } else {
             q.usage = match key {
-                "In video" => Usage::Used,
+                "Used" => Usage::Used,
                 "Not used" => Usage::Unused,
                 "Missing" => Usage::Missing,
                 _ => Usage::Any,
@@ -550,6 +550,17 @@ pub fn move_menu(s: &mut Studio, tx: &mut Tx) {
         }
     });
 }
+/// Says what goes with the files: their clips and the pictures of the cover.
+fn delete_label(files: usize, clips: usize, layers: usize) -> String {
+    let mut label = format!("Delete {}", count(files as u64, "file"));
+    for (n, what) in [(clips, "clip"), (layers, "cover layer")] {
+        if n > 0 {
+            label += &format!(" + {}", count(n as u64, what));
+        }
+    }
+    label
+}
+
 pub fn footer(s: &Studio, k: &Kit) -> El {
     let b = &s.media.browser;
     let n = b.selected.len();
@@ -565,16 +576,12 @@ pub fn footer(s: &Studio, k: &Kit) -> El {
             .iter()
             .map(|id| s.history.project().uses(id).count())
             .sum::<usize>();
+        let used = s.history.project().used_assets();
+        let all = used.filter(|a| b.confirm.iter().any(|id| id == a)).count();
         return row
-            .child(link(
-                format!(
-                    "Delete {} + {}",
-                    count(n as u64, "file"),
-                    count(clips as u64, "clip")
-                ),
-                k,
-                |s, _| s.confirm_delete(),
-            ))
+            .child(link(delete_label(n, clips, all - clips), k, |s, _| {
+                s.confirm_delete()
+            }))
             .child(link("Cancel", k, |s, _| s.media.browser.confirm.clear()));
     }
     if n == 0 {
@@ -681,4 +688,20 @@ pub fn footer(s: &Studio, k: &Kit) -> El {
         k,
         |s, _| s.media.browser.reset_selection(),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_label;
+
+    #[test]
+    fn deleting_files_says_what_goes_with_them() {
+        assert_eq!(delete_label(1, 0, 0), "Delete 1 file");
+        assert_eq!(delete_label(2, 3, 0), "Delete 2 files + 3 clips");
+        assert_eq!(delete_label(1, 0, 1), "Delete 1 file + 1 cover layer");
+        assert_eq!(
+            delete_label(1, 1, 2),
+            "Delete 1 file + 1 clip + 2 cover layers"
+        );
+    }
 }

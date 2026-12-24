@@ -2,9 +2,9 @@
 
 Người dùng làm ảnh cover, title và description cho video ngay trong panel xem trước, qua ba tab **Video · Cover · Post**. Cover và nội dung đăng thuộc về từng project.
 
-**Trạng thái** — Xong bước 1 (dữ liệu) và bước 2 (ba tab, trang Post). Tab Cover mới là chỗ trống, chưa vẽ được cover và agent chưa có skill riêng.
+**Trạng thái** — Xong bước 1 (dữ liệu), bước 2 (ba tab, trang Post) và bước 3 (tab Cover). Chưa xuất được cover ra file và agent chưa có skill riêng.
 
-- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-04.
+- Mức rủi ro L4 vì đổi định dạng `project.json`. Quy tắc liên quan: TL-01, TL-03, PRJ-01, PUB-01 đến PUB-06.
 - Giữ nguyên: timeline, tên project, cách dựng và xuất video.
 
 ## Quyết định đã duyệt
@@ -34,6 +34,18 @@ Ba tab nằm trong hàng công cụ của panel xem trước nên không tốn t
 - Chữ vào tài liệu theo từng phím và lưu như mọi chỉnh sửa. Gõ liền trong một ô là một bước hoàn tác. Rời ô, đổi ô hoặc có thay đổi khác xen vào thì bắt đầu bước mới.
 - Khi agent đang làm, hai ô chỉ đọc và vẫn copy được.
 
+### Tab Cover
+
+Stage nhận một tài liệu dẫn xuất, `Project::cover_scene()`: clip của video bị khóa ở dưới, mỗi lớp của cover là một clip đứng yên ở trên. Nhờ vậy preview, kéo thả, bắt dính, sửa chữ, đổi màu và sau này là xuất file dùng chung mã với video. Đã bỏ cách vẽ cover bằng đường riêng vì hình có thể lệch với bản xuất.
+
+- Thanh dưới stage chọn khung hình của cover. Kéo là một bước hoàn tác, bấm từng khung liền nhau cũng là một bước.
+- Playhead của timeline đứng yên khi làm cover. **Use playhead** lấy khung ở playhead làm cover.
+- Tua trên timeline hoặc bấm phát thì quay lại tab Video.
+- Chưa có cover thì hiện khung ở playhead. Thay đổi đầu tiên tạo cover.
+- Thêm được chữ, hình chữ nhật, quầng sáng và ảnh. Ảnh kéo thả từ Media hoặc Finder vào stage cũng được. Video và âm thanh bị từ chối kèm thông báo.
+- Chọn lớp trên cover thì bỏ chọn clip trên timeline, nên phím Delete chỉ có một nghĩa.
+- Media ghi "On cover" cho file chỉ dùng trong cover, và nút xác nhận xóa ghi số lớp mất theo.
+
 ### Giới hạn độ dài
 
 Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16 của phần sẽ được dán, không tính khoảng trắng hai đầu.
@@ -57,6 +69,8 @@ Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16
 | Con trỏ ở ô title | Gõ, sang ô description gõ tiếp, rồi hoàn tác hai lần | Lần đầu mất description, lần sau mất title | `each_field_and_each_visit_is_a_step`, Rune `post-undo` |
 | Mọi clip đang được chọn | Bấm ⌘D và ⌘G khi con trỏ ở ô description | Timeline không đổi | Rune `post` |
 | Đang gõ dở title | Có thay đổi khác xen vào rồi gõ tiếp | Hoàn tác từng bước, không mất thay đổi xen giữa | `another_edit_while_typing_keeps_its_own_step` |
+| Tab Cover đang mở | Thêm chữ, gõ, bấm Enter rồi Delete | Lớp mất, clip của video còn nguyên | Rune `cover-delete` |
+| Chưa có cover, playhead ở khung 40 | Bấm sang ba khung rồi hoàn tác một lần | Không còn cover | `steps_in_a_row_are_undone_at_once` |
 | Tab Cover đang mở | Chọn công cụ Comment | Video hiện lại | Rune `video-tab` |
 | Project phiên bản 1–4 | Mở, sao chép hoặc nhập | Mở được, chưa có cover. Bản sao giữ cover và nội dung đăng | `older_documents_open_without_a_cover_and_copies_keep_theirs` |
 
@@ -66,7 +80,6 @@ Chỉ đếm và báo vượt, không cắt chữ. Đếm theo đơn vị UTF-16
 
 ## Các bước tiếp theo
 
-3. Tab Cover: chọn khung hình, chỉnh lớp trên ảnh. Mục Media phải tính cả file chỉ dùng trong cover khi hiện số lần dùng và khi hỏi trước lúc xóa, hiện `uses()` chỉ đếm clip.
 4. Xuất cover PNG và JPG, ảnh thu nhỏ của project dùng cover.
 5. Skill `social-post`, ability `#Cover` và `#Post`, lệnh `studio cover`.
 
@@ -76,4 +89,6 @@ Bước 1: test chạy trên Linux.
 
 Bước 2: trang Post, hàng tab và test của `crates/app/src/post.rs` đã chạy trên Linux trong một khung thử tạm, phần còn lại của app là giả lập. Đã xem ảnh chụp ở các cỡ panel từ 200 đến 700 điểm. Toàn bộ app chỉ được kiểm tra kiểu và Clippy cho macOS.
 
-Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả bốn kịch bản mới `post`, `post-undo`, `cover-tab`, `video-tab`. Chưa có review độc lập.
+Bước 3: `canvas`, `stage`, `cover` và các lệnh của chúng đã chạy trên Linux trong khung thử, engine Metal và phần còn lại của app là giả lập. Đã chạy hơn 30 tình huống thêm, kéo, đổi cỡ, xóa, tua, hoàn tác, đổi tab, khóa khi agent làm, và xem ảnh chụp ở panel rộng 200 đến 700 điểm. Kéo thả file vào cover chưa chạy trong khung thử.
+
+Chưa chạy vì cần macOS: test của `crates/app` và `crates/render`, golden render, các kịch bản Rune, gồm cả `post`, `post-undo`, `cover-tab`, `cover`, `cover-delete`, `video-tab`. Chưa có review độc lập.

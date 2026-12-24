@@ -495,6 +495,28 @@ const CASES: &[(&str, &[&str])] = &[
         ],
     ),
     ("cover-tab", &["preview-draw", "tab-cover"]),
+    (
+        "cover",
+        &[
+            "tab-cover",
+            "cover-text",
+            "type:Trà đá",
+            "key:Enter",
+            "cover-video-text",
+            "cover-forward",
+        ],
+    ),
+    // Delete is for the layer, not for a clip of the video.
+    (
+        "cover-delete",
+        &[
+            "tab-cover",
+            "cover-text",
+            "type:Trà đá",
+            "key:Enter",
+            "key:Delete",
+        ],
+    ),
     ("video-tab", &["tab-cover", "key:c"]),
 ];
 
@@ -720,6 +742,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "post"
             | "post-undo"
             | "cover-tab"
+            | "cover"
+            | "cover-delete"
             | "video-tab"
     ) {
         (860, 560)
@@ -1033,16 +1057,47 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             }
         }
         "cover-tab" => {
-            rect("cover")?;
-            rect("timeline-panel")?;
+            for key in ["stage", "seek", "cover-bar", "timeline-panel"] {
+                rect(key)?;
+            }
             for key in ["preview-draw", "zoom-preview", "transport"] {
                 ensure!(gone(key), "{key} is left without a video");
             }
         }
+        "cover" | "cover-delete" => {
+            let saved = fs::read_dir(home.path().join("projects"))?
+                .flatten()
+                .map(|entry| entry.path().join("project.json"))
+                .find(|file| file.is_file())
+                .context("missing Demo project")?;
+            let project: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let cover = &project["cover"];
+            let layers = cover["layers"].as_array().context("missing cover")?;
+            if name == "cover" {
+                ensure!(
+                    layers.len() == 1 && layers[0]["content"]["Text"]["text"] == "Trà đá",
+                    "cover unexpectedly saved as {cover}"
+                );
+                ensure!(cover["hide_text"] == true && cover["frame"] == 1);
+                for key in ["cover-text", "cover-playhead", "delete-layer"] {
+                    rect(key)?;
+                }
+            } else {
+                ensure!(layers.is_empty(), "the layer is still there: {cover}");
+                ensure!(gone("element-bar"), "nothing is selected any more");
+            }
+            let clips = project["clips"].as_array().context("missing clips")?;
+            ensure!(
+                clips
+                    .iter()
+                    .any(|c| c["content"]["Text"]["text"] == "Emotion Studio"),
+                "the cover changed the video"
+            );
+        }
         "video-tab" => {
             rect("stage")?;
             rect("transport")?;
-            ensure!(gone("cover"), "a tool left the cover on screen");
+            ensure!(gone("cover-bar"), "a tool left the cover on screen");
         }
         "dna-agent" => {
             let read = |file: &str| -> Result<Value> {

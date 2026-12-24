@@ -29,6 +29,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |
 | forward, keyboard | The button and period shortcut each move forward one frame. |
 | post, post-undo | At 860 × 560, type a title and a description with every clip selected. ⌘D and ⌘G stay away from the timeline, the button says "Copied", and undo takes back only the description. |
+| cover, cover-delete | At 860 × 560, add a line of text to the cover, hide the video's text and go one frame on. Delete removes the layer and leaves the clips alone. |
 | cover-tab, video-tab | The tools of the video leave with it, and picking one brings the video back. |
 | export | The dialog is on screen with focus on its close action. |
 

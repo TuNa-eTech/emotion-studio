@@ -5,7 +5,7 @@ use emotion_project::Size;
 use rune::{Cursor, Drag, El, Icon, PopupItem, PopupMenu, Tx, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit};
 
-use super::{card, icons, post, stage};
+use super::{card, cover, icons, post, stage};
 use crate::canvas::{Detail, Safe, timecode};
 use crate::post::Tab;
 use crate::studio::Studio;
@@ -42,7 +42,11 @@ fn content(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> El {
         .h_full()
         .child(super::review::tools(s, width, k));
     // Above the buttons at the bottom.
-    let notice = super::review::notice(s, [width, height - TRANSPORT], k);
+    let under = match s.post.tab {
+        Tab::Cover => SEEK + TRANSPORT,
+        _ => TRANSPORT,
+    };
+    let notice = super::review::notice(s, [width, height - under], k);
     match s.post.tab {
         Tab::Video => {
             let stage = (below - SEEK - TRANSPORT).max(1.0);
@@ -51,7 +55,14 @@ fn content(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> El {
                 .child(seek_bar(s, width, k))
                 .child(transport(s, width, k))
         }
-        Tab::Cover => panel.child(post::cover(k)).children(notice),
+        Tab::Cover => {
+            let stage = (below - SEEK - TRANSPORT).max(1.0);
+            panel
+                .child(stage::view(s, [width, stage], k))
+                .child(seek_bar(s, width, k))
+                .child(cover::bar(s, width, TRANSPORT, k))
+                .children(notice)
+        }
         Tab::Post => panel
             .child(post::view(s, [width, below], k))
             .children(notice),
@@ -76,11 +87,18 @@ fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
         .live_offset(&s.canvas.thumb);
     el().key("seek")
         .role("slider")
-        .label("Seek bar")
+        .label(match s.on_cover() {
+            true => "Cover frame",
+            false => "Seek bar",
+        })
         .size(width, SEEK)
         .clip_soft(0.0)
         .cursor(Cursor::Pointer)
         .on_drag(|s: &mut Studio, drag: &mut Drag, tx: &mut Tx| {
+            if s.on_cover() {
+                tx.instant();
+                return s.scrub_cover(drag);
+            }
             s.seek(s.canvas.frame_at(drag.x, s.history.project()));
             tx.instant();
         })
@@ -93,7 +111,12 @@ fn seek_bar(s: &Studio, width: f32, k: &Kit) -> El {
                 .child(passed),
         )
         .child(thumb)
-        .children(super::review::ticks(s, width, k))
+        .children(
+            (!s.on_cover())
+                .then(|| super::review::ticks(s, width, k))
+                .into_iter()
+                .flatten(),
+        )
 }
 
 fn transport(s: &Studio, width: f32, k: &Kit) -> El {

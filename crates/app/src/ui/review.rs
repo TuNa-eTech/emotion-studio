@@ -161,6 +161,12 @@ pub fn tools(s: &Studio, width: f32, k: &Kit) -> El {
         .gap(2.)
         .children((!s.canvas.is_full()).then(|| super::post::tabs(s, width, k)))
         .children(video.then_some(choices).into_iter().flatten())
+        .children(
+            s.on_cover()
+                .then(|| super::cover::tools(s, width, k))
+                .into_iter()
+                .flatten(),
+        )
         .child(el().grow(1.))
         .children((video && width >= 270.).then(|| {
             link("zoom-preview", zoom, k, zoom_menu).help("Zoom · pinch, scroll or Alt-drag to pan")

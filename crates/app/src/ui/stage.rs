@@ -84,7 +84,10 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
         .then(|| bar(s, fit, size, free, k));
     stage
         .role("image")
-        .label("Preview frame")
+        .label(match s.on_cover() {
+            true => "Cover",
+            false => "Preview frame",
+        })
         .focusable(true)
         .on_key_preview(|s: &mut Studio, event, tx: &mut Tx| {
             tx.focused() == Some("stage") && s.review_key(event, tx)
@@ -109,7 +112,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
             let fit = s.canvas.fit();
             let [a, b] = fit.pixel(p.x, p.y);
             let inside = (0.0..=fit.size[0]).contains(&a) && (0.0..=fit.size[1]).contains(&b);
-            let doc = s.history.project();
+            let doc = s.shown();
             let layers = s
                 .canvas
                 .boxes
@@ -131,8 +134,10 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
                 .item(rune::PopupItem::new("reset", "Fit"));
             tx.popup_menu(menu, p.window(), move |s: &mut Studio, key, _| {
                 if let Some(id) = key.and_then(|k| k.strip_prefix("layer-")) {
-                    s.choose_tool(crate::review::Mode::Select);
-                    s.timeline.selected = [id.to_owned()].into();
+                    if !s.on_cover() {
+                        s.choose_tool(crate::review::Mode::Select);
+                    }
+                    *s.cover.pick(&mut s.timeline) = [id.to_owned()].into();
                 } else if key == Some("in") {
                     s.canvas.zoom_at(s.canvas.zoom * 1.5, Some([p.x, p.y]));
                 } else if key == Some("reset") {
@@ -176,7 +181,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
         )
         .children(bar.flatten())
         .children(
-            still
+            (still && !s.on_cover())
                 .then(|| super::review::overlay(s, fit, size, k))
                 .into_iter()
                 .flatten(),
@@ -220,7 +225,7 @@ fn guides(s: &Studio, fit: Fit, still: bool) -> Shape {
         }
     }
     if still {
-        for (_, found) in s.canvas.outlines(&s.timeline.selected) {
+        for (_, found) in s.canvas.outlines(s.picked()) {
             let rect = fit.rect(found);
             // A dark line outside keeps the outline readable on every picture.
             shape = frame(shape, grown(rect, 1.0), 1.0, Color::BLACK.alpha(0.4));
@@ -253,8 +258,8 @@ fn frame(shape: Shape, [x, y, width, height]: [f32; 4], line: f32, color: Color)
 
 /// What a message can call the elements, once there are several. The chat has the same numbers.
 fn numbers(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
-    let selected = &s.timeline.selected;
-    if selected.len() < 2 {
+    let selected = s.picked();
+    if selected.len() < 2 || s.on_cover() {
         return Vec::new();
     }
     let number = |(clip, found): (&str, [f32; 4])| {
@@ -271,14 +276,10 @@ fn numbers(s: &Studio, fit: Fit, stage: [f32; 2], k: &Kit) -> Vec<El> {
 
 /// The corners of the only selected element.
 fn handles(s: &Studio, fit: Fit) -> Vec<El> {
-    let project = s.history.project();
-    if s.canvas
-        .stretchable(&s.timeline.selected, project)
-        .is_none()
-    {
+    if s.canvas.stretchable(s.picked(), s.shown()).is_none() {
         return Vec::new();
     }
-    let Some((_, found)) = s.canvas.outlines(&s.timeline.selected).next() else {
+    let Some((_, found)) = s.canvas.outlines(s.picked()).next() else {
         return Vec::new();
     };
     let [x, y, width, height] = fit.rect(found);
@@ -332,7 +333,7 @@ fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
 /// What can be done with the selected elements. `free` is false while an agent works: then it can
 /// only be asked for more.
 fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El> {
-    let rect = fit.rect(s.canvas.around(&s.timeline.selected)?);
+    let rect = fit.rect(s.canvas.around(s.picked())?);
     let one = s.selected_content().filter(|_| free);
     let content = one.map(|(_, content)| content);
     let writing = s.canvas.writing.as_ref();
@@ -367,16 +368,20 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
                 .width(None)
                 .label("Text content")
                 .on_edit_opt(|s: &mut Studio| s.canvas.writing.as_mut().map(|w| &mut w.1))
-                .on_submit(|s: &mut Studio, _: &mut Tx| s.finish_writing())
+                .on_submit(|s: &mut Studio, tx: &mut Tx| {
+                    s.finish_writing();
+                    leave_words(s, tx);
+                })
                 .on_focus_change(|s: &mut Studio, focused, _: &mut Tx| {
                     if !focused {
                         s.finish_writing();
                     }
                 })
-                .on_key(|s: &mut Studio, event, _: &mut Tx| {
+                .on_key(|s: &mut Studio, event, tx: &mut Tx| {
                     let cancel = event.key == Key::Escape;
                     if cancel {
                         s.cancel_writing();
+                        leave_words(s, tx);
                     }
                     cancel
                 })
@@ -387,6 +392,13 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
         )
     }));
     Some(bar.children(palette_of.map(|content| palette(s, content, width, k))))
+}
+
+/// Without this the focus goes to what is next, on the cover the button that deletes.
+fn leave_words(s: &Studio, tx: &mut Tx) {
+    if s.on_cover() {
+        tx.focus("stage", false);
+    }
 }
 
 /// Where something goes that belongs to a part of the picture: below it, else above, else at the
@@ -479,8 +491,8 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
             |s, _| s.start_writing(),
         )
     });
-    let project = s.history.project();
-    let selected = &s.timeline.selected;
+    let project = s.shown();
+    let selected = s.picked();
     let first = selected.first().and_then(|id| project.clip(id));
     let name = match selected.len() {
         1 => first
@@ -515,6 +527,7 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
             k,
             |s, tx| {
                 let mut menu = rune::PopupMenu::new();
+                let cover = s.on_cover();
                 for (key, title) in [
                     ("horizontal", "Center horizontally"),
                     ("vertical", "Center vertically"),
@@ -523,7 +536,7 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
                     ("bigger", "Larger text"),
                     ("smaller", "Smaller text"),
                 ] {
-                    let single = s.timeline.selected.len() == 1;
+                    let single = s.picked().len() == 1 || cover;
                     let enabled = match key {
                         "front" | "back" => single,
                         "bigger" | "smaller" => s
@@ -536,31 +549,49 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
                         rune::PopupItem::new(key, title).enabled(enabled && !s.chat.is_working()),
                     );
                 }
+                if cover {
+                    let free = !s.chat.is_working();
+                    menu = menu
+                        .separator()
+                        .item(rune::PopupItem::new("duplicate", "Duplicate   ⌘D").enabled(free))
+                        .item(rune::PopupItem::new("delete", "Delete").enabled(free));
+                }
                 tx.popup_menu(menu, "layer-options", |s: &mut Studio, p, _| match p {
                     Some("bigger") => s.grow_font(4.),
                     Some("smaller") => s.grow_font(-4.),
+                    Some("duplicate") => s.duplicate_layers(),
+                    Some("delete") => s.delete_layers(),
                     Some(key) => s.arrange_selected(key),
                     _ => {}
                 });
             },
         ))
-        .child(if width >= 344. {
-            Button::new("Add to chat")
-                .variant(ButtonVariant::Ghost)
-                .control_size(ControlSize::Small)
-                .on_press(Studio::capture_selection)
-                .build(k)
-                .key("attach-selection")
-        } else {
-            super::media_tools::action(
-                "attach-selection",
-                "Add selection to chat",
-                &icons::CHAT,
-                k,
-                Studio::capture_selection,
-            )
-        })
-        .children(s.canvas.asking.is_none().then(|| {
+        .children((!s.on_cover()).then(|| {
+            if width >= 344. {
+                Button::new("Add to chat")
+                    .variant(ButtonVariant::Ghost)
+                    .control_size(ControlSize::Small)
+                    .on_press(Studio::capture_selection)
+                    .build(k)
+                    .key("attach-selection")
+            } else {
+                super::media_tools::action(
+                    "attach-selection",
+                    "Add selection to chat",
+                    &icons::CHAT,
+                    k,
+                    Studio::capture_selection,
+                )
+            }
+        }))
+        .children(s.on_cover().then(|| {
+            super::media_tools::action("delete-layer", "Delete", &icons::TRASH, k, |s, _| {
+                if !s.locked() {
+                    s.delete_layers();
+                }
+            })
+        }))
+        .children((s.canvas.asking.is_none() && !s.on_cover()).then(|| {
             Button::new("Ask")
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)

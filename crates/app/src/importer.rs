@@ -38,6 +38,8 @@ pub enum Then {
         track: Option<String>,
         at: u32,
     },
+    /// Put the pictures on the cover.
+    Cover,
     /// Name them in the message being typed.
     Mention,
 }

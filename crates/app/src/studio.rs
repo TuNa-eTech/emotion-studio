@@ -72,6 +72,7 @@ pub struct Studio {
     pub monitor: speaker::Monitor,
     pub review: crate::review::Review,
     pub post: crate::post::Editor,
+    pub cover: crate::cover::Shown,
     /// What the transport bar shows, refreshed a few times a second.
     pub stats: PreviewStats,
     pub error: Option<String>,
@@ -184,6 +185,7 @@ impl Studio {
             mixing_draft: None,
             pictures: Pictures::spawn(),
             post: Editor::open(&project.post),
+            cover: Default::default(),
             history: History::new(project),
             projects,
             pages: Pages::default(),
@@ -457,7 +459,7 @@ impl Studio {
             }
             return true;
         }
-        if self.review_key(event, tx) || self.canvas_key(event, tx) {
+        if self.review_key(event, tx) || self.canvas_key(event, tx) || self.cover_key(event) {
             return true;
         }
         match event.is_command('z') {
@@ -485,22 +487,24 @@ impl Studio {
     pub fn pause(&mut self) {
         self.engine.pause();
         self.stats = self.engine.stats();
-        self.show_playhead(self.engine.frame());
+        self.show_playhead(self.playhead());
     }
 
     pub fn step(&mut self, by: i64) {
         self.engine.pause();
-        self.seek(i64::from(self.engine.frame()) + by);
+        self.seek(i64::from(self.playhead()) + by);
         self.timeline.follow(by < 0);
     }
 
     pub fn seek(&mut self, frame: i64) {
-        if frame != i64::from(self.engine.frame())
-            && self.hold_review(crate::review::Leave::Go(frame))
+        if frame != i64::from(self.playhead()) && self.hold_review(crate::review::Leave::Go(frame))
         {
             return;
         }
         self.review.active = None;
+        if self.on_cover() {
+            self.show_tab(Tab::Video);
+        }
         let frame = frame.clamp(0, i64::from(self.history.project().duration) - 1) as u32;
         self.show_playhead(frame);
         let moves = frame != self.engine.frame();
@@ -513,11 +517,18 @@ impl Studio {
     /// Moves the playhead on the timeline and on the seek bar.
     fn show_playhead(&mut self, frame: u32) {
         self.timeline.set_playhead(frame);
-        self.canvas.set_playhead(frame, self.history.project());
+        // The cover has the seek bar for its own frame.
+        if !self.on_cover() {
+            self.canvas.set_playhead(frame, self.history.project());
+        }
     }
 
     /// Shows `project` in the preview only, as a change would make it.
     pub fn try_out(&mut self, project: Arc<Project>) {
+        let project = match self.on_cover() {
+            true => Arc::new(project.cover_scene()),
+            false => project,
+        };
         self.engine.set_project(project);
         self.wait_if_headless(self.engine.frame());
     }
@@ -544,7 +555,7 @@ impl Studio {
             news
         });
         // Nobody sees the boxes while nothing is selected.
-        news && !self.timeline.selected.is_empty()
+        news && !self.picked().is_empty()
     }
 
     /// Folds or opens a panel.
@@ -607,7 +618,7 @@ impl Studio {
     }
 
     /// Shows the new document and plans to save it.
-    fn changed(&mut self) {
+    pub fn changed(&mut self) {
         self.show_document();
         self.save_soon();
     }
@@ -623,7 +634,9 @@ impl Studio {
         self.mixing_draft = None;
         let project = self.history.project();
         self.post.show(&project.post);
-        self.engine.set_project(project.clone());
+        if !self.on_cover() {
+            self.engine.set_project(project.clone());
+        }
         self.media.look_for(project);
         self.pictures.want(project, &self.media.files);
         if self
@@ -653,8 +666,11 @@ impl Studio {
             self.set_region((r.start < end).then_some(r.start..end));
         }
         // The video may have become shorter.
-        self.show_playhead(self.engine.frame());
-        self.wait_if_headless(self.engine.frame());
+        self.show_playhead(self.playhead());
+        match self.on_cover() {
+            true => self.show_cover(),
+            false => self.wait_if_headless(self.engine.frame()),
+        }
     }
 
     /// Saves now, if there is something to save.
@@ -819,6 +835,7 @@ impl Studio {
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.canvas.leave();
         self.post = Editor::open(&project.post);
+        self.cover = Default::default();
         self.history = History::new(project);
         self.chat.show(self.read_chats());
         self.prepare_skills(self.chat.choice.agent);

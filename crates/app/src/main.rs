@@ -20,6 +20,8 @@ mod chat_actions;
 mod chat_jobs;
 mod chat_local;
 mod chat_picker;
+mod cover;
+mod cover_actions;
 mod dna;
 mod dna_chat;
 mod dna_editor;

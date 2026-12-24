@@ -4,6 +4,7 @@ pub(crate) mod brand;
 mod chat;
 mod chat_tools;
 mod composer;
+mod cover;
 mod dna;
 mod dna_chat;
 mod export;

@@ -49,9 +49,9 @@ impl Studio {
         if self.engine.is_playing() {
             return self.pause();
         }
-        let project = self.history.project().clone();
+        let project = self.shown().clone();
         self.canvas.point_at(x, y, self.engine.frame(), &project);
-        let selected = &mut self.timeline.selected;
+        let selected = self.cover.pick(&mut self.timeline);
         let before = selected.clone();
         self.canvas.press(x, y, add, selected, &project);
         if *selected != before {
@@ -63,7 +63,8 @@ impl Studio {
     /// Selects what is at a point and nothing more, for while an agent changes the project.
     pub fn pick_canvas(&mut self, x: f32, y: f32, add: bool) {
         self.press_canvas(x, y, add);
-        self.canvas.release(&mut self.timeline.selected);
+        let selected = self.cover.pick(&mut self.timeline);
+        self.canvas.release(selected);
         self.timeline.show_selected(self.history.project());
     }
 
@@ -71,25 +72,24 @@ impl Studio {
         if self.canvas.drag.is_none() {
             return;
         }
-        let project = self.history.project().clone();
+        let project = self.shown().clone();
         let snaps = self.timeline.switches.snapping && !free;
         self.canvas.drag_to(x, y, snaps, even, &project);
         let edits = self.canvas.edits(self.engine.frame(), &project);
-        self.try_out(with(&project, edits));
+        self.try_edits(edits);
     }
 
     pub fn release_canvas(&mut self) {
-        let edits = self
-            .canvas
-            .edits(self.engine.frame(), self.history.project());
-        let label = self.canvas.release(&mut self.timeline.selected);
+        let edits = self.canvas.edits(self.engine.frame(), self.shown());
+        let selected = self.cover.pick(&mut self.timeline);
+        let label = self.canvas.release(selected);
         self.timeline.show_selected(self.history.project());
-        self.edit(label, edits);
+        self.edit_shown(label, edits);
     }
 
     pub fn cancel_canvas(&mut self) {
         if self.canvas.drag.take().is_some() {
-            self.try_out(self.history.project().clone());
+            self.try_edits(Vec::new());
         }
     }
 
@@ -97,8 +97,8 @@ impl Studio {
 
     /// The content of the only selected element, if it can be edited.
     pub fn selected_content(&self) -> Option<(&str, &Content)> {
-        let project = self.history.project();
-        let found = self.canvas.stretchable(&self.timeline.selected, project)?;
+        let project = self.shown();
+        let found = self.canvas.stretchable(self.picked(), project)?;
         let clip = project.clip(&found.clip)?;
         Some((&clip.id, &clip.content))
     }
@@ -110,7 +110,7 @@ impl Studio {
         let (clip, mut content) = (clip.to_owned(), before.clone());
         change(&mut content);
         if content != *before {
-            self.edit(label, [Edit::SetContent { clip, content }]);
+            self.edit_shown(label, vec![Edit::SetContent { clip, content }]);
         }
     }
 
@@ -163,6 +163,11 @@ impl Studio {
             return;
         };
         let (clip, text) = (clip.to_owned(), text.to_owned());
+        self.write_words(clip, text);
+    }
+
+    /// Opens the field for the words of a clip on the stage.
+    pub fn write_words(&mut self, clip: String, text: String) {
         let mut edit = TextEdit::new(text.clone());
         (edit.anchor, edit.focus) = (0, edit.text.len());
         edit.focused = true;
@@ -182,26 +187,27 @@ impl Studio {
             return;
         }
         shown.clone_from(&edit.text);
-        let edits = write(self.history.project(), clip, &edit.text);
-        let project = with(self.history.project(), edits);
-        self.try_out(project);
+        let scene = self.cover.scene.as_ref();
+        let project = scene.unwrap_or(self.history.project());
+        let edits = write(project, clip, &edit.text);
+        self.try_edits(edits);
     }
 
     pub fn finish_writing(&mut self) {
         let Some((clip, edit, _)) = self.canvas.writing.take() else {
             return;
         };
-        let edits = write(self.history.project(), &clip, &edit.text);
+        let edits = write(self.shown(), &clip, &edit.text);
         // Words left empty could not be clicked any more: that is a clip to delete.
         match edits.is_empty() || edit.text.trim().is_empty() {
-            true => self.try_out(self.history.project().clone()),
-            false => self.edit("Edit text", edits),
+            true => self.try_edits(Vec::new()),
+            false => self.edit_shown("Edit text", edits),
         }
     }
 
     pub fn cancel_writing(&mut self) {
         if self.canvas.writing.take().is_some() {
-            self.try_out(self.history.project().clone());
+            self.try_edits(Vec::new());
         }
     }
 
@@ -229,7 +235,7 @@ impl Studio {
     /// Whether any selected element is in the frame. Where it is can be unknown: right after
     /// playing the engine has not said yet.
     fn shows_selected(&self) -> bool {
-        let frame = self.engine.frame();
+        let frame = self.playhead();
         let mut selected = self.timeline.selected_clips(self.history.project());
         selected.any(|clip| {
             let sound = matches!(clip.content, Content::Audio { .. });
@@ -276,7 +282,7 @@ impl Studio {
 }
 
 /// `project` with edits that are not made yet.
-fn with(project: &Arc<Project>, edits: Vec<Edit>) -> Arc<Project> {
+pub fn with(project: &Arc<Project>, edits: Vec<Edit>) -> Arc<Project> {
     let mut draft = Project::clone(project);
     for edit in edits {
         if let Err(error) = draft.apply(edit) {

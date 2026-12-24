@@ -1,4 +1,4 @@
-//! The preview panel's tabs, and the two that show what goes with the video when it is posted.
+//! The preview panel's tabs, and the one with the words that are posted with the video.
 
 use emotion_project::{Limit, Post, Size};
 use rune::{El, Key, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
@@ -7,7 +7,7 @@ use rune_kit::{
     TextArea, TextInput,
 };
 
-use super::page::{muted, nothing, small};
+use super::page::{muted, small};
 use super::{icons, sidebar::picture};
 use crate::canvas::timecode;
 use crate::post::{Field, Part, Tab};
@@ -28,7 +28,7 @@ const AROUND: f32 = 172.0;
 
 pub fn tabs(s: &Studio, width: f32, k: &Kit) -> El {
     let now = s.post.tab;
-    let glyphs = [&icons::DEMO, &icons::MEDIA, &icons::TEXT];
+    let glyphs = [&icons::DEMO, &icons::MEDIA, &icons::PUBLISH];
     if width < ROW {
         return IconButton::new(glyphs[now as usize])
             .variant(IconButtonVariant::Ghost)
@@ -67,22 +67,6 @@ fn choose(s: &mut Studio, tx: &mut Tx) {
             s.show_tab(tab);
         }
     });
-}
-
-pub fn cover(k: &Kit) -> El {
-    col()
-        .key("cover")
-        .w_full()
-        .grow(1.0)
-        .min_h(0.0)
-        .scroll(ScrollSpec::default())
-        .padding(16.0)
-        .child(nothing(
-            &icons::MEDIA,
-            "The cover is not ready yet",
-            "Soon you pick a frame of the video here and put a title over it.",
-            k,
-        ))
 }
 
 pub fn view(s: &Studio, [width, height]: [f32; 2], k: &Kit) -> El {

@@ -152,7 +152,7 @@ impl Studio {
     /// The words with what is selected and shown now, which can have changed when an agent gets to
     /// them.
     pub fn request(&self, words: String) -> Request {
-        let (project, frame) = (self.history.project(), self.engine.frame());
+        let (project, frame) = (self.history.project(), self.playhead());
         // Where things are is only known while the picture stands still.
         let still = !self.engine.is_playing();
         let selected = self.timeline.selected.iter();

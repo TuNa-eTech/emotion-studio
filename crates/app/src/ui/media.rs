@@ -200,7 +200,7 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
         _ => return el(),
     };
     let missing = b.source == Project && s.media.is_missing(id);
-    let used = library.map_or_else(|| p.uses(id).count(), |i| i.uses);
+    let used = library.map_or_else(|| p.used_assets().filter(|a| *a == id).count(), |i| i.uses);
     let fps = library.map_or(p.fps, |i| i.fps);
     let duration = variant
         .map(|v| v.duration(fps))
@@ -235,7 +235,8 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
     if used > 0 && !missing {
         let label = match b.source {
             Library => format!("Used ×{used}"),
-            _ if used > 1 => format!("In video ×{used}"),
+            _ if p.uses(id).next().is_none() => "On cover".into(),
+            _ if used > 1 => format!("Used ×{used}"),
             _ => "In video".into(),
         };
         pic = pic.child(tag(label, k).absolute(4., 4.));

@@ -19,11 +19,17 @@ impl Studio {
         }
         self.post.stop_typing();
         self.post.tab = tab;
+        if self.on_cover() {
+            self.leave_cover();
+        }
+        if tab == Tab::Cover {
+            self.open_cover();
+        }
     }
 
-    /// Whether a point of the window is over the video, where a file dropped becomes a clip.
+    /// Whether a point of the window is over the video or the cover, which take files.
     pub fn is_over_stage(&self, at: [f32; 2]) -> bool {
-        self.post.tab == Tab::Video && self.canvas.is_over(at)
+        self.post.tab != Tab::Post && self.canvas.is_over(at)
     }
 
     /// Keeps what was just typed. The picture stays as it is, so the preview is not told.
