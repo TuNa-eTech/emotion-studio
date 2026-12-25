@@ -29,7 +29,11 @@ const PLAYBACK_TEST: f64 = 8.0;
 const SETTLE: f64 = 2.0;
 
 /// Names the folder the settings are saved in. Same as the bundle id in `Cargo.toml`.
-pub(crate) const APP_ID: &str = "io.github.tuna-etech.emotion-studio";
+pub(crate) const APP_ID: &str = "com.etech.emotionstudio";
+/// The id before it was renamed. Names the folder to move, and the Keychain item of the first
+/// builds, which was never written under the new id.
+#[cfg(target_os = "macos")]
+pub(crate) const OLD_APP_ID: &str = "io.github.tuna-etech.emotion-studio";
 const PANELS: &str = "panels";
 const OPEN: &str = "open";
 const SHELF: &str = "shelf";
@@ -109,6 +113,11 @@ impl Studio {
     /// Opens the window on the project used last. Without a place to keep projects there is
     /// nothing to edit, so that error ends the app.
     pub fn new() -> Self {
+        // Before anything reads or creates the folder of the new id.
+        #[cfg(target_os = "macos")]
+        if !rune::is_headless() {
+            crate::renamed::move_old_folder();
+        }
         // Snapshots must not depend on how this machine's window was left.
         let prefs = if rune::is_headless() {
             Prefs::memory()

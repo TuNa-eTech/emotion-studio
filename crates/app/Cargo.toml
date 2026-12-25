@@ -46,7 +46,7 @@ hot = ["rune/hot"]
 [package.metadata.rune.bundle]
 icon = "assets/brand/EmotionStudio.icns"
 name = "Emotion Studio"
-id = "io.github.tuna-etech.emotion-studio"
+id = "com.etech.emotionstudio"
 category = "public.app-category.video"
 min_macos = "13.0"
 formats = ["app-zip", "dmg"]

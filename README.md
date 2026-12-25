@@ -197,7 +197,7 @@ Mở **Settings → Voice & Audio → Accounts**. Kết nối ElevenLabs hoặc 
 3. Sửa câu mẫu trong **Voice preview** (tối đa 240 ký tự). **Generate & play…** hiển thị nội dung, model và giọng để duyệt. Xác nhận gửi một yêu cầu có thể tính phí. **Stop** dừng phát và **Replay** phát lại bản tạm trên máy. Rời mục này sẽ xóa bản tạm.
 4. Chọn **# ElevenLabs voice** trong Chat. Dùng **Switch model…** nếu đã chọn nhiều model. Kiểm tra giọng cùng nội dung rồi nhấn **Allow once** cho từng lần gửi. Khi bị timeout sau khi gửi, kiểm tra lịch sử ở nhà cung cấp trước khi thử lại để tránh trả phí hai lần.
 
-Studio mã hóa API key bằng AES-256-GCM và tự mở khóa khi cần. Trên macOS, thư mục `~/Library/Application Support/io.github.tuna-etech.emotion-studio/credentials/` chứa bản mã `elevenlabs.enc` và khóa ngẫu nhiên `elevenlabs.key`. Hai tệp này nằm ngoài dự án và chỉ cấp quyền đọc, ghi cho tài khoản hiện tại. Ai đọc được cả hai tệp đều có thể giải mã API key, kể cả từ bản sao lưu. Tránh chia sẻ thư mục này.
+Studio mã hóa API key bằng AES-256-GCM và tự mở khóa khi cần. Trên macOS, thư mục `~/Library/Application Support/com.etech.emotionstudio/credentials/` chứa bản mã `elevenlabs.enc` và khóa ngẫu nhiên `elevenlabs.key`. Hai tệp này nằm ngoài dự án và chỉ cấp quyền đọc, ghi cho tài khoản hiện tại. Ai đọc được cả hai tệp đều có thể giải mã API key, kể cả từ bản sao lưu. Tránh chia sẻ thư mục này.
 
 **Manage key…** cho phép thay hoặc gỡ khóa. **Remove key…** xóa cả hai tệp và giữ lại thiết lập giọng. Nếu mất tệp khóa mã hóa, hãy gỡ bản bị lỗi rồi kết nối lại. Khóa mới chỉ thay khóa cũ sau khi tải thành công danh sách model đọc văn bản. Có thể tắt ElevenLabs mà vẫn giữ khóa. **Voiceover** của macOS vẫn chạy cục bộ.
 

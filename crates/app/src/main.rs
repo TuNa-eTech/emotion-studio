@@ -39,6 +39,8 @@ mod pictures;
 mod post;
 mod post_actions;
 mod projects;
+#[cfg(target_os = "macos")]
+mod renamed;
 mod replies;
 mod request;
 mod review;

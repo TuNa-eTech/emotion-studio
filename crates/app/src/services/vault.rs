@@ -263,10 +263,11 @@ impl Store {
 
 #[cfg(target_os = "macos")]
 pub(super) fn move_from_keychain() -> Result<super::eleven::Catalog, String> {
+    use crate::studio::OLD_APP_ID;
     use security_framework::passwords::{delete_generic_password, get_generic_password};
     const ACCOUNT: &str = "ElevenLabs";
     let bytes = Zeroizing::new(
-        get_generic_password(APP_ID, ACCOUNT)
+        get_generic_password(OLD_APP_ID, ACCOUNT)
             .map_err(|_| "No readable ElevenLabs key in Keychain.")?,
     );
     let key = std::str::from_utf8(&bytes).map_err(|_| "Invalid key in Keychain.")?;
@@ -275,10 +276,10 @@ pub(super) fn move_from_keychain() -> Result<super::eleven::Catalog, String> {
         .and_then(|s| {
             s.migrate(key, || {
                 // A different build may have replaced the Keychain entry during the network call.
-                get_generic_password(APP_ID, ACCOUNT)
+                get_generic_password(OLD_APP_ID, ACCOUNT)
                     .map(Zeroizing::new)
                     .is_ok_and(|current| *current == *bytes)
-                    && delete_generic_password(APP_ID, ACCOUNT).is_ok()
+                    && delete_generic_password(OLD_APP_ID, ACCOUNT).is_ok()
             })
         })
         .map_err(|_| "Could not verify the local copy. Keychain was left unchanged.")?;
