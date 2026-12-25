@@ -492,6 +492,9 @@ const CASES: &[(&str, &[&str])] = &[
             "key:Enter",
             "type:Mát lạnh",
             "timeline-undo",
+            "wait-save",
+            // The smallest window has no room for a redo button. It is in this menu.
+            "timeline-actions",
         ],
     ),
     ("cover-tab", &["preview-draw", "tab-cover"]),
@@ -504,6 +507,7 @@ const CASES: &[(&str, &[&str])] = &[
             "key:Enter",
             "cover-video-text",
             "cover-forward",
+            "wait-save",
         ],
     ),
     (
@@ -527,6 +531,7 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Trà đá",
             "key:Enter",
             "key:Delete",
+            "wait-save",
         ],
     ),
     ("video-tab", &["tab-cover", "key:c"]),
@@ -706,6 +711,12 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             let t = 0.1 + 0.35 * i as f64 + extra;
             if *key == "wait-proposal" {
                 extra += 6.;
+                return None;
+            }
+            // Studio saves half a second after the last change, and a scripted run ends without
+            // closing the window. Needed before the end if the saved project is checked.
+            if *key == "wait-save" {
+                extra += 0.5;
                 return None;
             }
             Some(if *key == "scroll-sources" {
@@ -1058,7 +1069,12 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 rect(key)?;
             }
             if undone {
-                ensure!(find("timeline-redo").is_some_and(|n| n["focusable"] == true));
+                let items = doc["popupMenu"]["items"].as_array();
+                let redo = items.and_then(|items| items.iter().find(|i| i["id"] == "redo"));
+                ensure!(
+                    redo.is_some_and(|i| i["enabled"] == true),
+                    "the undone description cannot be redone"
+                );
             } else {
                 let clips = project["clips"].as_array().context("missing clips")?;
                 let titles = clips
