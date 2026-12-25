@@ -39,6 +39,7 @@ mod pictures;
 mod post;
 mod post_actions;
 mod projects;
+mod replies;
 mod request;
 mod review;
 mod review_actions;

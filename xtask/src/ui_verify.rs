@@ -280,6 +280,43 @@ const CASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "chat-copy",
+        &[
+            "composer",
+            "type:Rename the subtitle",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "select:b0",
+            "key:cmd+c",
+            "composer",
+            "key:cmd+v",
+        ],
+    ),
+    (
+        "chat-reply",
+        &[
+            "composer",
+            "type:Rename the subtitle",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "show-0",
+        ],
+    ),
+    (
+        "chat-retry",
+        &[
+            "composer",
+            "type:Make a sound",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "retry-0",
+            "retry-anyway",
+        ],
+    ),
+    (
         "brand-proposal",
         &[
             "brand-kits",
@@ -723,6 +760,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 json!({"t":t,"type":"scroll","key":"dna-content-References","dy":-420,"dur":0.22})
             } else if *key == "scroll" {
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
+            } else if let Some(key) = key.strip_prefix("select:") {
+                json!({"t":t,"type":"triple-click","key":key})
             } else if let Some(text) = key.strip_prefix("type:") {
                 json!({"t":t,"type":"type","text":text,"every":0.01})
             } else if let Some(key) = key.strip_prefix("key:cmd+") {
@@ -772,6 +811,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "cover-save"
             | "post-ask"
             | "video-tab"
+            | "chat-reply"
+            | "chat-retry"
     ) {
         (860, 560)
     } else if matches!(name, "narrow" | "scroll") {
@@ -791,7 +832,10 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
-    if matches!(name, "dna-agent" | "dna-proposal" | "brand-proposal") {
+    if matches!(
+        name,
+        "dna-agent" | "dna-proposal" | "brand-proposal" | "chat-copy" | "chat-reply" | "chat-retry"
+    ) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -802,6 +846,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 match name {
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
+                    "chat-copy" | "chat-reply" | "chat-retry" => "tests/ui/chat-reply.sh",
                     _ => "tests/ui/dna-agent.sh",
                 },
                 &stub,
@@ -979,6 +1024,35 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     "missing {title} frame"
                 );
             }
+        }
+        "chat-copy" => {
+            let words = "The subtitle at 0:05.3 says Trà đá.";
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["label"] == "Chat message" && n["text"] == words),
+                "the selected words were not copied"
+            );
+        }
+        "chat-reply" => {
+            for key in ["reply-3/code-0-open", "reply-3/code-1-copy", "undo-turn"] {
+                rect(key)?;
+            }
+            let shows = |words: &str| {
+                nodes
+                    .iter()
+                    .any(|n| n["text"].as_str().is_some_and(|t| t.contains(words)))
+            };
+            ensure!(shows("Mát lạnh mỗi ngày"), "the wording is out of sight");
+            ensure!(!shows("{\"id\""), "code is shown without being asked for");
+            let time = find("time").context("missing time")?;
+            ensure!(time["text"] == "00:05:10", "Show led to {}", time["text"]);
+        }
+        "chat-retry" => {
+            // The request waits for approval again. Nothing was sent in the meantime.
+            rect("allow-agent")?;
+            let sent = fs::read_to_string(home.path().join("requests"))?;
+            ensure!(sent.lines().count() == 1, "sent without approval");
         }
         "brand-proposal" | "brand-audit" | "brand-undo" => {
             let projects = home.path().join("projects");

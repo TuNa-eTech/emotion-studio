@@ -11,6 +11,8 @@ use crate::abilities::Ability;
 use crate::chat::{Asking, Chats, Found, Item, Note, Working};
 use crate::layout::Panel;
 use crate::pages::Page;
+use crate::post::Tab;
+use crate::replies::{Outcome, Place};
 use crate::request::{AgentTool, Attachment, Message, Pick, Request};
 use crate::studio::Studio;
 use crate::tools;
@@ -211,6 +213,120 @@ impl Studio {
         self.seek(frame.into());
     }
 
+    /// Goes to what a turn changed.
+    pub fn show_change(&mut self, place: &Place) {
+        match place {
+            Place::Clips { ids, frame } => {
+                let project = self.history.project().clone();
+                let there = ids.iter().filter(|id| project.clip(id).is_some());
+                let there: std::collections::BTreeSet<_> = there.cloned().collect();
+                self.show_tab(Tab::Video);
+                if !there.is_empty() {
+                    self.timeline.selected = there.into_iter().collect();
+                    self.timeline.show_selected(&project);
+                }
+                self.show_time(*frame);
+            }
+            Place::Cover => self.show_tab(Tab::Cover),
+            Place::Post => self.show_tab(Tab::Post),
+        }
+    }
+
+    /// Goes to a time that an agent named.
+    pub fn show_time(&mut self, frame: u32) {
+        self.engine.pause();
+        self.seek(frame.into());
+    }
+
+    /// Asks for a turn again that did not end well. It is approved like any message. If the turn
+    /// may have cost money already, the person is asked first.
+    pub fn retry_turn(&mut self, asked: usize, agreed: bool) {
+        if self.chat.is_working() || self.chat.local.outgoing.is_some() {
+            return self.local_error("Review the pending agent request first.");
+        }
+        if !self.chat.takes_messages() {
+            return self.local_error("Check the agent in Chat settings, then retry.");
+        }
+        let chat = self.chat.chats.now();
+        let turn = chat.turns(None).into_iter().find(|t| t.start == asked);
+        let (Some(turn), Some(Item::You(message))) = (turn, chat.items.get(asked)) else {
+            return;
+        };
+        if !agreed && chat.may_bill(turn) {
+            self.chat.billing = Some(asked);
+            return;
+        }
+        let mut message = message.clone();
+        self.chat.billing = None;
+        // A request with references already went back to those that wait.
+        let waiting = &mut self.chat.chats.now_mut().waiting;
+        waiting.retain(|request| !message.0.contains(request));
+        // Saved without its place in the video if it had only words.
+        let frame = self.playhead();
+        for request in &mut message.0 {
+            if request.picks.is_empty() && request.attachments.is_empty() {
+                request.frame = frame;
+            }
+        }
+        self.send_message(message);
+    }
+
+    /// Puts a sent message back into the field, with what it pointed at. The conversation stays as
+    /// it is: the agent remembers it.
+    pub fn edit_message(&mut self, index: usize) {
+        if !self.can_edit_messages() {
+            return self.local_error("Finish the current turn and draft first.");
+        }
+        let Some(Item::You(message)) = self.chat.chats.now().items.get(index) else {
+            return;
+        };
+        let mut requests = message.clone().0;
+        let Some(mut last) = requests.pop() else {
+            return;
+        };
+        self.chat.chats.now_mut().waiting.extend(requests);
+        let before = last.attachments.len();
+        last.attachments
+            .retain(|a| !matches!(a, Attachment::Dna(_)));
+        if last.attachments.len() < before {
+            self.local_error("Choose the style again with @. It belonged to the earlier message.");
+        }
+        let project = self.history.project().clone();
+        let picks = last.picks.iter().map(|pick| pick.clip.clone());
+        let picks: Vec<_> = picks.filter(|id| project.clip(id).is_some()).collect();
+        if !picks.is_empty() {
+            self.timeline.selected = picks.into_iter().collect();
+            self.timeline.show_selected(&project);
+            self.show_time(last.frame);
+        }
+        self.chat.attachments = last.attachments;
+        let mut input = TextEdit::new(last.words);
+        input.focus = input.text.len();
+        input.anchor = input.focus;
+        input.focused = true;
+        self.chat.composer = input;
+        self.save_chats();
+    }
+
+    /// Whether the field is free to take a message back.
+    pub fn can_edit_messages(&self) -> bool {
+        // Several requests in one message wait again, and those are sent when a turn ends.
+        !self.chat.is_working()
+            && self.chat.composer.text.trim().is_empty()
+            && self.chat.attachments.is_empty()
+            && self.chat.chats.now().steps.is_empty()
+            && !self.questions_left()
+    }
+
+    pub fn copy_chat(&mut self, tx: &mut Tx) {
+        let words = self.chat.chats.now().transcript();
+        if words.is_empty() {
+            return self.local_error("There is nothing to copy yet.");
+        }
+        self.chat.replies.copy("chat", words, tx);
+        self.local_error("Conversation copied.");
+    }
+
     pub(crate) fn clear_composer(&mut self) {
         self.chat.local.add_open = false;
         self.chat.composer = TextEdit::default();
@@ -237,7 +353,7 @@ impl Studio {
             self.chat.chats.start();
             self.load_review_draft();
             self.save_chats();
-            self.chat.unfolded.clear();
+            self.chat.fold();
             self.chat.composer.focused = true;
         }
     }
@@ -249,7 +365,7 @@ impl Studio {
             self.chat.chats.open(index);
             self.load_review_draft();
             self.save_chats();
-            self.chat.unfolded.clear();
+            self.chat.fold();
         }
     }
 
@@ -388,7 +504,8 @@ impl Studio {
         chat.items.push(Item::You(message));
         self.chat.away = false;
         self.save_chats();
-        self.work(agent, prompt, asked, project, 0);
+        self.chat.billing = None;
+        self.work(agent, prompt, asked, project, 0, Instant::now());
         self.wait_for_agent();
     }
 
@@ -399,6 +516,7 @@ impl Studio {
         asked: usize,
         before: Arc<Project>,
         fixes: u32,
+        since: Instant,
     ) {
         self.prepare_skills(agent);
         let folder = self.projects.library().folder(&self.projects.open);
@@ -450,8 +568,8 @@ impl Studio {
             prompt,
             asked,
             fixes,
-            since: Instant::now(),
-            seconds: 0,
+            since,
+            seconds: since.elapsed().as_secs(),
         });
     }
 
@@ -531,6 +649,7 @@ impl Studio {
             prompt,
             asked,
             fixes,
+            since,
             ..
         } = working;
         drop(run);
@@ -550,7 +669,7 @@ impl Studio {
                 }
                 _ => prompt,
             };
-            return self.work(agent, prompt, asked, before, fixes);
+            return self.work(agent, prompt, asked, before, fixes, since);
         }
 
         let wrong = self.keep(last, &before);
@@ -564,10 +683,11 @@ impl Studio {
                 "The app cannot use the document as you left it, so the person sees the last one \
                  that worked. Fix it.\n\n{wrong}"
             );
-            return self.work(agent, prompt, asked, before, fixes + 1);
+            return self.work(agent, prompt, asked, before, fixes + 1, since);
         }
 
         let changed = **self.history.project() != *before;
+        let place = Place::of(&before, self.history.project());
         if wrong.is_some() || changed {
             // In the app's own writing, and over a document that cannot be used.
             self.projects.save(self.history.project().clone());
@@ -615,6 +735,11 @@ impl Studio {
         if changed {
             chat.items.push(Item::Note(Note::Changed));
         }
+        chat.outcomes.push(Outcome {
+            items: asked..chat.items.len(),
+            seconds: since.elapsed().as_secs(),
+            place,
+        });
         chat.is_up_to_date(agent);
         self.save_chats();
         self.pages.news = self.pages.now != Page::Editor;

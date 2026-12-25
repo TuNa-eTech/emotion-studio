@@ -10,6 +10,7 @@ use emotion_project::Project;
 use rune::{TextEdit, Waker};
 use serde::{Deserialize, Serialize};
 
+use crate::replies::{Outcome, Replies, may_bill, plain};
 use crate::request::{Message, Request};
 use crate::watch::Watcher;
 
@@ -142,6 +143,9 @@ pub struct Conversation {
     #[serde(default)]
     pub next_number: u32,
     pub items: Vec<Item>,
+    /// How the turns ended that came to an end here. Older conversations have none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outcomes: Vec<Outcome>,
     /// How each agent that took part goes on.
     sessions: BTreeMap<Agent, Session>,
 }
@@ -427,6 +431,66 @@ impl Conversation {
         }
         groups
     }
+
+    /// The turns that are over, each from the message that asked for it. `asked` is the message
+    /// an agent works on now.
+    pub fn turns(&self, asked: Option<usize>) -> Vec<std::ops::Range<usize>> {
+        let ends = asked.unwrap_or(self.items.len()).min(self.items.len());
+        let mut turns: Vec<std::ops::Range<usize>> = Vec::new();
+        for (index, item) in self.items.iter().enumerate().take(ends) {
+            // An answer to an agent's question belongs to the turn that asked it.
+            let inside = |o: &Outcome| o.items.start < index && index < o.items.end;
+            match item {
+                Item::You(_) if !self.outcomes.iter().any(inside) => turns.push(index..index + 1),
+                Item::Local(..) => {}
+                _ => {
+                    if let Some(turn) = turns.last_mut().filter(|t| t.end == index) {
+                        turn.end = index + 1;
+                    }
+                }
+            }
+        }
+        turns
+    }
+
+    pub fn outcome(&self, turn: &std::ops::Range<usize>) -> Option<&Outcome> {
+        self.outcomes.iter().find(|o| o.items == *turn)
+    }
+
+    /// Everything an agent said in a turn, to paste elsewhere.
+    pub fn answer(&self, turn: std::ops::Range<usize>) -> String {
+        let said = self.items.get(turn).into_iter().flatten();
+        let said = said.filter_map(|item| match item {
+            Item::Agent(_, words) => Some(plain(words)),
+            _ => None,
+        });
+        said.collect::<Vec<_>>().join("\n\n")
+    }
+
+    /// Whether a turn did not come to a good end, so it can be asked again.
+    pub fn went_wrong(&self, turn: std::ops::Range<usize>) -> bool {
+        let mut items = self.items.get(turn).into_iter().flatten();
+        items
+            .any(|i| matches!(i, Item::Note(note) if !matches!(note, Note::Changed | Note::Fixing)))
+    }
+
+    pub fn may_bill(&self, turn: std::ops::Range<usize>) -> bool {
+        let mut items = self.items.get(turn).into_iter().flatten();
+        items.any(|item| matches!(item, Item::Step(step, _) if may_bill(step)))
+    }
+
+    /// What was said on both sides, without the steps in between.
+    pub fn transcript(&self) -> String {
+        let said = self.items.iter().filter_map(|item| match item {
+            Item::You(message) => Some(format!("You:\n{}", message.words())),
+            Item::Local(message, result) => {
+                Some(format!("You:\n{}\n\nStudio:\n{result}", message.words()))
+            }
+            Item::Agent(agent, words) => Some(format!("{}:\n{}", agent.name(), plain(words))),
+            _ => None,
+        });
+        said.collect::<Vec<_>>().join("\n\n")
+    }
 }
 
 /// The agent and model the person chose, saved between runs.
@@ -533,8 +597,14 @@ pub struct Chat {
     pub choice: Choice,
     found: BTreeMap<Agent, Found>,
     pub pending_models: Option<Agent>,
-    /// Groups of steps that are unfolded, by their first item.
+    /// Groups of steps and long messages that are unfolded, by their first item.
     pub unfolded: BTreeSet<usize>,
+    /// Steps and notes that show their technical side.
+    pub detailed: BTreeSet<usize>,
+    /// The turn to ask again once the person agrees that it can cost money again.
+    pub billing: Option<usize>,
+    /// Of all conversations with agents, also those about styles and brand kits.
+    pub replies: Replies,
     /// Which of the things that fit the typed `@` is marked, and whether the list was closed.
     pub marked: usize,
     pub unlisted: Option<usize>,
@@ -572,6 +642,9 @@ impl Chat {
             found: BTreeMap::new(),
             pending_models: None,
             unfolded: BTreeSet::new(),
+            detailed: BTreeSet::new(),
+            billing: None,
+            replies: Replies::default(),
             marked: 0,
             unlisted: None,
             away: false,
@@ -589,9 +662,23 @@ impl Chat {
         self.pending_models = None;
         self.attachments.clear();
         self.queue.clear();
-        self.unfolded.clear();
+        self.fold();
         self.asking = None;
         self.away = false;
+    }
+
+    /// Another conversation is on screen, where the places of the items mean something else.
+    pub fn fold(&mut self) {
+        self.unfolded.clear();
+        self.detailed.clear();
+        self.billing = None;
+        self.replies.open.clear();
+    }
+
+    pub fn show_details(&mut self, index: usize) {
+        if !self.detailed.remove(&index) {
+            self.detailed.insert(index);
+        }
     }
 
     pub fn is_working(&self) -> bool {
@@ -755,6 +842,49 @@ mod tests {
         assert_eq!(Chats::read(Some(b"{".into())), Chats::default());
     }
 
+    #[test]
+    fn a_turn_is_told_from_the_answers_inside_it() {
+        let step = |what: &str| Step {
+            id: "s".into(),
+            kind: StepKind::Command,
+            what: what.into(),
+        };
+        let mut chat = Conversation::default();
+        chat.items.push(Item::You("one".into()));
+        chat.say(Agent::Claude, "Which **colour**?");
+        chat.items.push(Item::You("Red".into()));
+        chat.begin_step(step("studio ai generate '[]'"));
+        chat.say(Agent::Claude, "Done.");
+        chat.items.push(Item::Note(Note::Changed));
+        chat.items
+            .push(Item::Local("split".into(), "One cut".into()));
+        chat.items.push(Item::You("two".into()));
+        chat.items.push(Item::Note(Note::Stopped));
+
+        // Without a record every message of the person begins a turn.
+        assert_eq!(chat.turns(None), [0..2, 2..6, 7..9]);
+        let outcome = Outcome {
+            items: 0..6,
+            seconds: 65,
+            place: None,
+        };
+        chat.outcomes.push(outcome.clone());
+        assert_eq!(chat.turns(None), [0..6, 7..9]);
+        assert_eq!(
+            chat.turns(Some(7)).as_slice(),
+            std::slice::from_ref(&(0..6))
+        );
+        assert_eq!(chat.outcome(&(0..6)), Some(&outcome));
+        assert_eq!(chat.answer(0..6), "Which colour?\n\nDone.");
+        assert!(chat.may_bill(0..6) && !chat.may_bill(7..9));
+        assert!(chat.went_wrong(7..9) && !chat.went_wrong(0..6));
+        assert_eq!(
+            chat.transcript(),
+            "You:\none\n\nClaude:\nWhich colour?\n\nYou:\nRed\n\nClaude:\nDone.\n\n\
+             You:\nsplit\n\nStudio:\nOne cut\n\nYou:\ntwo"
+        );
+    }
+
     /// The rules must not teach an agent a document the app refuses.
     #[test]
     fn the_rules_show_a_document_that_works() {
@@ -858,7 +988,7 @@ mod offline_tests {
             br#"{"all":[{"items":[{"You":"Old message"}],"sessions":{}}],"open":0}"#.to_vec(),
         ));
         assert_eq!(chats.titles(), [(0, "Old message".into())]);
-        assert!(chats.now().steps.is_empty());
+        assert!(chats.now().steps.is_empty() && chats.now().outcomes.is_empty());
     }
     #[test]
     fn branching_does_not_leak_local_notes_or_duplicate_work() {

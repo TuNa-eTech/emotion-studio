@@ -8,7 +8,7 @@ use crate::ui::page::{heading, muted, small, tile};
 use emotion_agent::{Agent, Writing};
 use emotion_library::brand::Item;
 use rune::{Color, El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, MarkdownStyle, TextArea};
 
 pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
     let chat = &s.brand.chat;
@@ -33,7 +33,8 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
             .gap(8.)
             .max_h(200.)
             .scroll(ScrollSpec { stick_bottom: true });
-        for item in &chat.history {
+        let style = MarkdownStyle::from_kit(k);
+        for (index, item) in chat.history.iter().enumerate() {
             transcript = transcript
                 .child(
                     col()
@@ -43,8 +44,14 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
                         .fill(k.c.pressed)
                         .child(message(&item.question, k)),
                 )
-                .child(small(item.agent.name(), k))
-                .child(message(&item.answer, k));
+                .child(crate::ui::reply::signed(
+                    s,
+                    format!("brand-{index}"),
+                    item.agent.name(),
+                    &item.answer,
+                    &style,
+                    k,
+                ));
         }
         body = body.child(transcript);
     } else {

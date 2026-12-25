@@ -393,6 +393,12 @@ impl Message {
         lines.collect::<Vec<_>>().join(" · ")
     }
 
+    /// Only what the person typed.
+    pub fn words(&self) -> String {
+        let words: Vec<_> = self.0.iter().map(|r| r.words.as_str()).collect();
+        words.join("\n\n")
+    }
+
     pub fn told(&self) -> String {
         let told: Vec<_> = self.0.iter().map(Request::told).collect();
         told.join("\n\n")

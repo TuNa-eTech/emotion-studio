@@ -1,7 +1,7 @@
 //! The Creative DNA composer uses one-shot approvals, even in a trusted project.
 use emotion_agent::{Agent, Missing, Writing};
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, row, text};
-use rune_kit::{Button, ButtonVariant, Kit, TextArea};
+use rune_kit::{Button, ButtonVariant, Kit, MarkdownStyle, TextArea};
 
 use super::brand::accent;
 use super::page::{heading, muted, small, tile};
@@ -381,6 +381,7 @@ fn transcript(s: &Studio, k: &Kit) -> El {
             .key("dna-expand-history"),
         );
     }
+    let style = MarkdownStyle::from_kit(k);
     for (index, item) in chat.history.iter().enumerate().skip(start) {
         let mut block = col()
             .w_full()
@@ -394,8 +395,14 @@ fn transcript(s: &Studio, k: &Kit) -> El {
                     .fill(k.c.pressed)
                     .child(message(&item.question, k)),
             )
-            .child(small(item.agent.name(), k))
-            .child(message(item.answer(), k));
+            .child(super::reply::signed(
+                s,
+                format!("dna-{index}"),
+                item.agent.name(),
+                item.answer(),
+                &style,
+                k,
+            ));
         for (j, variant) in item.variants.iter().enumerate() {
             let label = if *variant {
                 format!("Review variant {}", j + 1)
