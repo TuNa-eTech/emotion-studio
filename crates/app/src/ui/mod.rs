@@ -22,6 +22,7 @@ mod picks;
 mod post;
 mod preview;
 mod references;
+pub mod reply;
 mod review;
 mod settings;
 mod sidebar;

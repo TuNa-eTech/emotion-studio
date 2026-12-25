@@ -7,7 +7,7 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
 
-use super::chat::{mono, says};
+use super::chat::{mono, raw, says};
 use super::{icons, picks};
 use crate::chat::{Asking, Found};
 use crate::projects::count;
@@ -707,9 +707,18 @@ fn question(asking: &Asking, k: &Kit) -> El {
                     .wrap()
                     .wrap_anywhere()
                     .selectable(true)
-                    .font(mono(k))
+                    .font(k.ty.ui_medium)
                     .color(k.c.text_base),
             )
+            // Nobody should allow what they cannot see.
+            .children(raw(step).map(|raw| {
+                text(raw.to_owned())
+                    .wrap()
+                    .wrap_anywhere()
+                    .selectable(true)
+                    .font(mono(k))
+                    .color(k.c.text_muted)
+            }))
             .child(
                 row()
                     .gap(8.0)

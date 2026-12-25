@@ -132,6 +132,10 @@ Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI 
 
 Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Agent tự chọn công cụ theo yêu cầu, vùng chọn và các thẻ đã ghim. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
 
+Bôi đen chữ bất kỳ trong Chat rồi nhấn ⌘C để copy, ⌘A để chọn cả câu trả lời. Khi không bôi đen chữ, ⌘C vẫn copy clip. Mỗi lượt có nút **Copy answer**, copy ra chữ thường, không kèm ký hiệu Markdown. Code, JSON và lệnh được gập trong **Technical details**. Lời thoại, phụ đề hoặc tiêu đề agent viết sẵn hiện đầy đủ kèm nút copy riêng. Bấm vào một bước để xem lệnh gốc hoặc lỗi.
+
+Dòng cuối mỗi lượt cho biết thời gian làm. **Show** đưa tới chỗ vừa sửa, **Undo** hoàn tác lượt mới nhất. **Retry** gửi lại yêu cầu khi lượt gần nhất bị dừng hoặc lỗi, vẫn qua bước duyệt như tin thường. Nếu lượt đó có thể đã tạo âm thanh trả phí, Studio hỏi lại trước. Bấm mốc thời gian như 0:05 trong câu trả lời để tới đúng chỗ trên timeline. Rê chuột vào tin của bạn để copy hoặc sửa và gửi lại. Tin sửa được gửi như tin mới, cuộc trò chuyện cũ vẫn giữ nguyên. Gõ `/copy` hoặc chọn **Copy this conversation** trong danh sách cuộc trò chuyện để copy toàn bộ.
+
 Gõ **#** để xem mười khả năng, sắp xếp theo ngữ cảnh dự án. Nhóm Audio gồm Voiceover, Music, Sound effects và Clean audio. Nhóm Video gồm Captions, Remove background, Multicam và Storyboard. Nhóm Publish gồm Cover và Post. Tìm bằng tiếng Việt có hoặc không dấu, ví dụ `#phu de`. Bạn có thể chọn nhiều thẻ cho một tin nhắn. Chọn lại thẻ để bỏ hoặc nhấn dấu ×. Nếu muốn dùng một dịch vụ cụ thể, ghi rõ trong tin nhắn, ví dụ “Dùng Gemini đọc đoạn này”. Bấm **Export video** trên thanh công cụ khi cần xuất.
 
 Gõ **/tools** rồi nhấn Enter để tự chạy công cụ local, kể cả khi chưa cài agent. Chọn **Plan an edit** tại đây nếu muốn nhờ model local đề xuất các bước.

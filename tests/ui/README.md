@@ -1,6 +1,6 @@
 # Rune UI checks
 
-Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh) and [Brand Chat](brand-chat.sh) CLI stubs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
+Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh), [Brand Chat](brand-chat.sh) and [Chat replies](chat-reply.sh) CLI stubs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
 
 Review `out/verification/ui/<case>/` for the Rune script, stderr log, final element tree and screenshot. A failed image comparison also saves a white-on-black difference mask. A scenario that fails before its screenshot may only have a log and script.
 
@@ -21,6 +21,9 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | dna-variants | Compare a base and two variants against three saved cases at 860 × 560. Each version matches a different case. |
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
 | dna-agent | Approve an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
+| chat-copy | Select a paragraph of an answer, copy it with ⌘C while the timeline has clips, and paste it into the message. |
+| chat-reply | At 860 × 560, code is folded, wording stays in sight with its own copy button, and Show goes to the changed clip. |
+| chat-retry | At 860 × 560, retry a failed turn that may have been billed. Studio asks first, then waits for approval without sending. |
 | brand-proposal | Approve a simulated text-only chat request, exclude one suggested style, publish the other and apply it to two text clips without changing position, text or timing. |
 | brand-preview | Find Mây Coffee using `@May Coffee`, review the full project and request before and after frames at 860 × 560. |
 | brand-audit, brand-undo | Pin a version, confirm a second check finds two matches and offers no fixes. Separately verify one undo restores both styles and enables redo. |
@@ -28,7 +31,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | chat, reference, workflow, escape | Start suggestions using the three shortcuts. Escape dismisses abilities while keeping the draft and focus. |
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |
 | forward, keyboard | The button and period shortcut each move forward one frame. |
-| post, post-undo | At 860 × 560, type a title and a description with every clip selected. ⌘D and ⌘G stay away from the timeline, the button says "Copied", and undo takes back only the description. |
+| post, post-undo | At 860 × 560, type a title and a description with every clip selected. ⌘D and ⌘G stay away from the timeline, the button says "Copied", and undo takes back only the description. Redo is then enabled in the timeline actions menu, as the toolbar has no room for its button at this size. |
 | cover, cover-delete | At 860 × 560, add a line of text to the cover, hide the video's text and go one frame on. Delete removes the layer and leaves the clips alone. |
 | cover-save | Save the cover as a JPEG in the test's own folder, with nothing else left there. |
 | post-ask | The Post tab's chat button adds the ability to the message and puts the cursor there. Nothing is sent. |
@@ -37,4 +40,4 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 
 The four PNGs here are macOS reference images captured with Rune at scale 1. For desktop, narrow, chat and typing, a pixel counts as changed if any RGBA channel differs by more than 32. More than 1% changed pixels fails the scenario. This catches broad changes while allowing small rasterization differences. The tree checks cover specific controls that may be smaller than this threshold.
 
-For an intentional visual change, inspect the actual screenshot alongside the previous reference and the difference mask. Copy only the reviewed image to its matching path, for example `cp out/verification/ui/chat/actual.png tests/ui/chat.png`, and rerun the suite. Never refresh baselines automatically in CI. For additional cases, extend `CASES` and the corresponding assertion in `xtask/src/ui_verify.rs` using keys from the Rune tree.
+For an intentional visual change, inspect the actual screenshot alongside the previous reference and the difference mask. Copy only the reviewed image to its matching path, for example `cp out/verification/ui/chat/actual.png tests/ui/chat.png`, and rerun the suite. Never refresh baselines automatically in CI. For additional cases, extend `CASES` and the corresponding assertion in `xtask/src/ui_verify.rs` using keys from the Rune tree. Studio saves half a second after the last change, so put `wait-save` after the last edit when the case checks the saved project.

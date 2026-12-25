@@ -117,6 +117,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("clear", "Start fresh · keep previous chats", "Chat"),
     ("fork", "Branch this chat · same timeline", "Chat"),
     ("compact", "Shorten context · keep history", "Chat"),
+    ("copy", "Copy this conversation as text", "Chat"),
     (
         "brand",
         "Manage brand kits and chat about a draft",
@@ -716,6 +717,10 @@ impl Studio {
                     tx.scroll_to("chat-options", 0., 0.);
                     return;
                 }
+                if c == "copy" {
+                    self.copy_chat(tx);
+                    return;
+                }
                 if c == "import" {
                     self.import_text(false, tx);
                     return;
@@ -747,7 +752,7 @@ impl Studio {
                 self.save_review_draft();
                 self.chat.chats.fork();
                 self.load_review_draft();
-                self.chat.unfolded.clear();
+                self.chat.fold();
                 self.local_error("Branched · both chats edit the same timeline.");
             }
             "compact" => {

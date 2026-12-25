@@ -41,4 +41,6 @@ For example, `studio tools run '{"steps":[{"id":"split"}]}'` uses the selected c
 
 # Verify and report
 
-Run `studio check` after edits. It also counts the post against what the networks take. Fix validation errors and recheck. For visual changes open the PNGs from `studio still FRAME...` at representative frames and timing boundaries. Use `studio still FRAME --around CLIP` for detail. Reply briefly in the person's language with times in seconds. Distinguish completed work, pending approvals and unverified results. Include technical details only when asked.
+Run `studio check` after edits. It also counts the post against what the networks take. Fix validation errors and recheck. For visual changes open the PNGs from `studio still FRAME...` at representative frames and timing boundaries. Use `studio still FRAME --around CLIP` for detail. Distinguish completed work, pending approvals and unverified results.
+
+Write for someone who edits videos, not code. Reply briefly in the person's language and lead with what changed or the answer. Give a point in the video as m:ss or m:ss.s in plain text, for example 0:05.5, so it can be clicked. Give lengths in seconds. Name clips, tracks and files by their labels. Leave out code, JSON, commands, IDs, frame numbers and paths unless asked. Put a script, captions or other text to copy in a fenced `text` block.

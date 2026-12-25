@@ -316,6 +316,7 @@ impl Studio {
         redraw |= self.media.posters.poll();
         redraw |= self.review.photos.poll(&mut self.review.notice);
         redraw |= self.post.poll(now);
+        redraw |= self.chat.replies.poll(now);
         if self.review.photos.waiting > 0 {
             tx.wake_after(Duration::from_millis(45));
         }
@@ -414,6 +415,13 @@ impl Studio {
     pub fn on_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
         if event.key == rune::Key::Escape && self.splash.take().is_some() {
             return true;
+        }
+        // Selected words are copied before clips. Rune does so with the keys nobody takes.
+        if tx.text_selection().is_some()
+            && !event.mods.shift
+            && (event.is_command('c') || event.is_command('a'))
+        {
+            return false;
         }
         if self.exporter.open {
             return false;
