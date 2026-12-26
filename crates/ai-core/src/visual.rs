@@ -120,6 +120,16 @@ pub struct Catalog {
 pub const VOICES: [&str; 3] = ["alloy", "echo", "nova"];
 
 impl Catalog {
+    /// The wire request needs a duration when the selected model publishes
+    /// a duration list. Manual and Chat use the same first displayed choice.
+    pub fn default_duration(&self, intent: &mut Intent) {
+        if intent.capability.video() && intent.duration_ms.is_none() {
+            intent.duration_ms = self
+                .selected(intent)
+                .and_then(|item| item.durations_ms.first().copied());
+        }
+    }
+
     pub fn speech(&self) -> Option<&Item> {
         let mut items = self
             .items
@@ -217,6 +227,36 @@ impl Catalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn video_uses_the_first_published_duration_only_if_omitted() {
+        let item = |quality, default, durations: &[u32]| {
+            serde_json::json!({
+                "capability":"video.generate.v1", "quality":quality, "isDefault":default,
+                "aspectRatios":[], "resolutions":[], "durationsMs":durations,
+                "maxReferences":0, "allowAudio":false
+            })
+        };
+        let catalog: Catalog = serde_json::from_value(serde_json::json!({
+            "items":[item("High", false, &[6000]), item("Standard", true, &[5000, 3000])]
+        }))
+        .unwrap();
+        let mut intent: Intent = serde_json::from_value(serde_json::json!({
+            "capability":"video.generate.v1","prompt":"Waves"
+        }))
+        .unwrap();
+        catalog.default_duration(&mut intent);
+        assert_eq!(intent.duration_ms, Some(5000));
+        intent.duration_ms = Some(3000);
+        catalog.default_duration(&mut intent);
+        assert_eq!(intent.duration_ms, Some(3000));
+        intent.quality = Some("High".into());
+        catalog.default_duration(&mut intent);
+        assert!(catalog.validate(&intent, false).is_err());
+        intent.duration_ms = None;
+        catalog.default_duration(&mut intent);
+        assert_eq!(intent.duration_ms, Some(6000));
+    }
+
     #[test]
     fn agent_cannot_override_billing_or_address_files() {
         let mut x = serde_json::json!({"capability":"video.generate.v1","prompt":"Waves"});

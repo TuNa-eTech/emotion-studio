@@ -24,7 +24,7 @@ tool=image
 intent='{"capability":"image.generate.v1","prompt":"Waves in the evening"}'
 if [ "$only" != yes ]; then
     tool=video
-    intent='{"capability":"video.generate.v1","prompt":"Waves in the evening","durationMs":5000}'
+    intent='{"capability":"video.generate.v1","prompt":"Waves in the evening"}'
 fi
 studio ai "$tool" 1 "$intent" > "$HOME/submitted"
 field() { /usr/bin/plutil -extract "$1" raw -o - "$2"; }

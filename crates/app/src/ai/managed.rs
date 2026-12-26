@@ -425,14 +425,7 @@ impl Studio {
                 return false;
             }
             f.dirty = None;
-            if f.intent.capability.video() && f.intent.duration_ms.is_none() {
-                f.intent.duration_ms = self
-                    .account
-                    .wallet
-                    .catalog
-                    .selected(&f.intent)
-                    .and_then(|item| item.durations_ms.first().copied());
-            }
+            self.account.wallet.catalog.default_duration(&mut f.intent);
             let intent = f.request();
             let inputs = f.inputs.clone();
             let ready = self.ready(&intent, &inputs);
@@ -762,6 +755,10 @@ impl Studio {
             }
             return Ok(old.report());
         }
+        // Match replays against the original CLI input before resolving
+        // today's catalog defaults for a new operation.
+        let mut intent = intent;
+        self.account.wallet.catalog.default_duration(&mut intent);
         let refusal = self.ready(&intent, &inputs).err();
         if self.ai.managed.busy() {
             return Err("Wait for the current operation to finish.".into());
