@@ -40,9 +40,14 @@ fn local() -> io::Result<Store> {
 }
 
 pub(crate) const PRIMARY: &str = "elevenlabs-primary";
+/// The sign-in to Emotion Studio itself, see `account.rs`.
+pub(crate) const STUDIO: &str = "studio";
 fn scoped(id: &str) -> io::Result<Store> {
     if id == PRIMARY {
         return local();
+    }
+    if id == STUDIO {
+        return Ok(Store(app_dir()?.join("accounts").join(STUDIO)));
     }
     if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
         return Err(io::ErrorKind::InvalidInput.into());

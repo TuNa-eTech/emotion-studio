@@ -58,6 +58,7 @@ pub struct Studio {
     pub pages: Pages,
     pub settings: crate::settings::Settings,
     pub ai: crate::ai::Ai,
+    pub account: crate::account::Account,
     pub timeline: Timeline,
     pub canvas: Canvas,
     pub exporter: Exporter,
@@ -200,6 +201,7 @@ impl Studio {
             pages: Pages::default(),
             theme: prefs.get(THEME).unwrap_or_default(),
             ai: crate::ai::Ai::new(),
+            account: Default::default(),
             settings: crate::settings::Settings {
                 section: prefs.get("settings-section").unwrap_or_default(),
                 ..Default::default()
@@ -273,6 +275,9 @@ impl Studio {
                 dir.join("models"),
                 waker.clone(),
             );
+        }
+        if self.bench.is_none() {
+            self.restore_account(waker.clone());
         }
         self.projects.saver.set_waker(waker);
         if has_flag("--autoplay") {
@@ -356,6 +361,7 @@ impl Studio {
         redraw |= self.poll_downloads();
         redraw |= self.poll_chat();
         redraw |= self.poll_ai(tx);
+        redraw |= self.poll_account(now, tx);
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
             tx.wake_after(Duration::from_secs(1));

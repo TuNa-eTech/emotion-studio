@@ -17,6 +17,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("search", &["search"]),
     ("settings", &["settings"]),
     ("typing", &["settings", "input", "type:voice"]),
+    ("sign-in-offline", &["account", "forward", "forward"]),
     ("chat", &["start-#"]),
     ("escape", &["start-#", "key:Escape"]),
     ("reference", &["start-@"]),
@@ -861,6 +862,12 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         #[cfg(not(unix))]
         bail!("The offline agent fixture needs a POSIX shell");
     }
+    if name == "sign-in-offline" {
+        // Nothing listens on port 1. The refusal comes from another thread, in wall time.
+        command
+            .arg("--realtime")
+            .env("EMOTION_STUDIO_API", "http://127.0.0.1:1");
+    }
     let mut child = command
         .env("HOME", home.path())
         .env("LOCALAPPDATA", home.path())
@@ -1453,6 +1460,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         "typing" => {
             rect("setting-result-0")?;
             ensure!(focused("Search settings", "voice"));
+        }
+        "sign-in-offline" => {
+            rect("account-toast")?;
+            ensure!(find("account-toast").is_some_and(|x| x["role"] == "alert"));
+            ensure!(find("account").is_some_and(|x| x["label"] == "Sign in"));
         }
         "chat" | "workflow" | "reference" => {
             let (title, text) = match name {

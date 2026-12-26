@@ -30,6 +30,12 @@ Có thể thêm chữ và hình khối qua mẫu trong Catalog hoặc nhờ agen
 
 Dự án được tự lưu trong `~/Movies/Emotion Studio`, mỗi dự án một thư mục. Lần đầu mở, app tạo sẵn một dự án mẫu dài 10 giây.
 
+## Đăng nhập
+
+Bấm **Sign in** ở cuối sidebar. Studio mở trình duyệt tới trang đăng nhập và hiện một mã. Đăng nhập, kiểm tra mã trên trang giống mã trong app rồi bấm **Approve**. Trang tự mở lại Studio, và Studio báo **You’re signed in** sau vài giây. Trình duyệt có thể hỏi trước khi mở app; từ chối thì vẫn đăng nhập được. Đăng xuất bằng cách bấm vào email ở sidebar hoặc trong **Settings → General**. Dự án vẫn ở trên máy, có đăng nhập hay không.
+
+Phiên đăng nhập được mã hóa trong `~/Library/Application Support/com.etech.emotionstudio/accounts/studio/`, cùng cách với API key. Khi phát triển, đặt `EMOTION_STUDIO_API=http://localhost:8787` để dùng API trên máy. Link `emotionstudio://` chỉ hoạt động với bản đóng gói `.app` nằm ngoài thư mục tạm. Bản chạy bằng Cargo vẫn đăng nhập được mà không cần link.
+
 ## Tùy chỉnh Emotion Studio
 
 Mở **Settings** từ sidebar, nhấn `⌘,` hoặc chọn Settings trong `⌘K`. Nhấn `⌘F` rồi thử gõ “phụ đề”, “phu de”, “2K”, “API key” hoặc “⌘K”. Dùng ↑ ↓ và Return để đến dòng cần chỉnh. Esc đóng xác nhận, xóa tìm kiếm rồi quay về trang trước. Studio ghi tùy chọn trên máy. Nếu ghi lỗi, sửa quyền lưu và bấm **Retry** trong Settings.

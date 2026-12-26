@@ -1,6 +1,7 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
 mod abilities;
+mod account;
 mod actions;
 mod agent_tools;
 mod ai;
@@ -97,6 +98,7 @@ fn main() -> ExitCode {
     .titlebar(Titlebar::new(layout::HEADER))
     .on_quit_request(Studio::confirm_export_quit)
     .on_close(Studio::close)
+    .on_open_url(Studio::open_link)
     .run();
     ExitCode::SUCCESS
 }

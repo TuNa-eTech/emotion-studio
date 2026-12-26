@@ -1,5 +1,7 @@
 use super::*;
+use crate::ui::account;
 use crate::{
+    account::State,
     canvas::{Detail, Safe},
     export::{Level, QUALITIES, SIZES},
     settings::KEYS,
@@ -116,7 +118,26 @@ fn general(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
             }
             item
         });
+    let (id, words) = account::action(s);
+    let about = match &s.account.state {
+        State::Out => "You sign in on the Emotion Studio website, in your browser.".into(),
+        State::In { email } if !email.is_empty() => format!("Signed in as {email}."),
+        _ => account::name(s),
+    };
     vec![
+        group(
+            "Emotion Studio account",
+            vec![setting(
+                s,
+                "Account",
+                label(about, k),
+                btn("account-action", words, k, move |s, t| {
+                    account::choose(s, id, t)
+                }),
+                k,
+            )],
+            k,
+        ),
         group(
             "Appearance",
             vec![
