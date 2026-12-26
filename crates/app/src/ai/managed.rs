@@ -29,6 +29,7 @@ pub struct Form {
     pub estimate: Option<Estimate>,
     pub error: Option<String>,
     pub submitted: Option<String>,
+    pub repair: Option<String>,
     pub recent: Option<String>,
     dirty: Option<f64>,
     estimate_rx: Option<mpsc::Receiver<Answer<Estimate>>>,
@@ -316,9 +317,38 @@ impl Studio {
             estimate_rx: None,
             cache: None,
             submitted: None,
+            repair: None,
             recent: None,
         });
         tx.focus("generation-prompt", false);
+    }
+    pub fn open_repair(&mut self, key: &str, tx: &mut Tx) {
+        if self.ai.managed.busy() || self.chat.is_working() {
+            return;
+        }
+        let Some(row) = self.ai.managed.row(key).cloned() else {
+            return;
+        };
+        let intent = match self.cloud_context().and_then(|ctx| row.repair_intent(&ctx)) {
+            Ok(intent) => intent,
+            Err(e) => {
+                let mut row = row;
+                row.error = Some(e);
+                self.ai.managed.remember(row);
+                return;
+            }
+        };
+        self.generation_form(intent.capability, vec![], tx);
+        let m = &mut self.ai.managed;
+        m.next.remove(key);
+        m.reviewing = None;
+        m.prompt = TextEdit::new(intent.prompt.clone());
+        if let Some(f) = &mut m.form {
+            f.repair = Some(key.to_owned());
+            f.intent = intent;
+            f.dirty = None;
+        }
+        tx.focus("gen-add", false);
     }
     pub fn confirm_missing(&mut self, key: &str) {
         if self.ai.managed.busy() || self.chat.is_working() {
@@ -345,9 +375,10 @@ impl Studio {
             let intent = f.request();
             let inputs = f.inputs.clone();
             let ctx = self.ready(&intent, &inputs)?;
-            let record = Record::new(&ctx, &intent, &inputs, false)?;
+            let fingerprint = Record::fingerprint(&intent, &inputs)?;
             if let Some(existing) = m.rows.iter().find(|r| {
-                r.fingerprint == record.fingerprint
+                Some(&r.key) != f.repair.as_ref()
+                    && r.fingerprint == fingerprint
                     && (r.phase.poll() || r.phase == Phase::Preparing)
             }) {
                 let key = existing.key.clone();
@@ -355,7 +386,18 @@ impl Studio {
                 self.ai.managed.check_now(key);
                 return Ok(());
             }
-            record.save(&ctx)?;
+            let record = if let Some(key) = &f.repair {
+                let row = m.row(key).ok_or("Check the original request.")?;
+                if row.repair_intent(&ctx)? != intent {
+                    return Err("Reattach the original reference roles first.".into());
+                }
+                row.clone()
+            } else {
+                let row = Record::new(&ctx, &intent, &inputs, false)?;
+                row.save(&ctx)?;
+                row
+            };
+            self.ai.managed.next.remove(&record.key);
             let f = self.ai.managed.form.as_mut().unwrap();
             f.submitted = Some(record.key.clone());
             let terms = f.estimate.take();
@@ -425,7 +467,17 @@ impl Studio {
                 return false;
             }
             f.dirty = None;
-            self.account.wallet.catalog.default_duration(&mut f.intent);
+            if f.repair.is_some() {
+                if f.inputs.len() != f.intent.references.len() {
+                    return true;
+                }
+                if f.request() != f.intent {
+                    f.error = Some("Match the original reference roles before continuing.".into());
+                    return true;
+                }
+            } else {
+                self.account.wallet.catalog.default_duration(&mut f.intent);
+            }
             let intent = f.request();
             let inputs = f.inputs.clone();
             let ready = self.ready(&intent, &inputs);

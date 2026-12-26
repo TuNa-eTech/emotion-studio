@@ -72,7 +72,9 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
         .gap(5.)
         .child(heading(r.op.label(), k))
         .child(note(r.message(), k));
-    if let Some(q) = &r.terms {
+    if let Some(q) = &r.terms
+        && !r.reattach
+    {
         result = result.child(note(
             format!(
                 "{} quality for {} credits",
@@ -105,7 +107,18 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
             b.selected.extend(ids.clone());
         }));
     } else if r.phase.poll() {
-        if r.missing
+        if r.missing && r.reattach {
+            let key_id = op.clone();
+            result = result.child(
+                key(
+                    "Reattach references",
+                    &format!("{id}-attach"),
+                    k,
+                    move |s, t| s.open_repair(&key_id, t),
+                )
+                .disabled(s.ai.managed.busy() || s.chat.is_working()),
+            );
+        } else if r.missing
             && let Some(q) = &r.terms
         {
             let key_id = op.clone();
@@ -180,6 +193,14 @@ fn choice(
 fn update(s: &mut Studio, change: impl FnOnce(&mut Form)) {
     if let Some(f) = &mut s.ai.managed.form {
         change(f);
+        // The original slots keep their roles when a replacement is
+        // removed or moved. Never carry its sound to an image slot.
+        if f.repair.is_some() {
+            for (input, pin) in f.inputs.iter_mut().zip(&f.intent.references) {
+                input.role = pin.role;
+                input.sound &= pin.role.video();
+            }
+        }
         f.reset();
     }
 }
@@ -436,6 +457,7 @@ fn attach(s: &mut Studio, tx: &mut Tx) {
         };
         if let Some(mut v) = inputs::available(p, &[a]).pop() {
             if let Some(f) = &s.ai.managed.form
+                && f.repair.is_none()
                 && let Some(item) = s.account.wallet.catalog.selected(&f.intent)
                 && let Some(role) = item
                     .roles
@@ -488,7 +510,10 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
     let intent = &f.intent;
     let video = intent.capability.video();
     let speech = intent.capability == Operation::Speech;
-    let title = if speech {
+    let repair = f.repair.is_some();
+    let title = if repair && f.submitted.is_none() {
+        "Reattach references"
+    } else if speech {
         "Voiceover with Emotion"
     } else if video {
         "Emotion Video Gen"
@@ -523,8 +548,10 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
         .min_h(0.)
         .grow(1.)
         .gap(9.)
-        .scroll(ScrollSpec::default())
-        .child(prompt);
+        .scroll(ScrollSpec::default());
+    if !repair {
+        body = body.child(prompt);
+    }
     let mut ops = vec![];
     for op in w
         .catalog
@@ -545,7 +572,37 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
             .is_some_and(|a| a.plan != "free" && a.enabled)
             && !ops.is_empty()
     };
-    if speech && available {
+    if repair && available {
+        if f.submitted.is_none() {
+            let roles = intent
+                .references
+                .iter()
+                .map(|p| p.role.label())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let instruction = if intent.references.len() == 1 {
+                format!("Choose a file for the {} role.", roles.to_lowercase())
+            } else {
+                format!("Choose files in this order\n{roles}")
+            };
+            body = body
+                .child(note(&intent.prompt, k))
+                .child(note(instruction, k));
+            if let Some(item) = w.catalog.selected(intent) {
+                for (i, input) in f.inputs.iter().enumerate() {
+                    body = body.child(reference(s, input, i, &[input.role], item.allow_audio, k));
+                }
+                if f.inputs.len() < intent.references.len() {
+                    body = body.child(key("@ Add reference", "gen-add", k, attach));
+                }
+            } else {
+                body = body.child(note(
+                    "The original quality is unavailable. Check the catalog again later.",
+                    k,
+                ));
+            }
+        }
+    } else if speech && available {
         let names = VOICES.iter().map(|v| v.to_string()).collect();
         body = body
             .child(choice(
@@ -628,7 +685,7 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
         };
         body = body.child(note(why, k)).child(remedy(s, k, "gen-account"));
     }
-    if f.submitted.is_none() && !m.rows.is_empty() {
+    if !repair && f.submitted.is_none() && !m.rows.is_empty() {
         let recent = m
             .rows
             .iter()
@@ -685,6 +742,26 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
                 .key("gen-policy"),
             );
         }
+        if repair
+            && let Some(old) = f
+                .repair
+                .as_ref()
+                .and_then(|key| m.row(key))
+                .and_then(|row| row.terms.as_ref())
+            && !old.same_terms(q)
+        {
+            body = body.child(
+                note(
+                    format!(
+                        "Terms changed. Previously {} credits with a {}% refund.",
+                        credits(old.required_credits),
+                        old.refund_percent
+                    ),
+                    k,
+                )
+                .role("alert"),
+            );
+        }
         price = format!("Generate for {} credits", credits(q.required_credits));
     }
     if let Some(e) = f.error.as_ref().or(m.error.as_ref())
@@ -716,6 +793,11 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
                     || intent.prompt != m.prompt.text.trim()),
         )
         .on_press(move |s: &mut Studio, t: &mut Tx| {
+            if terminal && repair {
+                close(s, t);
+                s.open_generation(video, t);
+                return;
+            }
             if terminal {
                 update(s, |_| {});
                 t.focus("generation-prompt", false);

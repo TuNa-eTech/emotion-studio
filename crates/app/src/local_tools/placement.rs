@@ -39,48 +39,172 @@ pub(crate) struct Placement {
     preview: bool,
 }
 
-// A timestamp elsewhere in the prompt is scene direction. Recognize only
-// a complete edit clause ending in one unambiguous destination.
-fn insertion(words: &str, fps: u32, playhead: u32) -> Option<u32> {
-    let text = crate::chat_picker::normalized(words);
-    let terms: Vec<_> = text
+// Every raw double quote is consumed by the scanner, so this token can
+// only stand for a quoted span. Dropping the span outright would turn
+// "insert 'text' here" into an editing instruction.
+const QUOTED: &str = "\"";
+fn unquoted(words: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut end = Vec::new();
+    let mut chars = words.chars().peekable();
+    let mut previous = ' ';
+    while let Some(c) = chars.next() {
+        let apostrophe = matches!(c, '\'' | '’')
+            && previous.is_alphanumeric()
+            && chars.peek().is_some_and(|next| {
+                next.is_alphanumeric()
+                    || (end.is_empty() && matches!(previous, 's' | 'S') && next.is_whitespace())
+            });
+        previous = c;
+        if apostrophe {
+            if end.is_empty() {
+                text.push('\'');
+            }
+            continue;
+        }
+        if end.last() == Some(&c) {
+            end.pop();
+            continue;
+        }
+        let closing = match c {
+            '"' | '\'' | '`' | '＂' | '＇' => c,
+            '“' | '„' => '”',
+            '‘' | '‚' => '’',
+            '«' => '»',
+            '‹' => '›',
+            '「' => '」',
+            '『' => '』',
+            '《' => '》',
+            '〝' => '〞',
+            '❛' => '❜',
+            '❝' => '❞',
+            '｢' => '｣',
+            '”' | '’' | '»' | '›' | '」' | '』' | '》' | '〞' | '❜' | '❞' | '｣' => {
+                return None;
+            }
+            _ => {
+                if end.is_empty() {
+                    text.push(c);
+                }
+                continue;
+            }
+        };
+        if end.is_empty() {
+            text.push(' ');
+            text.push_str(QUOTED);
+            text.push(' ');
+        }
+        end.push(closing);
+    }
+    end.is_empty().then_some(text)
+}
+
+fn insert_verb(word: &str) -> bool {
+    matches!(
+        word,
+        "insert" | "add" | "put" | "place" | "chen" | "them" | "dat"
+    )
+}
+
+// Accept one final imperative. A conjunction cannot overwrite a previous
+// target or turn a conditional request into unconditional permission.
+fn edit_clause(words: &str) -> Option<String> {
+    use unicode_normalization::UnicodeNormalization;
+    let text = unquoted(&words.nfc().collect::<String>())?.to_lowercase();
+    let mut clause: Vec<String> = Vec::new();
+    let mut words = text
         .trim_end_matches(['.', '!', ' ', ','])
-        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | ':' | '-' | '−'))
-        .filter(|s| !s.is_empty())
-        .collect();
-    let verb = terms.iter().position(|s| {
-        matches!(
-            *s,
-            "insert" | "add" | "put" | "place" | "chen" | "them" | "dat"
-        )
-    })?;
-    if verb != 0
-        && !matches!(
-            terms[verb - 1],
-            "and" | "then" | "please" | "roi" | "va" | "hay" | "do" | "also" | "xin"
-        )
-    {
+        .split_whitespace()
+        .peekable();
+    while let Some(word) = words.next() {
+        let token = word.trim_matches([',', '.', '!', ';']);
+        let normalized = crate::chat_picker::normalized(token);
+        // Without an explicit end to a caption, even an "and" may be
+        // printed or spoken material. Only resume parsing after a quote.
+        if (token.ends_with(':')
+            || matches!(
+                token,
+                "says" | "saying" | "reads" | "captioned" | "chữ" | "nói"
+            ))
+            && words.peek() != Some(&QUOTED)
+        {
+            return None;
+        }
+        if matches!(
+            normalized.as_str(),
+            "not"
+                | "never"
+                | "without"
+                | "dont"
+                | "khong"
+                | "no"
+                | "avoid"
+                | "if"
+                | "unless"
+                | "maybe"
+                | "or"
+                | "neu"
+                | "hoac"
+        ) || normalized.ends_with("n't")
+            || matches!(token, "đừng" | "dung")
+            || word.contains('?')
+        {
+            return None;
+        }
+        if matches!(normalized.as_str(), "and" | "then" | "roi" | "va")
+            || word.ends_with(['.', '!', ';'])
+            || (word == "," && clause.last().is_some_and(|v| v == QUOTED))
+        {
+            let verb = clause.first().map_or(normalized.as_str(), String::as_str);
+            if insert_verb(verb)
+                || matches!(verb, "append" | "replace" | "substitute" | "thay" | "noi")
+            {
+                return None;
+            }
+            clause.clear();
+            continue;
+        }
+        if clause.is_empty() && matches!(normalized.as_str(), "please" | "hay" | "xin" | "also") {
+            continue;
+        }
+        // Vietnamese place names and speech cannot become the join verb “nối”.
+        clause.push(if normalized == "noi" && !matches!(token, "nối" | "noi") {
+            token.to_owned()
+        } else {
+            normalized
+        });
+    }
+    Some(clause.join(" "))
+}
+
+fn insertion(
+    terms: &[&str],
+    media: &emotion_project::Media,
+    fps: u32,
+    playhead: u32,
+) -> Option<u32> {
+    use emotion_project::Media;
+    let (&verb, mut rest) = terms.split_first()?;
+    if !insert_verb(verb) {
         return None;
     }
-    let mut rest = &terms[verb + 1..];
+    let named = |name: &str| match name {
+        "result" => true,
+        "image" | "photo" | "picture" | "anh" => matches!(media, Media::Image { .. }),
+        "video" => matches!(media, Media::Video { .. }),
+        "clip" | "doan" => matches!(media, Media::Video { .. } | Media::Audio { .. }),
+        "audio" | "sound" => matches!(media, Media::Audio { .. }),
+        _ => false,
+    };
     let object = match rest {
-        [
-            "the" | "this" | "that",
-            "generated",
-            "result" | "video" | "image" | "clip" | "audio",
-            tail @ ..,
-        ] => Some(tail),
-        [
-            "the" | "this" | "that",
-            "result" | "video" | "image" | "clip" | "audio",
-            tail @ ..,
-        ] => Some(tail),
-        [
-            "it" | "this" | "that" | "result" | "clip" | "video" | "image" | "audio" | "anh"
-            | "doan",
-            tail @ ..,
-        ] => Some(tail),
-        ["ket", "qua", tail @ ..] => Some(tail),
+        ["the" | "this" | "that", "generated", name, tail @ ..]
+        | ["the" | "this" | "that", name, tail @ ..]
+        | [name, tail @ ..]
+            if named(name) =>
+        {
+            Some(tail)
+        }
+        ["it" | "this" | "that", tail @ ..] | ["ket", "qua", tail @ ..] => Some(tail),
         _ => None,
     };
     if let Some(tail) = object {
@@ -103,7 +227,7 @@ fn insertion(words: &str, fps: u32, playhead: u32) -> Option<u32> {
     if let Some(tail) = timeline {
         rest = tail
     }
-    if !matches!(terms[verb], "insert" | "chen") && object.is_none() && timeline.is_none() {
+    if !matches!(verb, "insert" | "chen") && object.is_none() && timeline.is_none() {
         return None;
     }
     match rest {
@@ -148,77 +272,54 @@ fn insertion(words: &str, fps: u32, playhead: u32) -> Option<u32> {
     }
 }
 
-fn requested(words: &str, action: Action) -> bool {
-    let normalized = crate::chat_picker::normalized(words);
-    let terms: Vec<_> = normalized
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if terms.iter().any(|w| {
-        matches!(
-            *w,
-            "not" | "never" | "without" | "dont" | "khong" | "no" | "avoid"
-        )
-    }) || normalized.contains("don't")
-        || normalized.contains("don’t")
-        || words
-            .to_lowercase()
-            .split(|c: char| !c.is_alphanumeric())
-            .any(|word| matches!(word, "đừng" | "dung" | "đừng"))
-    {
-        return false;
-    }
-    // A prompt can describe a place, a background replacement or speech.
-    // Require editing context. In particular Vietnamese "nơi" and "nói"
-    // must never collapse to the placement verb "nối".
-    let on_timeline = terms.iter().any(|t| matches!(*t, "timeline" | "playhead"));
-    let directed = |verbs: &[&str], targets: &[&str]| {
-        terms.iter().enumerate().any(|(i, word)| {
-            if !verbs.contains(word) {
-                return false;
-            }
-            let rest = &terms[i + 1..];
-            let first = rest
-                .iter()
-                .find(|t| !matches!(**t, "the" | "this" | "that" | "my" | "theo"));
-            first.is_some_and(|t| targets.contains(t))
-        })
-    };
-    match action {
-        Action::Insert => insertion(words, 1, 0).is_some(),
-        Action::Replace => {
-            directed(
-                &["replace", "substitute"],
-                &[
-                    "it",
-                    "clip",
+fn destination(
+    words: &str,
+    action: Action,
+    media: &emotion_project::Media,
+    fps: u32,
+    playhead: u32,
+) -> Option<u32> {
+    let clause = edit_clause(words)?;
+    let terms = clause.split_whitespace().collect::<Vec<_>>();
+    let allowed = match action {
+        Action::Insert => return insertion(&terms, media, fps, playhead),
+        Action::Replace => matches!(
+            terms.as_slice(),
+            ["replace" | "substitute", "it" | "original" | "selection"]
+                | [
+                    "replace" | "substitute",
+                    "the" | "this" | "that" | "my",
+                    "clip" | "range" | "selection" | "section" | "shot" | "original"
+                ]
+                | [
+                    "replace" | "substitute",
+                    "the" | "my",
                     "selected",
-                    "range",
-                    "selection",
-                    "shot",
-                    "section",
-                    "original",
-                ],
-            ) || directed(&["thay"], &["clip", "doan", "vao", "cho"])
-                || terms.windows(3).any(|w| {
-                    w[0] == "thay"
-                        && w[1] == "the"
-                        && matches!(w[2], "clip" | "doan" | "vung" | "cho")
-                })
-        }
-        Action::Append => {
-            let join = words
-                .to_lowercase()
-                .split(|c: char| !c.is_alphanumeric())
-                .any(|w| w == "nối" || w == "noi");
-            terms.ends_with(&["append"])
-                || directed(&["append"], &["it", "result", "clip", "video", "to"])
-                || normalized.contains("add to the end")
-                || (join
-                    && (on_timeline
-                        || directed(&["noi"], &["vao", "clip", "cuoi", "sau", "tiep", "them"])))
-        }
-    }
+                    "clip" | "range" | "section" | "shot"
+                ]
+                | [
+                    "replace" | "substitute",
+                    "selected",
+                    "clip" | "range" | "section" | "shot"
+                ]
+                | ["thay", "the", "doan" | "clip" | "vung", "da", "chon"]
+                | ["thay", "doan" | "clip" | "vung", "da", "chon"]
+                | ["thay", "the", "clip" | "doan"]
+                | ["thay", "clip" | "doan"]
+        ),
+        Action::Append => matches!(
+            terms.as_slice(),
+            ["append"]
+                | ["append", "it" | "result"]
+                | ["append", "to", "the", "clip" | "end"]
+                | ["append", "it", "to", "the", "clip" | "end"]
+                | ["add", "to", "the", "end"]
+                | ["noi", "vao", "cuoi", "clip" | "doan"]
+                | ["noi", "vao", "cuoi"]
+                | ["noi", "them" | "tiep"]
+        ),
+    };
+    allowed.then_some(playhead)
 }
 
 impl Call {
@@ -235,7 +336,6 @@ impl Call {
             || request.generation.as_ref() != Some(&row.key)
             || row.project != project
             || row.placed.contains(&self.media)
-            || !requested(&request.words, self.action)
         {
             return Err(NOT_REQUESTED.into());
         }
@@ -244,13 +344,21 @@ impl Call {
             .iter()
             .find(|o| o.media == self.media)
             .ok_or(STALE)?;
+        let asset = doc.asset(&self.media).ok_or(STALE)?;
+        let at = destination(
+            &request.words,
+            self.action,
+            &asset.media,
+            doc.fps,
+            request.frame,
+        )
+        .ok_or(NOT_REQUESTED)?;
         let mut from = 0;
         let range = match self.action {
             Action::Insert => {
                 if self.clip.is_some() {
                     return Err(STALE.into());
                 }
-                let at = insertion(&request.words, doc.fps, request.frame).ok_or(NOT_REQUESTED)?;
                 if self.frame.unwrap_or(request.frame) != at {
                     return Err(NOT_REQUESTED.into());
                 }
@@ -426,6 +534,19 @@ mod tests {
 
     #[test]
     fn a_subject_or_visual_edit_is_not_an_instruction_to_change_the_timeline() {
+        let requested = |words: &str, action| {
+            destination(
+                words,
+                action,
+                &emotion_project::Media::Image {
+                    width: 1,
+                    height: 1,
+                },
+                30,
+                0,
+            )
+            .is_some()
+        };
         for (action, words) in [
             (
                 Action::Insert,

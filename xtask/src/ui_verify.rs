@@ -81,6 +81,63 @@ const CASES: &[(&str, &[&str])] = &[
         ],
     ),
     (
+        "generation-reattach",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A quiet sky",
+            "gen-add",
+            "menu:timeline",
+            "scroll-generation",
+            "gen-scope-0",
+            "menu:1",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-recover",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-attach",
+            "gen-add",
+            "menu:timeline",
+            "scroll-generation",
+            "gen-scope-0",
+            "menu:1",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-quoted",
+        &[
+            "composer",
+            "type:Generate an image of a slot with a sign saying ‘Please insert here’.",
+            "wait-save",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "generation-mismatch",
+        &[
+            "composer",
+            "type:Generate a video of a street and add audio at 2 seconds",
+            "wait-save",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
         "generation-input",
         &[
             "composer",
@@ -994,6 +1051,9 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "generation-speech-tool"
             | "generation-failed"
             | "generation-recover"
+            | "generation-reattach"
+            | "generation-quoted"
+            | "generation-mismatch"
             | "generation-balance"
             | "generation-input"
             | "generation-quote"
@@ -1020,11 +1080,16 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
+    let generation_chat = matches!(
+        name,
+        "generation-chat" | "generation-retry" | "generation-quoted" | "generation-mismatch"
+    );
     if name.starts_with("generation-") {
         command.env(
             "EMOTION_STUDIO_AI_FIXTURE",
             match name {
-                "generation-chat" => "long",
+                "generation-chat" | "generation-mismatch" => "long",
+                "generation-reattach" => "asset_expired",
                 "generation-failed" => "failed",
                 "generation-recover" => "absent",
                 "generation-speech" | "generation-speech-tool" => "speech",
@@ -1033,21 +1098,21 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 _ => "pro",
             },
         );
-        if !matches!(name, "generation-chat" | "generation-retry") {
+        if !generation_chat {
             command.arg("--realtime");
         }
     }
-    if matches!(
-        name,
-        "generation-chat"
-            | "generation-retry"
-            | "dna-agent"
-            | "dna-proposal"
-            | "brand-proposal"
-            | "chat-copy"
-            | "chat-reply"
-            | "chat-retry"
-    ) {
+    if generation_chat
+        || matches!(
+            name,
+            "dna-agent"
+                | "dna-proposal"
+                | "brand-proposal"
+                | "chat-copy"
+                | "chat-reply"
+                | "chat-retry"
+        )
+    {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1059,7 +1124,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
                     "chat-copy" | "chat-reply" | "chat-retry" => "tests/ui/chat-reply.sh",
-                    "generation-chat" | "generation-retry" => "tests/ui/generation.sh",
+                    _ if generation_chat => "tests/ui/generation.sh",
                     _ => "tests/ui/dna-agent.sh",
                 },
                 &stub,
@@ -1142,7 +1207,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     };
     if matches!(
         name,
-        "generation-manual" | "generation-failed" | "generation-recover" | "generation-speech"
+        "generation-manual"
+            | "generation-failed"
+            | "generation-recover"
+            | "generation-reattach"
+            | "generation-speech"
     ) {
         rect("gen-again")?;
         ensure!(find("gen-again").is_some_and(|n| n["label"] == "New request"));
@@ -1230,8 +1299,14 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                         && n["text"] == "Waves in the evening")
             );
         }
-        "generation-manual" | "generation-chat" | "generation-retry" | "generation-speech"
-        | "generation-recover" => {
+        "generation-manual"
+        | "generation-chat"
+        | "generation-retry"
+        | "generation-speech"
+        | "generation-recover"
+        | "generation-reattach"
+        | "generation-quoted"
+        | "generation-mismatch" => {
             let file = fs::read_dir(home.path().join("projects"))?
                 .flatten()
                 .map(|entry| entry.path().join("project.json"))
@@ -1245,10 +1320,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 assets.len() == 1 && project["duration"] == 300,
                 "Expected one asset and original duration"
             );
-            if matches!(
-                name,
-                "generation-manual" | "generation-speech" | "generation-recover"
-            ) {
+            if !generation_chat {
                 if name == "generation-speech" {
                     ensure!(
                         assets[0]["file"]
@@ -1280,8 +1352,17 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     "Undo did not keep generated media"
                 );
                 ensure!(replay["operation"] == result["operation"]);
-                if name == "generation-retry" {
-                    ensure!(read("first")?["operation"] == replay["operation"]);
+                if name != "generation-chat" {
+                    if name == "generation-retry" {
+                        ensure!(read("first")?["operation"] == replay["operation"]);
+                    }
+                    if name == "generation-mismatch" {
+                        ensure!(
+                            assets[0]["file"]
+                                .as_str()
+                                .is_some_and(|s| s.ends_with(".mp4"))
+                        );
+                    }
                     ensure!(
                         read("denied")? == imported,
                         "Generation-only request modified the timeline"

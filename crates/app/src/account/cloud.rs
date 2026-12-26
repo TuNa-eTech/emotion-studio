@@ -149,6 +149,12 @@ pub struct Job {
     pub outputs: Vec<Output>,
 }
 
+/// Only a typed 422 invalid_asset permits reattaching an expired reference.
+pub enum Admission<T> {
+    Accepted(T),
+    InvalidAsset,
+}
+
 pub struct Session {
     server: Server,
     token: Token,
@@ -219,7 +225,20 @@ impl Session {
         )
     }
     pub fn quote(&self, body: &Value) -> Answer<Quote> {
-        let quote: Quote = self.post("ai/quotes", body)?;
+        match self.quote_assets(body)? {
+            Admission::Accepted(quote) => Ok(quote),
+            Admission::InvalidAsset => {
+                Err("A reference changed or expired. Attach it again.".into())
+            }
+        }
+    }
+    pub fn quote_assets(&self, body: &Value) -> Answer<Admission<Quote>> {
+        let Admission::Accepted(quote) = self
+            .admit::<Quote>("ai/quotes", body)
+            .map_err(|(_, message)| message)?
+        else {
+            return Ok(Admission::InvalidAsset);
+        };
         checked(&quote.quote_id)?;
         if quote.required_credits == 0
             || quote.refund_percent > 100
@@ -236,10 +255,10 @@ impl Session {
                 credits(quote.required_credits - quote.available_credits)
             ));
         }
-        Ok(quote)
+        Ok(Admission::Accepted(quote))
     }
-    pub fn submit(&self, body: &Value) -> Result<Job, (bool, String)> {
-        self.submit_once("ai/jobs", body)
+    pub fn submit(&self, body: &Value) -> Result<Admission<Job>, (bool, String)> {
+        self.admit("ai/jobs", body)
     }
     /// True on ambiguous failure. Keep the key and only query the original intent.
     pub(super) fn submit_once<T: DeserializeOwned>(
@@ -247,6 +266,16 @@ impl Session {
         route: &str,
         body: &Value,
     ) -> Result<T, (bool, String)> {
+        match self.admit(route, body)? {
+            Admission::Accepted(value) => Ok(value),
+            Admission::InvalidAsset => Err((true, UNEXPECTED.into())),
+        }
+    }
+    fn admit<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        body: &Value,
+    ) -> Result<Admission<T>, (bool, String)> {
         let auth = self.auth().map_err(|e| (true, e))?;
         let reply = self
             .server
@@ -255,7 +284,9 @@ impl Session {
             .header("Authorization", auth.as_str())
             .send_json(body);
         let mut refused = false;
-        decode_status(reply, |status, code| {
+        let mut invalid_asset = false;
+        let response = decode_status(reply, |status, code| {
+            invalid_asset = status == 422 && code == "invalid_asset";
             // A checkout reservation may already exist on a conflict. Only
             // authenticated admission refusals can retire a pending key.
             refused = if route == "billing/checkouts" {
@@ -264,10 +295,18 @@ impl Session {
                     (403, "plan_required") | (422, "invalid_state") | (400, "bad_request")
                 )
             } else {
-                matches!(status, 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 429)
+                // An untyped response or a transient session/rate failure
+                // cannot prove that the original key was never accepted.
+                !code.is_empty()
+                    && (matches!(status, 400 | 402 | 403 | 409 | 413 | 422)
+                        || (status == 429 && code == "trial_quota_exhausted"))
             };
-        })
-        .map_err(|e| (!refused, e))
+        });
+        if invalid_asset {
+            Ok(Admission::InvalidAsset)
+        } else {
+            response.map(Admission::Accepted).map_err(|e| (!refused, e))
+        }
     }
     pub fn lookup(&self, request_key: &str, job: Option<&str>) -> Answer<Option<Job>> {
         let route = if let Some(id) = job {

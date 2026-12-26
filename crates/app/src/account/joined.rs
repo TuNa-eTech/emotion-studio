@@ -141,17 +141,73 @@ fn device_and_wallet() {
     }
 }
 
-#[test]
-#[ignore = "isolated Worker after generating one local video and publishing changed terms"]
-fn replay_after_reopen() {
+fn chat_imports(api: &Session) -> impl Iterator<Item = crate::ai::jobs::Record> {
     use crate::ai::jobs::{Phase, Record};
-    let (api, _) = local();
-    let mut pending = std::fs::read_dir(wallet::storage(&api).unwrap().join("jobs"))
+    std::fs::read_dir(wallet::storage(api).unwrap().join("jobs"))
         .unwrap()
         .flatten()
         .flat_map(|dir| std::fs::read_dir(dir.path()).unwrap().flatten())
         .filter_map(|f| serde_json::from_slice::<Record>(&std::fs::read(f.path()).ok()?).ok())
-        .filter(|r| r.op.video() && r.chat && r.phase == Phase::Imported);
+        .filter(|r| r.chat && r.phase == Phase::Imported)
+}
+
+#[test]
+#[ignore = "isolated Worker after the two denied placements and one explicit insert followed by Undo"]
+fn placement_after_reopen() {
+    use crate::{local_tools::PlaceCall, request::Message};
+    let (api, _) = local();
+    let library =
+        emotion_library::Library::open(std::env::var_os("EMOTION_STUDIO_LIBRARY").unwrap())
+            .unwrap();
+    let mut counts = [0; 3];
+    for row in chat_imports(&api) {
+        let job = api.lookup(&row.key, None).unwrap().unwrap();
+        assert_eq!(row.job.as_ref(), Some(&job.id));
+        assert_eq!(row.charged, job.charged_credits);
+        assert_eq!(row.outputs.len(), 1);
+        let doc = library.load(&row.project).unwrap();
+        assert_eq!(doc.clips, emotion_project::Project::demo().clips);
+        let media = &row.outputs[0].media;
+        let allowed = |words: &str, frame: Option<u32>| {
+            let mut msg = Message::from(words);
+            msg.0[0].generation = Some(row.key.clone());
+            let call: PlaceCall = serde_json::from_value(json!({"operation":row.key,"media":media,
+                "action":"insert","frame":frame}))
+            .unwrap();
+            call.authorize(&msg.0[0], &row, &row.project, &doc).is_ok()
+        };
+        let explicit = "Generate a sign saying “Please insert here” and insert it at 12s";
+        assert!(!allowed(explicit, Some(60)));
+        if !row.placed.is_empty() {
+            counts[2] += 1;
+            assert!(!allowed(explicit, Some(360)));
+        } else if row.op.video() {
+            counts[1] += 1;
+            assert!(!allowed(
+                "Generate a video of a street and add audio at 2 seconds",
+                Some(60)
+            ));
+            assert!(allowed(explicit, Some(360)));
+        } else {
+            counts[0] += 1;
+            assert!(!allowed(
+                "Generate an image of a slot with a sign saying ‘Please insert here’.",
+                None
+            ));
+            assert!(allowed(explicit, Some(360)));
+        }
+    }
+    assert_eq!(counts, [1, 1, 1]);
+    println!(
+        "Two scene denials and one consumed placement survived Undo and reload. Only frame 360 passed for unused results."
+    );
+}
+
+#[test]
+#[ignore = "isolated Worker after generating one local video and publishing changed terms"]
+fn replay_after_reopen() {
+    let (api, _) = local();
+    let mut pending = chat_imports(&api).filter(|r| r.op.video());
     let row = pending.next().unwrap();
     assert!(pending.next().is_none());
     let quote = row.terms.unwrap();
@@ -160,7 +216,9 @@ fn replay_after_reopen() {
        "request":{"capability":"video.generate.v1","input":{"prompt":"Waves in the evening","durationMs":5000,"includeAudio":false}}});
     let previous = api.lookup(&row.key, None).unwrap().unwrap();
     assert_eq!(Some(&previous.id), row.job.as_ref());
-    let returned = api.submit(&body).unwrap();
+    let cloud::Admission::Accepted(returned) = api.submit(&body).unwrap() else {
+        panic!("replay lost its original job");
+    };
     assert_eq!(returned.id, previous.id);
     assert_eq!(returned.charged_credits, Some(320000));
     body["request"]["input"]["prompt"] = "Another scene".into();
@@ -247,6 +305,39 @@ fn private_inputs_and_owner_only_download() {
 #[test]
 #[ignore = "isolated Worker with a disposable account and test library"]
 fn interrupt_before_post() {
+    interrupt(false);
+}
+
+#[test]
+#[ignore = "isolated Worker with an expendable private reference"]
+fn interrupt_with_reference() {
+    interrupt(true);
+}
+
+#[test]
+#[ignore = "isolated Worker with a restricted pilot audience"]
+fn outside_pilot() {
+    let (api, _) = local();
+    let access: Access = api.get("ai/access").unwrap();
+    let history: Vec<Entry> = api.get("credits/entries?limit=20").unwrap();
+    assert!(!access.enabled && access.held_credits == 0);
+    assert!(api.get::<Catalog>("ai/catalog").unwrap().items.is_empty());
+    assert!(
+        api.quote(
+            &json!({"request":{"capability":"image.generate.v1","input":{"prompt":"Local test"}}})
+        )
+        .is_err()
+    );
+    assert_eq!(
+        api.get::<Vec<Entry>>("credits/entries?limit=20")
+            .unwrap()
+            .len(),
+        history.len()
+    );
+    println!("Outside the selected audience. Empty catalog, quote denied and ledger unchanged.");
+}
+
+fn interrupt(reference: bool) {
     use crate::ai::jobs::{Context, Phase, Record};
     let (api, who) = local();
     let library =
@@ -273,13 +364,29 @@ fn interrupt_before_post() {
         root,
         project,
     };
-    let intent = serde_json::from_value(
-        json!({"capability":"image.generate.v1","prompt":"Test after interruption"}),
-    )
-    .unwrap();
-    let mut row = Record::new(&ctx, &intent, &[], false).unwrap();
+    let mut inputs = Vec::new();
+    let mut data = json!({"capability":"image.generate.v1","prompt":"Test after interruption"});
+    if reference {
+        let source = ctx.library.root().join("Sky.png");
+        emotion_render::still(ctx.doc.clone(), &ctx.files, 0, 1., &source).unwrap();
+        let asset = crate::importer::import(&ctx.library, &ctx.project, ctx.doc.fps, &source, None)
+            .unwrap();
+        let id = asset.id.clone();
+        Arc::make_mut(&mut ctx.doc).assets.push(asset);
+        ctx.library.save(&ctx.project, &ctx.doc).unwrap();
+        inputs = crate::ai::inputs::available(
+            &ctx.doc,
+            &[crate::request::Attachment::Asset {
+                id,
+                name: "Sky".into(),
+            }],
+        );
+        data = json!({"capability":"image.edit.v1","prompt":"Paint the sky","references":[{"reference":1,"role":"reference"}]});
+    }
+    let intent = serde_json::from_value(data).unwrap();
+    let mut row = Record::new(&ctx, &intent, &inputs, false).unwrap();
     assert!(
-        row.create(&ctx, &intent, &[], None, |r| {
+        row.create(&ctx, &intent, &inputs, None, |r| {
             if r.phase == Phase::Submitted {
                 ctx.api.cancel()
             }

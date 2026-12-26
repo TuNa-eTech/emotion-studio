@@ -42,6 +42,7 @@ pub(super) struct Log {
     attempts: usize,
     quotes: Vec<Value>,
     uploads: Vec<u8>,
+    upload_count: usize,
     gets: usize,
     downloads: usize,
     checks: usize,
@@ -122,6 +123,11 @@ fn answer(
         return json(404, json!({}));
     }
     let mut job = fx["job"].clone();
+    let part_size = if matches!(mode, "video" | "asset_expired") {
+        65536
+    } else {
+        24
+    };
     let completes_at = match mode {
         "long" => 8,
         "slow" | "video" => 20,
@@ -239,6 +245,23 @@ fn answer(
         }
         ("POST", "/ai/quotes") => {
             seen.quotes.push(data.clone());
+            if mode.starts_with("asset_")
+                && !mode.starts_with("asset_post_")
+                && seen.attempts > 0
+                && data["request"]["input"]["assets"][0]["assetId"] == IMAGE
+            {
+                if mode == "asset_late" {
+                    seen.capability = "image.edit.v1".into();
+                    seen.submissions.push(data);
+                }
+                if mode == "asset_transient" {
+                    return None;
+                }
+                if mode == "asset_untyped" {
+                    return json(422, json!({"message":"invalid_asset"}));
+                }
+                return json(422, json!({"error":{"code":"invalid_asset"}}));
+            }
             if data["request"]["capability"] == "video.generate.v1"
                 && data["request"]["input"]["durationMs"].is_null()
             {
@@ -259,7 +282,8 @@ fn answer(
                 quote["quality"] = "Standard".into();
             }
             quote["preflight"] = (data["preflight"] == true).into();
-            if (mode == "increase" && quote["preflight"] == false)
+            if (mode == "asset_price" && seen.attempts > 0 && data["requestKey"].is_string())
+                || (mode == "increase" && quote["preflight"] == false)
                 || (mode == "absent_changed" && seen.attempts > 0)
             {
                 quote["requiredCredits"] = 350000.into();
@@ -267,12 +291,13 @@ fn answer(
             }
             json(200, quote)
         }
-        ("POST", "/ai/uploads") => json(
-            200,
-            json!({"id":IMAGE,"partSize":if mode=="video"{65536}else{24}}),
-        ),
+        ("POST", "/ai/uploads") => {
+            seen.upload_count += 1;
+            seen.uploads.clear();
+            json(200, json!({"id":IMAGE,"partSize":part_size}))
+        }
         ("PUT", p) if p.starts_with("/ai/uploads/") => {
-            let part = seen.uploads.len() / if mode == "video" { 65536 } else { 24 } + 1;
+            let part = seen.uploads.len() / part_size + 1;
             if p != format!("/ai/uploads/{IMAGE}/parts/{part}") {
                 return json(400, json!({}));
             }
@@ -281,16 +306,26 @@ fn answer(
         }
         ("POST", p) if p == format!("/ai/uploads/{IMAGE}/complete") => json(
             200,
-            json!({"assetId":IMAGE,"mimeType":if mode=="video"{"video/mp4"}else{"image/png"},"sizeBytes":seen.uploads.len()}),
+            json!({"assetId":if seen.upload_count==1{IMAGE}else{"00000000-0000-4000-a000-000000000041"},"mimeType":if mode=="video"{"video/mp4"}else{"image/png"},"sizeBytes":seen.uploads.len()}),
         ),
         ("POST", "/ai/jobs") => {
             seen.attempts += 1;
-            if matches!(mode, "absent" | "absent_changed" | "untyped" | "late")
+            if (mode.starts_with("asset_")
+                || matches!(mode, "absent" | "absent_changed" | "untyped" | "late"))
                 && seen.attempts == 1
             {
                 return None;
             }
             seen.capability = data["request"]["capability"].as_str()?.into();
+            if mode == "asset_post_untyped" {
+                return json(422, json!({"message":"invalid_asset"}));
+            }
+            if mode == "asset_post_late" || mode == "asset_post_expired" {
+                if mode == "asset_post_late" {
+                    seen.submissions.push(data);
+                }
+                return json(422, json!({"error":{"code":"invalid_asset"}}));
+            }
             seen.submissions.push(data);
             if matches!(mode, "lost" | "video" | "long") {
                 return None;
@@ -302,6 +337,9 @@ fn answer(
         ("GET", p) if p.starts_with("/ai/jobs?") || p == format!("/ai/jobs/{IMAGE}") => {
             if let Some(key) = p.strip_prefix("/ai/jobs?requestKey=") {
                 seen.lookups.push(key.into());
+                if mode == "asset_lost_lookup" && seen.lookups.len() == 3 {
+                    return None;
+                }
                 if seen
                     .submissions
                     .first()
@@ -440,6 +478,7 @@ pub(super) fn preview() -> Option<super::Account> {
         "short" => "short",
         "failed" => "failed",
         "absent" => "absent",
+        "asset_expired" => "asset_expired",
         "speech" => "speech",
         "trial" => "trial",
         "pro" => "pro",
@@ -669,6 +708,199 @@ mod tests {
             assert!(!submitted.to_string().contains("Sky"));
         }
     }
+    fn interrupted_reference(mode: &'static str) -> (Mock, Context, Record, Intent, [Input; 1]) {
+        let (mock, mut ctx, _) = context(mode);
+        let inputs = [pin(&mut ctx)];
+        let intent: Intent = serde_json::from_value(json!({
+            "capability":"image.edit.v1","prompt":"Paint the sky",
+            "references":[{"reference":1,"role":"reference"}]
+        }))
+        .unwrap();
+        let mut row = Record::new(&ctx, &intent, &inputs, false).unwrap();
+        assert!(row.create(&ctx, &intent, &inputs, None, |_| {}).is_err());
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        assert!(row.check(&ctx).is_err() && row.missing);
+        (mock, ctx, row, intent, inputs)
+    }
+
+    #[test]
+    fn expired_reference_needs_explicit_reattachment_after_absence() {
+        let (mock, ctx, mut row, intent, inputs) = interrupted_reference("asset_expired");
+        let key = row.key.clone();
+        assert!(row.send_missing(&ctx).is_err());
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        assert!(row.check(&ctx).is_err());
+        assert!(row.message().contains("Reattach"), "{}", row.message());
+        assert!(row.send_missing(&ctx).is_err());
+        assert_eq!(row.repair_intent(&ctx).unwrap(), intent);
+        assert!(row.create(&ctx, &intent, &inputs, None, |_| {}).is_err());
+        let offer = estimate(
+            &ctx.api,
+            &intent,
+            Arc::new(ctx.materials(&inputs).unwrap()),
+            None,
+        )
+        .unwrap();
+        let mut changed = intent.clone();
+        changed.prompt.push('!');
+        assert!(
+            row.create(&ctx, &changed, &inputs, Some(&offer), |_| {})
+                .is_err()
+        );
+        {
+            let log = mock.log.lock().unwrap();
+            assert_eq!(
+                (log.upload_count, log.attempts, log.submissions.len()),
+                (1, 1, 0)
+            );
+        }
+        row.create(&ctx, &intent, &inputs, Some(&offer), |_| {})
+            .unwrap();
+        assert_eq!(row.key, key);
+        assert!(!row.reattach && !row.missing);
+        assert!(
+            row.create(&ctx, &intent, &inputs, Some(&offer), |_| {})
+                .is_err()
+        );
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        let result = row.check(&ctx).unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(row.check(&ctx).unwrap(), result);
+        let entries: Vec<Entry> = ctx.api.get("credits/entries?limit=20").unwrap();
+        for kind in ["hold", "settle"] {
+            assert_eq!(
+                entries
+                    .iter()
+                    .filter(|e| e.kind == kind && e.job_id == row.job)
+                    .count(),
+                1
+            );
+        }
+        let log = mock.log.lock().unwrap();
+        assert_eq!(
+            (
+                log.upload_count,
+                log.attempts,
+                log.submissions.len(),
+                log.downloads
+            ),
+            (2, 2, 1, 1)
+        );
+        assert!(log.lookups.iter().all(|v| v == &key));
+        let submitted = &log.submissions[0];
+        assert_eq!(submitted["requestKey"], key);
+        assert_ne!(submitted["request"]["input"]["assets"][0]["assetId"], IMAGE);
+    }
+
+    #[test]
+    fn reattachment_keeps_the_key_on_new_prices_or_lost_local_inputs() {
+        for mode in ["asset_price", "asset_stale", "asset_after_review"] {
+            let (mock, ctx, mut row, intent, inputs) = interrupted_reference(mode);
+            assert!(row.send_missing(&ctx).is_err());
+            let offer = estimate(
+                &ctx.api,
+                &intent,
+                Arc::new(ctx.materials(&inputs).unwrap()),
+                None,
+            )
+            .unwrap();
+            let key = row.key.clone();
+            if mode == "asset_stale" {
+                std::fs::remove_file(ctx.files.asset(&ctx.doc.assets[0])).unwrap();
+            }
+            if mode == "asset_after_review" {
+                let mut log = mock.log.lock().unwrap();
+                log.submissions.push(json!({"requestKey":key}));
+                log.capability = "image.edit.v1".into();
+            }
+            let result = row.create(&ctx, &intent, &inputs, Some(&offer), |_| {});
+            if mode == "asset_after_review" {
+                result.unwrap();
+                assert!(row.job.is_some());
+            } else {
+                let why = result.unwrap_err();
+                assert!(
+                    why.contains(if mode == "asset_price" {
+                        "price"
+                    } else {
+                        "reference"
+                    }) || why.contains("Reference"),
+                    "{why}"
+                );
+                let mut restored = ctx.records().unwrap().pop().unwrap();
+                assert!(restored.check(&ctx).is_err());
+                assert_eq!(restored.key, key);
+                assert_eq!(restored.repair_intent(&ctx).unwrap(), intent);
+            }
+            let log = mock.log.lock().unwrap();
+            assert_eq!((log.upload_count, log.attempts), (1, 1));
+        }
+    }
+
+    #[test]
+    fn interrupted_lookup_and_untyped_failures_do_not_allow_reattachment() {
+        for mode in ["asset_transient", "asset_untyped", "asset_lost_lookup"] {
+            let (mock, ctx, mut row, _, _) = interrupted_reference(mode);
+            assert!(row.send_missing(&ctx).is_err());
+            let mut row = ctx.records().unwrap().pop().unwrap();
+            assert!(!row.missing);
+            assert!(row.repair_intent(&ctx).is_err());
+            assert!(row.send_missing(&ctx).is_err());
+            assert!(row.check(&ctx).is_err());
+            assert_eq!(row.repair_intent(&ctx).is_ok(), mode == "asset_lost_lookup");
+            let log = mock.log.lock().unwrap();
+            assert_eq!(
+                (log.upload_count, log.attempts, log.submissions.len()),
+                (1, 1, 0)
+            );
+        }
+    }
+
+    #[test]
+    fn reference_expiry_at_submission_reconciles_the_original_key() {
+        for mode in [
+            "asset_post_late",
+            "asset_post_expired",
+            "asset_post_untyped",
+        ] {
+            let (mock, ctx, mut row, intent, _) = interrupted_reference(mode);
+            let key = row.key.clone();
+            let result = row.send_missing(&ctx);
+            let saved = ctx.records().unwrap().pop().unwrap();
+            assert_eq!(saved.key, key);
+            assert_eq!(result.is_ok(), mode == "asset_post_late");
+            if mode == "asset_post_late" {
+                assert!(saved.job.is_some() && !saved.reattach && !saved.missing);
+            } else if mode == "asset_post_expired" {
+                assert_eq!(saved.repair_intent(&ctx).unwrap(), intent);
+            } else {
+                assert!(saved.phase == Phase::Submitted && !saved.missing && !saved.reattach);
+            }
+            assert!(row.send_missing(&ctx).is_err());
+            let log = mock.log.lock().unwrap();
+            assert_eq!((log.upload_count, log.attempts), (1, 2));
+            assert_eq!(
+                log.submissions.len(),
+                usize::from(mode == "asset_post_late")
+            );
+            assert!(log.lookups.iter().all(|v| v == &key));
+        }
+    }
+
+    #[test]
+    fn late_receipt_during_invalid_asset_takes_precedence_over_reattachment() {
+        let (mock, ctx, mut row, _, _) = interrupted_reference("asset_late");
+        row.send_missing(&ctx).expect("late job was accepted");
+        assert!(row.job.is_some() && !row.missing && !row.reattach);
+        assert!(row.repair_intent(&ctx).is_err());
+        assert_eq!(row.check(&ctx).unwrap().len(), 1);
+        let log = mock.log.lock().unwrap();
+        assert_eq!(
+            (log.attempts, log.upload_count, log.submissions.len()),
+            (1, 1, 1)
+        );
+    }
+
     #[test]
     fn missing_post_requires_explicit_recovery_after_an_authenticated_lookup() {
         for mode in ["absent", "untyped", "absent_changed", "late"] {
@@ -897,6 +1129,25 @@ mod tests {
             )
             .unwrap()
         };
+        let scene: PlaceCall = serde_json::from_value(
+            json!({"operation":row.key,"media":files[0].id,"action":"insert","frame":60}),
+        )
+        .unwrap();
+        for words in [
+            "Generate a video of a street and add audio at 2 seconds",
+            "Generate a scene and insert the image at 2s",
+            "Create a video and add the audio at 2 seconds",
+        ] {
+            request.words = words.into();
+            assert!(
+                scene
+                    .authorize(&request, &row, &ctx.project, &imported)
+                    .is_err(),
+                "{words}"
+            );
+        }
+        assert!(row.placed.is_empty() && row.pending_placement.is_none());
+        assert_eq!(history.project(), &imported);
         let append = call("append");
         let replace = call("replace");
         for words in ["Create only", "Don’t append", "Đừng nối thêm"] {
@@ -1009,6 +1260,100 @@ mod tests {
     }
 
     #[test]
+    fn quoted_scene_commands_never_authorize_imported_media() {
+        use crate::{local_tools::PlaceCall, request::Message};
+        let (_mock, ctx, intent) = context("pro");
+        let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
+        row.create(&ctx, &intent, &[], None, |_| {}).unwrap();
+        let assets = row.check(&ctx).unwrap();
+        let mut history = History::new(ctx.doc.clone());
+        register(
+            &ctx.library,
+            &ctx.project,
+            &ctx.project,
+            &mut history,
+            None,
+            &assets,
+        )
+        .unwrap();
+        let doc = history.project().clone();
+        row.phase = Phase::Imported;
+        let allowed = |words: &str, frame: Option<u32>| {
+            let mut msg = Message::from(words);
+            msg.0[0].generation = Some(row.key.clone());
+            msg.0[0].frame = 24;
+            let call: PlaceCall = serde_json::from_value(
+                json!({"action":"insert","operation":row.key,"media":assets[0].id,"frame":frame}),
+            )
+            .unwrap();
+            call.authorize(&msg.0[0], &row, &ctx.project, &doc)
+        };
+        for words in [
+            "Generate an image of a slot with a sign saying ‘Please insert here’.",
+            "Create an image captioned \"Please insert here\"",
+            "Tạo ảnh có dòng chữ “Hãy chèn vào đây”",
+            "Tạo ảnh có chữ «Chèn vào đây»",
+            "Generate a sign saying please insert here",
+            "Make a sign with the caption: Please insert here.",
+            "Caption: Please insert here.",
+            "Caption: Stop and insert here",
+            "Generate a sign saying wait and insert here",
+            "Tạo ảnh có dòng chữ dừng lại rồi chèn vào đây",
+            "Make a sign saying ❝Wait and insert here❞",
+            "Generate a sign: Don't insert it. Then insert here",
+            "“Insert here”",
+            "「Insert here」",
+            "'Please insert here'",
+            "Add the generated video here",
+            "Insert the audio here",
+            "Don't insert here",
+            "Don’t insert here",
+            "Đừng chèn vào đây",
+            "Make a sign saying 'Insert here",
+            "Insert ‘secret text’ here",
+            "If you like it then insert here",
+            "Generate a sign and insert here and insert here",
+            "Generate an image and insert at 12s. Insert here.",
+            "Generate an image. Never! Then insert here",
+            "Chèn vào giây 12 rồi chèn vào đây",
+        ] {
+            assert!(allowed(words, None).is_err(), "{words}");
+        }
+        for words in [
+            "Generate and insert at 12s",
+            "Generate a sign saying ‘Please insert here’, then insert the image at 12 seconds.",
+            "Generate a caption saying \"Don't insert here\" and insert it at 12s.",
+            "Tạo ảnh có chữ «Đừng chèn» rồi chèn ảnh vào giây 12.",
+            "Create a baker's sign and insert it at 12s",
+            "Create a baker’s sign and insert it at 12s",
+            "Generate a sign saying ‘The baker’s here’. Please insert it at 12s.",
+            "Generate a writers’ sign and insert it at 12s",
+            "Generate a writers' sign and insert it at 12s",
+            "Generate a sign saying “Wait and insert here”, please insert it at 12s.",
+            "Ta\u{323}o a\u{309}nh co\u{301} chu\u{31b}\u{303} “Đừng chèn”, rồi chèn ảnh vào giây 12",
+        ] {
+            assert!(allowed(words, Some(360)).is_ok(), "{words}");
+            assert!(allowed(words, Some(0)).is_err(), "{words}");
+            assert!(allowed(words, None).is_err(), "{words}");
+        }
+        assert!(row.placed.is_empty() && row.pending_placement.is_none());
+        assert_eq!(history.project(), &doc);
+        let plan = allowed("Generate and insert at 12s", Some(360))
+            .unwrap()
+            .prepare(&doc)
+            .unwrap();
+        history
+            .edit("Insert", emotion_project::Author::Agent, plan.edits)
+            .unwrap();
+        assert_eq!(
+            history.project().clip(&plan.selection[0]).unwrap().start,
+            360
+        );
+        assert!(history.undo());
+        assert_eq!(history.project(), &doc);
+    }
+
+    #[test]
     fn lost_placement_confirmation_reconciles_the_persisted_edit_only_once() {
         use crate::{
             agent_tools::{reconcile, reserve},
@@ -1093,7 +1438,7 @@ mod tests {
         let (_mock, ctx, intent) = context("pro");
         let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
         row.create(&ctx, &intent, &[], None, |_| {}).unwrap();
-        row.check(&ctx).unwrap();
+        let assets = row.check(&ctx).unwrap();
         row.phase = Phase::Imported;
         let mut msg = Message::from("Generate and insert at 12 seconds");
         let r = &mut msg.0[0];
@@ -1104,6 +1449,7 @@ mod tests {
             r.words = words.to_owned();
             let mut doc = (*ctx.doc).clone();
             doc.fps = fps;
+            doc.assets.extend(assets.iter().cloned());
             let call:PlaceCall=serde_json::from_value(json!({"action":"insert","operation":row.key,"media":row.outputs[0].media,"frame":frame})).unwrap();
             call.authorize(&r, &row, &ctx.project, &doc).is_ok()
         };

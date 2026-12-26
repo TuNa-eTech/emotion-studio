@@ -9,7 +9,9 @@ IFS= read -r request
 case "$request" in
     *control_request*) echo '{"response":{"response":{"models":[]}}}'; exit ;;
     *"Generate a video only"*) only=flight ;;
-    *"Generate and insert at 12s"*) only=no ;;
+    *"Generate and insert at 12s"*|*"and insert it at 12s"*) only=no ;;
+    *"Please insert here"*) only=quoted ;;
+    *"add audio at 2 seconds"*) only=mismatch ;;
     *"Generate an image only"*) only=yes ;;
     *) exit 1 ;;
 esac
@@ -22,7 +24,7 @@ if [ ! -f "$HOME/original" ]; then /bin/cp project.json "$HOME/original"; fi
 studio ai visual > "$HOME/options"
 tool=image
 intent='{"capability":"image.generate.v1","prompt":"Waves in the evening"}'
-if [ "$only" != yes ]; then
+if [ "$only" != yes ] && [ "$only" != quoted ]; then
     tool=video
     intent='{"capability":"video.generate.v1","prompt":"Waves in the evening"}'
 fi
@@ -58,8 +60,16 @@ media=$(field outputs.0.media "$HOME/result")
 studio ai "$tool" 1 "$intent" > "$HOME/replay"
 test "$op" = "$(field operation "$HOME/replay")"
 call=$(printf '{"operation":"%s","media":"%s","action":"insert","frame":360}' "$op" "$media")
-if [ "$only" = yes ]; then
-    if studio tools place "$call" 2>/dev/null; then exit 1; fi
+if [ "$only" = quoted ]; then
+    call=$(printf '{"operation":"%s","media":"%s","action":"insert"}' "$op" "$media")
+elif [ "$only" = mismatch ]; then
+    call=$(printf '{"operation":"%s","media":"%s","action":"insert","frame":60}' "$op" "$media")
+fi
+if [ "$only" = yes ] || [ "$only" = quoted ] || [ "$only" = mismatch ]; then
+    if studio tools place "$call" > /dev/null 2>"$HOME/$only-failure"; then exit 1; fi
+    /usr/bin/grep -q 'authorize this timeline change' "$HOME/$only-failure"
+    /usr/bin/cmp project.json "$HOME/imported"
+    /bin/cp project.json "$HOME/$only-denied"
     /bin/cp project.json "$HOME/denied"
     echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Saved to Media."}}}'
     echo '{"type":"result","is_error":false}'

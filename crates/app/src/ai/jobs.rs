@@ -3,7 +3,7 @@
 use super::inputs::{Bundle, Input, Source};
 use crate::{
     account::{
-        cloud::{Job, Quote, Session, checked, credits, key},
+        cloud::{Admission, Job, Quote, Session, checked, credits, key},
         wallet::atomic,
     },
     importer,
@@ -12,7 +12,7 @@ use crate::{
 };
 use emotion_ai_core::{
     Answer, digest,
-    visual::{Intent, Operation, Role},
+    visual::{Intent, Operation, Pin, Role},
 };
 use emotion_library::Library;
 use emotion_project::{Asset, Files, Media, Project};
@@ -27,6 +27,7 @@ const STORAGE: &str = "Couldn’t read the generation record. Check app storage 
 const WRONG: &str = "This result belongs to another project or account.";
 const BAD: &str = "Couldn’t verify the output. Check the existing job again.";
 pub const WAIT: &str = "Waiting for the server to confirm the original request.";
+const REATTACH: &str = "A reference is invalid or expired. Reattach it to check the new price.";
 const CHANGE: &str = "The price, quality or refund policy changed. Review a new quote.";
 
 #[derive(Clone)]
@@ -118,6 +119,9 @@ pub struct Record {
     pub phase: Phase,
     #[serde(default)]
     pub missing: bool,
+    /// Kept across lookup failures. Only missing + reattach permits user repair.
+    #[serde(default)]
+    pub reattach: bool,
     pub terms: Option<Quote>,
     pub held: u64,
     pub charged: Option<u64>,
@@ -134,8 +138,13 @@ pub struct Record {
     pub source: Option<String>,
 }
 impl Record {
+    pub fn fingerprint(intent: &Intent, inputs: &[Input]) -> Answer<String> {
+        Ok(digest(
+            &serde_json::to_vec(&(intent, inputs)).map_err(|_| BAD)?,
+        ))
+    }
     pub fn new(ctx: &Context, intent: &Intent, inputs: &[Input], chat: bool) -> Answer<Self> {
-        let fingerprint = digest(&serde_json::to_vec(&(intent, inputs)).map_err(|_| BAD)?);
+        let fingerprint = Self::fingerprint(intent, inputs)?;
         Ok(Self {
             key: key(),
             job: None,
@@ -151,6 +160,7 @@ impl Record {
             chat,
             phase: Phase::Preparing,
             missing: false,
+            reattach: false,
             terms: None,
             held: 0,
             charged: None,
@@ -183,6 +193,9 @@ impl Record {
             "next":"Use studio tools place only for explicit timeline instructions. Never resubmit on timeout."})
     }
     pub fn message(&self) -> String {
+        if self.reattach && self.missing && self.error.is_none() {
+            return REATTACH.into();
+        }
         if self.missing && self.error.is_none() {
             return "No job found. Check again or send the original request once.".into();
         }
@@ -232,6 +245,7 @@ impl Record {
         };
         self.job = Some(job.id.clone());
         self.missing = false;
+        self.reattach = false;
         self.held = job.held_credits;
         self.charged = job.charged_credits;
         self.error = None;
@@ -245,7 +259,59 @@ impl Record {
             ctx.root.join(format!("submission-{}", self.key)),
         ))
     }
-    /// Only the creator holding an unsubmitted record may call this method.
+    fn saved_request(&self, ctx: &Context) -> Answer<Value> {
+        let saved: Value = serde_json::from_str(&self.copy(ctx)?.read().map_err(|_| STORAGE)?)
+            .map_err(|_| STORAGE)?;
+        if saved["capability"] != json!(self.op) {
+            return Err(BAD.into());
+        }
+        Ok(saved)
+    }
+    /// Restore the original options without the server's rejected asset IDs.
+    /// The user must pick local files again. Opening the form sends nothing.
+    pub fn repair_intent(&self, ctx: &Context) -> Answer<Intent> {
+        if !self.reattach
+            || !self.missing
+            || self.phase != Phase::Submitted
+            || self.job.is_some()
+            || !ctx.valid()
+        {
+            return Err(WRONG.into());
+        }
+        let mut saved = self.saved_request(ctx)?;
+        let options = saved["input"].as_object_mut().ok_or(BAD)?;
+        options.remove("includeAudio");
+        let assets = options.remove("assets").ok_or(BAD)?;
+        let pins = assets
+            .as_array()
+            .filter(|a| !a.is_empty())
+            .ok_or(BAD)?
+            .iter()
+            .enumerate()
+            .map(|(i, a)| {
+                Ok(Pin {
+                    reference: i + 1,
+                    role: serde_json::from_value(a["role"].clone()).map_err(|_| BAD)?,
+                })
+            })
+            .collect::<Answer<Vec<_>>>()?;
+        options.insert("capability".into(), json!(self.op));
+        options.insert("references".into(), json!(pins));
+        serde_json::from_value(saved["input"].take()).map_err(|_| BAD.into())
+    }
+    fn invalid_asset(&mut self, ctx: &Context) -> Answer<()> {
+        self.reattach = true;
+        self.missing = false;
+        self.error = None;
+        self.save(ctx)?;
+        if let Some(job) = ctx.api.lookup(&self.key, None)? {
+            return self.update(ctx, &job);
+        }
+        self.missing = true;
+        self.save(ctx)?;
+        Err(REATTACH.into())
+    }
+    /// Create once, or repair a missing upload using an explicit priced review.
     pub fn create(
         &mut self,
         ctx: &Context,
@@ -254,7 +320,27 @@ impl Record {
         preview: Option<&Estimate>,
         progress: impl Fn(&Record),
     ) -> Answer<()> {
-        if self.phase != Phase::Preparing || !ctx.valid() {
+        self.path(ctx)?;
+        let repair = self.reattach;
+        if repair {
+            if preview.is_none()
+                || inputs.is_empty()
+                || self.repair_intent(ctx)? != *intent
+                || inputs.len() != intent.references.len()
+                || inputs
+                    .iter()
+                    .zip(&intent.references)
+                    .any(|(v, p)| v.role != p.role)
+            {
+                return Err("Reattach the references and review the price first.".into());
+            }
+            self.missing = false;
+            self.error = None;
+            self.save(ctx)?;
+            if let Some(job) = ctx.api.lookup(&self.key, None)? {
+                return self.update(ctx, &job);
+            }
+        } else if self.phase != Phase::Preparing || !ctx.valid() {
             return Err(WRONG.into());
         }
         let materials = if let Some(e) = preview {
@@ -269,8 +355,10 @@ impl Record {
         if preview.is_some_and(|e| !e.quote.same_terms(&estimate.quote)) {
             return Err(CHANGE.into());
         }
-        self.terms = Some(estimate.quote.clone());
-        progress(self);
+        if !repair {
+            self.terms = Some(estimate.quote.clone());
+            progress(self);
+        }
         let mut assets = vec![];
         for item in &estimate.bundle.files {
             if !ctx.valid()
@@ -289,9 +377,17 @@ impl Record {
             assets,
             estimate.bundle.files.iter().any(|f| f.has_audio),
         );
-        let quote = ctx
+        let quote = match ctx
             .api
-            .quote(&json!({"requestKey":self.key,"request":request}))?;
+            .quote_assets(&json!({"requestKey":self.key,"request":request}))?
+        {
+            Admission::Accepted(q) => q,
+            Admission::InvalidAsset if repair => return self.invalid_asset(ctx),
+            Admission::InvalidAsset => return Err(REATTACH.into()),
+        };
+        if repair && let Some(job) = ctx.api.lookup(&self.key, None)? {
+            return self.update(ctx, &job);
+        }
         if !estimate.quote.same_terms(&quote) {
             return Err(CHANGE.into());
         }
@@ -302,13 +398,26 @@ impl Record {
         let copy = self.copy(ctx)?;
         copy.save(&submit["request"].to_string())
             .map_err(|_| STORAGE)?;
+        if repair {
+            let fingerprint = Self::fingerprint(intent, inputs)?;
+            // A manually replaced material cannot inherit a Chat placement grant.
+            if self.fingerprint != fingerprint {
+                self.chat = false;
+                self.source = None;
+                self.fingerprint = fingerprint;
+                self.preview = inputs.iter().any(|i| i.preview);
+            }
+            self.reattach = false;
+        }
         self.terms = Some(quote);
         self.phase = Phase::Submitted;
         // This synced record, including server, user, project and intent hash,
         // must precede the first POST, even if the process dies during send.
         if let Err(e) = self.save(ctx) {
-            self.phase = Phase::Preparing;
-            copy.discard();
+            if !repair {
+                self.phase = Phase::Preparing;
+                copy.discard();
+            }
             return Err(e);
         }
         progress(self);
@@ -316,8 +425,16 @@ impl Record {
     }
     fn send(&mut self, ctx: &Context, submit: &Value) -> Answer<()> {
         match ctx.api.submit(submit) {
-            Ok(job) => self.update(ctx, &job),
+            Ok(Admission::Accepted(job)) => self.update(ctx, &job),
+            Ok(Admission::InvalidAsset) if submit["request"]["input"]["assets"].is_array() => {
+                self.invalid_asset(ctx)
+            }
+            Ok(Admission::InvalidAsset) => Err(BAD.into()),
             Err((false, e)) => {
+                // The original request could have arrived during reattachment.
+                if let Some(job) = ctx.api.lookup(&self.key, None)? {
+                    return self.update(ctx, &job);
+                }
                 self.phase = Phase::Failed;
                 self.error = Some(e.clone());
                 self.save(ctx)?;
@@ -331,7 +448,12 @@ impl Record {
     // before quoting the original request. A late acceptance wins the race.
     pub fn send_missing(&mut self, ctx: &Context) -> Answer<()> {
         self.path(ctx)?;
-        if !self.missing || self.phase != Phase::Submitted || self.job.is_some() || !ctx.valid() {
+        if self.reattach
+            || !self.missing
+            || self.phase != Phase::Submitted
+            || self.job.is_some()
+            || !ctx.valid()
+        {
             return Err(WRONG.into());
         }
         self.missing = false;
@@ -340,14 +462,17 @@ impl Record {
         if let Some(job) = ctx.api.lookup(&self.key, None)? {
             return self.update(ctx, &job);
         }
-        let request: Value = serde_json::from_str(&self.copy(ctx)?.read().map_err(|_| STORAGE)?)
-            .map_err(|_| STORAGE)?;
-        if request["capability"] != json!(self.op) {
-            return Err(BAD.into());
-        }
-        let quote = ctx
+        let request = self.saved_request(ctx)?;
+        let quote = match ctx
             .api
-            .quote(&json!({"requestKey":self.key,"request":request}))?;
+            .quote_assets(&json!({"requestKey":self.key,"request":request}))?
+        {
+            Admission::Accepted(q) => q,
+            Admission::InvalidAsset if request["input"]["assets"].is_array() => {
+                return self.invalid_asset(ctx);
+            }
+            Admission::InvalidAsset => return Err(BAD.into()),
+        };
         if !self.terms.as_ref().is_some_and(|q| q.same_terms(&quote)) {
             self.phase = Phase::Failed;
             self.error = Some(CHANGE.into());
