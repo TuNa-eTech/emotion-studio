@@ -1,6 +1,7 @@
 //! The chat panel owns its picker. It replaces the scrollback temporarily,
 //! keeping the actual input, keyboard focus and timeline geometry intact.
 mod dna;
+pub(super) mod generation;
 use super::icons;
 use crate::abilities::{Ability, Group};
 use crate::chat_picker::{Action, Menu};
@@ -226,6 +227,8 @@ fn ability_icon(a: Ability) -> &'static rune::Icon {
         Ability::RemoveBackground => &icons::ERASER,
         Ability::Multicam => &icons::SPLIT,
         Ability::Storyboard => &icons::PROJECTS,
+        Ability::CreateImage => &icons::MEDIA,
+        Ability::CreateVideo => &icons::DEMO,
         Ability::Cover => &icons::MEDIA,
         Ability::SocialPost => &icons::PUBLISH,
     }
@@ -273,6 +276,8 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
     for (i, item) in m.rows.into_iter().enumerate() {
         let selected = i == marked;
         let ico = match &item.action {
+            Action::Command("emotion-image") => &icons::MEDIA,
+            Action::Command("emotion-video") => &icons::DEMO,
             Action::Tool(op) => tool_icon(*op),
             Action::Ability(a) => {
                 let next = a.spec().group;
@@ -586,7 +591,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     if let Some(m) = &local.outgoing {
         let agent = s.chat.choice.agent.name();
         let mut review = scroll().child(detail(
-            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate paid audio and add it to the timeline without another prompt."),
+            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate audio and spend Emotion credits on images or videos without another prompt."),
             k,
         ));
         let trust = s.projects.trust_key.is_some() && !s.project_trusted();
@@ -629,6 +634,9 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
                         })),
                 ),
         );
+    }
+    if let Some(view) = generation::view(s, k) {
+        return Some(view);
     }
     if s.dna_editor.reviewing {
         return Some(dna::review(s, k));
@@ -934,7 +942,14 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
     let local = &s.chat.local;
     let pending = &s.chat.chats.now().pending;
     let ai = audio_notice(s, k);
-    if ai.is_none() && pending.is_empty() && local.notice.is_none() && local.last_result.is_none() {
+    let managed=s.ai.managed.selected().filter(|r|!r.chat||!s.chat.chats.now().items.iter().any(|item|
+        matches!(item,crate::chat::Item::You(m) if m.0.iter().any(|v|v.generation.as_ref()==Some(&r.key)))));
+    if managed.is_none()
+        && ai.is_none()
+        && pending.is_empty()
+        && local.notice.is_none()
+        && local.last_result.is_none()
+    {
         return None;
     }
     let mut list = col()
@@ -943,9 +958,17 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
         .px(12.)
         .gap(4.)
         .min_h(0.)
-        .max_h(99.)
+        .max_h(if managed.is_some() { 168. } else { 99. })
         .shrink()
         .scroll(ScrollSpec::default());
+    if let Some(r) = managed {
+        list = list.child(generation::status(s, r, "recent", k)).child(key(
+            "Dismiss",
+            "dismiss-gen",
+            k,
+            |s, _| s.ai.managed.focus = None,
+        ));
+    }
     if let Some(notice) = ai {
         list = list.child(notice);
     }

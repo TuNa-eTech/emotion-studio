@@ -350,13 +350,41 @@ impl Studio {
                 action: Action::Tool(op),
             })
             .collect::<Vec<_>>();
-        rows.sort_by_cached_key(|r| rank(&normalized(&r.title), query));
+        for (title, detail, id) in [
+            (
+                "Emotion Image Gen",
+                "Create or edit an image",
+                "emotion-image",
+            ),
+            (
+                "Emotion Video Gen",
+                "Create, edit or extend a video",
+                "emotion-video",
+            ),
+        ] {
+            if normalized(&format!("{title} {detail}")).contains(query) {
+                rows.push(Row {
+                    title: title.into(),
+                    detail: detail.into(),
+                    tag: "Credits",
+                    action: Action::Command(id),
+                });
+            }
+        }
+        rows.sort_by_cached_key(|r| {
+            (
+                u8::from(!matches!(r.action, Action::Command(_))),
+                rank(&normalized(&r.title), query),
+            )
+        });
         Menu::simple('/', start, rows)
     }
 
     pub fn picker(&self) -> Option<Menu> {
         let input = &self.chat.composer;
-        if self.dna_editor.reviewing
+        if self.ai.managed.form.is_some()
+            || self.ai.managed.reviewing.is_some()
+            || self.dna_editor.reviewing
             || self.chat.asking.is_some()
             || !input.focused
             || (!self.chat.local.add_open && input.anchor != input.focus)
@@ -613,13 +641,16 @@ impl Studio {
                 } else {
                     Default::default()
                 };
-                Attachment::Timeline(Box::new(Reference::capture(
+                let mut reference = Reference::capture(
                     &self.projects.open,
                     p,
                     &selection,
                     None,
                     self.timeline.playhead(),
-                )))
+                );
+                // Choosing the current Preview frame explicitly selects the composite.
+                reference.preview = selection.is_empty();
+                Attachment::Timeline(Box::new(reference))
             }
             Action::Track(id) => Attachment::Track {
                 id,
@@ -712,8 +743,12 @@ impl Studio {
                 return;
             }
             Action::Command(c) => {
+                if matches!(c, "emotion-video" | "emotion-image") {
+                    return self.open_generation(c == "emotion-video", tx);
+                }
                 if c == "tools" {
-                    self.chat.composer.insert_user("/tools ");
+                    self.insert_trigger('/', tx);
+                    self.chat.composer.insert_user("tools ");
                     tx.scroll_to("chat-options", 0., 0.);
                     return;
                 }

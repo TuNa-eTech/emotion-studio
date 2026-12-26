@@ -476,7 +476,8 @@ impl Conversation {
 
     pub fn may_bill(&self, turn: std::ops::Range<usize>) -> bool {
         let mut items = self.items.get(turn).into_iter().flatten();
-        items.any(|item| matches!(item, Item::Step(step, _) if may_bill(step)))
+        items.any(|item| matches!(item, Item::Step(step, _) if may_bill(step)) ||
+            matches!(item,Item::You(message) if message.0.iter().any(|r|r.generation.is_some())))
     }
 
     /// What was said on both sides, without the steps in between.

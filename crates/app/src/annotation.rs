@@ -468,6 +468,7 @@ mod tests {
         let mut chats = Chats::default();
         let item = Attachment::Mark(Box::new(mark.clone()));
         let request = Request {
+            generation: None,
             frame: 132,
             words: "Use this reference".into(),
             attachments: vec![
@@ -552,6 +553,7 @@ mod tests {
     // to contain the stroke, even when it runs right across the centre of the image.
     #[test]
     fn a_review_png_does_not_change_the_movie_or_the_project() {
+        let _encoder = crate::test_encoder();
         let tmp = tempfile::tempdir().unwrap();
         let files = Arc::new(Files {
             assets: tmp.path().into(),

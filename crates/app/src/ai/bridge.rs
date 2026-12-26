@@ -62,6 +62,11 @@ impl Bridge {
         {
             let tx = self.sender.clone();
             std::thread::spawn(move || {
+                // macOS can inherit the nonblocking listener flag. A fragmented
+                // CLI request must wait for EOF on this worker, never on the UI.
+                if stream.set_nonblocking(false).is_err() {
+                    return;
+                }
                 let timeout = Some(Duration::from_secs(5));
                 let _ = stream.set_read_timeout(timeout);
                 let _ = stream.set_write_timeout(timeout);
@@ -114,7 +119,9 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         }
     }
     let body = match args {
-        ["propose" | "generate", "--stdin"] | ["tools", "run", "--stdin"] => {
+        ["image" | "video", _, "--stdin"]
+        | ["propose" | "generate", "--stdin"]
+        | ["tools", "run" | "place", "--stdin"] => {
             let mut data = String::new();
             std::io::stdin()
                 .take(LIMIT + 1)
@@ -122,7 +129,9 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
                 .map_err(|_| "Expected JSON on stdin")?;
             data
         }
-        ["propose" | "generate", json] | ["tools", "run", json] => json.to_string(),
+        ["image" | "video", _, json]
+        | ["propose" | "generate", json]
+        | ["tools", "run" | "place", json] => json.to_string(),
         _ => String::new(),
     };
     if body.len() > LIMIT as usize {
@@ -132,7 +141,8 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         folder: folder.canonicalize().map_err(|_| CLOSED)?,
         args: match args {
             [op @ ("generate" | "propose"), _] => vec![op.to_string()],
-            ["tools", "run", _] => vec!["tools".into(), "run".into()],
+            ["tools", op @ ("run" | "place"), _] => vec!["tools".into(), op.to_string()],
+            [tool @ ("image" | "video"), n, _] => vec![tool.to_string(), n.to_string()],
             _ => args.iter().map(|s| s.to_string()).collect(),
         },
         body,
@@ -196,6 +206,9 @@ impl Studio {
         true
     }
     fn ai_command(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+        if matches!(args, ["image" | "video" | "observe", _] | ["visual"]) {
+            return self.visual_command(args, body);
+        }
         let project = self.ai_project()?;
         let d = self.ai.data().ok_or("AI storage unavailable")?;
         match args {
@@ -213,12 +226,17 @@ impl Studio {
                         }));
                     }
                 }
-                Ok(json!({
+                let mut report=json!({
                     "available": items, "defaults": d.config.defaults,
                     "project_defaults": d.config.projects.get(&project),
                     "selection": "Honor explicit provider, voice and model. Otherwise prefer compatible project defaults, then account defaults, then available offers. Never substitute an explicit choice.",
                     "next": "studio ai describe TASK for inputs and submission. studio ai voices CONNECTION for exact voice IDs."
-                }))
+                });
+                if self.account.wallet.speech_enabled() && filter.is_none_or(|t|t==Task::Speech) {
+                    report["managed_speech"]=json!({"capability":Task::Speech,"source":"Emotion",
+                        "selection":"User only. Choose Emotion credits in Voiceover and confirm the quote in Studio. Never substitute a personal account or use a provider target."});
+                }
+                Ok(report)
             }
             ["usage"] => {
                 let mut counts = std::collections::BTreeMap::<&str, usize>::new();
@@ -465,15 +483,17 @@ mod tests {
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        serde_json::to_writer(
-            &mut client,
-            &Query {
-                folder,
-                args: vec!["list".into()],
-                body: String::new(),
-            },
-        )
+        use std::io::Write;
+        let query = serde_json::to_vec(&Query {
+            folder,
+            args: vec!["list".into()],
+            body: String::new(),
+        })
         .unwrap();
+        client.write_all(&query[..1]).unwrap();
+        assert!(b.receive().is_none());
+        std::thread::sleep(Duration::from_millis(30));
+        client.write_all(&query[1..]).unwrap();
         client.shutdown(std::net::Shutdown::Write).unwrap();
         let mut got = false;
         for _ in 0..100 {

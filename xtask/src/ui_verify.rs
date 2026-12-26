@@ -16,6 +16,233 @@ const CASES: &[(&str, &[&str])] = &[
     ("home", &["home"]),
     ("search", &["search"]),
     ("settings", &["settings"]),
+    ("generation-wallet", &["settings"]),
+    (
+        "generation-no-speech",
+        &["composer", "type:#voiceover", "key:Enter", "wait-save"],
+    ),
+    (
+        "generation-speech",
+        &[
+            "composer",
+            "type:#voiceover",
+            "key:Enter",
+            "speech-source",
+            "type:Read this sentence.",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-speech-tool",
+        &[
+            "composer",
+            "type:/tools voiceover",
+            "key:Enter",
+            "speech-source",
+            "type:Read this sentence.",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "generation-failed",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A silent city",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-recover",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A silent city",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-recover",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-reattach",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A quiet sky",
+            "gen-add",
+            "menu:timeline",
+            "scroll-generation",
+            "gen-scope-0",
+            "menu:1",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-recover",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-attach",
+            "gen-add",
+            "menu:timeline",
+            "scroll-generation",
+            "gen-scope-0",
+            "menu:1",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-quoted",
+        &[
+            "composer",
+            "type:Generate an image of a slot with a sign saying ‘Please insert here’.",
+            "wait-save",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "generation-mismatch",
+        &[
+            "composer",
+            "type:Generate a video of a street and add audio at 2 seconds",
+            "wait-save",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "generation-input",
+        &[
+            "composer",
+            "type:@current frame",
+            "key:Enter",
+            "time-generation-0",
+            "gen-scope-0",
+            "menu:1",
+            "gen-role-0",
+            "menu:0",
+        ],
+    ),
+    (
+        "generation-balance",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "gen-back",
+            "settings",
+            "wait-save",
+            "scroll-wallet",
+        ],
+    ),
+    (
+        "generation-retry",
+        &[
+            "composer",
+            "type:Generate an image only",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "retry-0",
+            "retry-anyway",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "generation-quote",
+        &[
+            "composer",
+            "type:/tools video gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "generation-wide",
+        &[
+            "composer",
+            "type:/tools video gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "generation-short",
+        &[
+            "composer",
+            "type:/tools video gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-manual",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-chat",
+        &[
+            "composer",
+            "type:Generate and insert at 12s",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "undo-turn",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
     ("typing", &["settings", "input", "type:voice"]),
     ("sign-in-offline", &["account", "forward", "forward"]),
     ("chat", &["start-#"]),
@@ -757,7 +984,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 extra += 0.5;
                 return None;
             }
-            Some(if *key == "scroll-sources" {
+            Some(if *key == "scroll-wallet" {
+                json!({"t":t,"type":"scroll","key":"settings-General","dy":-162,"dur":0.2})
+            } else if *key == "scroll-generation" {
+                json!({"t":t,"type":"scroll","key":"generation-scroll","dy":-600,"dur":0.2})
+            } else if *key == "scroll-sources" {
                 json!({"t":t,"type":"scroll","key":"dna-content-References","dy":-420,"dur":0.22})
             } else if *key == "scroll" {
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
@@ -814,6 +1045,22 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "video-tab"
             | "chat-reply"
             | "chat-retry"
+            | "generation-wallet"
+            | "generation-no-speech"
+            | "generation-speech"
+            | "generation-speech-tool"
+            | "generation-failed"
+            | "generation-recover"
+            | "generation-reattach"
+            | "generation-quoted"
+            | "generation-mismatch"
+            | "generation-balance"
+            | "generation-input"
+            | "generation-quote"
+            | "generation-short"
+            | "generation-manual"
+            | "generation-chat"
+            | "generation-retry"
     ) {
         (860, 560)
     } else if matches!(name, "narrow" | "scroll") {
@@ -833,10 +1080,39 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
-    if matches!(
+    let generation_chat = matches!(
         name,
-        "dna-agent" | "dna-proposal" | "brand-proposal" | "chat-copy" | "chat-reply" | "chat-retry"
-    ) {
+        "generation-chat" | "generation-retry" | "generation-quoted" | "generation-mismatch"
+    );
+    if name.starts_with("generation-") {
+        command.env(
+            "EMOTION_STUDIO_AI_FIXTURE",
+            match name {
+                "generation-chat" | "generation-mismatch" => "long",
+                "generation-reattach" => "asset_expired",
+                "generation-failed" => "failed",
+                "generation-recover" => "absent",
+                "generation-speech" | "generation-speech-tool" => "speech",
+                "generation-retry" => "lost",
+                "generation-short" => "short",
+                _ => "pro",
+            },
+        );
+        if !generation_chat {
+            command.arg("--realtime");
+        }
+    }
+    if generation_chat
+        || matches!(
+            name,
+            "dna-agent"
+                | "dna-proposal"
+                | "brand-proposal"
+                | "chat-copy"
+                | "chat-reply"
+                | "chat-retry"
+        )
+    {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -848,6 +1124,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
                     "chat-copy" | "chat-reply" | "chat-retry" => "tests/ui/chat-reply.sh",
+                    _ if generation_chat => "tests/ui/generation.sh",
                     _ => "tests/ui/dna-agent.sh",
                 },
                 &stub,
@@ -928,7 +1205,195 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             .iter()
             .any(|x| x["label"] == label && x["focused"] == true && x["text"] == text)
     };
+    if matches!(
+        name,
+        "generation-manual"
+            | "generation-failed"
+            | "generation-recover"
+            | "generation-reattach"
+            | "generation-speech"
+    ) {
+        rect("gen-again")?;
+        ensure!(find("gen-again").is_some_and(|n| n["label"] == "New request"));
+        ensure!(gone("gen-create") && !nodes.iter().any(|n| n["label"] == "Submitted"));
+    }
     match name {
+        "generation-no-speech" => {
+            rect("attachment-0")?;
+            ensure!(gone("speech-source"));
+        }
+        "generation-speech-tool" => {
+            rect("speech-voice")?;
+            ensure!(
+                find("gen-create").is_some_and(|n| n["label"] == "Generate for 320,000 credits")
+            );
+            ensure!(focused("Generation prompt", "Read this sentence."));
+        }
+        "generation-failed" => {
+            ensure!(nodes.iter().any(
+                |n| n["text"] == "Generation failed. 80,000 credits charged, 240,000 released."
+            ));
+            ensure!(gone("manual-media"));
+        }
+        "generation-input" => {
+            for (id, label) in [
+                ("gen-scope-0", "Preview"),
+                ("gen-role-0", "First frame"),
+                ("gen-preview-0", "Preview file"),
+                ("gen-back", "Back to chat"),
+            ] {
+                rect(id)?;
+                ensure!(
+                    find(id).is_some_and(|n| n["label"] == label),
+                    "Missing {label}"
+                );
+            }
+            ensure!(find("gen-sound-0").is_none());
+        }
+        "generation-balance" => {
+            let [_, top, _, h] = rect("settings-General")?;
+            let [_, y, _, height] = rect("wallet-history")?;
+            ensure!(
+                y >= top && y + height <= top + h,
+                "Ledger was clipped after scrolling"
+            );
+            rect("wallet-refresh")?;
+            ensure!(nodes.iter().any(|n| n["text"] == "0 credits available"));
+            for reason in ["Hold", "Settlement"] {
+                ensure!(
+                    nodes
+                        .iter()
+                        .any(|n| n["text"].as_str().is_some_and(|text| text.contains(reason))),
+                    "Missing {reason} after delivery"
+                );
+            }
+        }
+        "generation-wallet" => {
+            rect("wallet-refresh")?;
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "320,000 credits available")
+            );
+        }
+        "generation-wide" | "generation-quote" => {
+            let [_, y, _, height] = rect("gen-policy")?;
+            ensure!(y + height <= rect("gen-create")?[1]);
+            ensure!(
+                find("gen-create").is_some_and(|n| n["label"] == "Generate for 320,000 credits")
+            );
+            ensure!(focused("Generation prompt", "Waves in the evening"));
+        }
+        "generation-short" => {
+            let [_, top, _, h] = rect("generation-scroll")?;
+            let [_, y, _, height] = rect("gen-recharge")?;
+            ensure!(y >= top && y + height <= top + h + 0.1);
+            ensure!(
+                nodes.iter().any(|n| n["text"]
+                    == "Needs 320,000 credits. You have 200,000 and need 120,000 more.")
+            );
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["label"] == "Generation prompt"
+                        && n["text"] == "Waves in the evening")
+            );
+        }
+        "generation-manual"
+        | "generation-chat"
+        | "generation-retry"
+        | "generation-speech"
+        | "generation-recover"
+        | "generation-reattach"
+        | "generation-quoted"
+        | "generation-mismatch" => {
+            let file = fs::read_dir(home.path().join("projects"))?
+                .flatten()
+                .map(|entry| entry.path().join("project.json"))
+                .find(|file| file.is_file())
+                .context("Missing Demo project")?;
+            let project: Value = serde_json::from_slice(&fs::read(file)?)?;
+            let assets = project["assets"]
+                .as_array()
+                .context("Missing generated media")?;
+            ensure!(
+                assets.len() == 1 && project["duration"] == 300,
+                "Expected one asset and original duration"
+            );
+            if !generation_chat {
+                if name == "generation-speech" {
+                    ensure!(
+                        assets[0]["file"]
+                            .as_str()
+                            .is_some_and(|s| s.ends_with(".wav"))
+                    );
+                }
+                rect("manual-media")?;
+                rect("gen-again")?;
+                ensure!(
+                    nodes.iter().any(
+                        |n| n["text"] == "Saved to Media. 320,000 credits charged, 0 released."
+                    )
+                );
+            } else {
+                let read = |file: &str| -> Result<Value> {
+                    Ok(serde_json::from_slice(
+                        &fs::read(home.path().join(file))
+                            .with_context(|| format!("Missing {file}"))?,
+                    )?)
+                };
+                let original = read("original")?;
+                let replay = read("replay")?;
+                let imported = read("imported")?;
+                let result = read("result")?;
+                ensure!(result["outputs"][0]["media"] == assets[0]["id"]);
+                ensure!(
+                    original["clips"] == imported["clips"] && project == imported,
+                    "Undo did not keep generated media"
+                );
+                ensure!(replay["operation"] == result["operation"]);
+                if name != "generation-chat" {
+                    if name == "generation-retry" {
+                        ensure!(read("first")?["operation"] == replay["operation"]);
+                    }
+                    if name == "generation-mismatch" {
+                        ensure!(
+                            assets[0]["file"]
+                                .as_str()
+                                .is_some_and(|s| s.ends_with(".mp4"))
+                        );
+                    }
+                    ensure!(
+                        read("denied")? == imported,
+                        "Generation-only request modified the timeline"
+                    );
+                } else {
+                    ensure!(
+                        assets[0]["file"]
+                            .as_str()
+                            .is_some_and(|s| s.ends_with(".mp4"))
+                    );
+                    ensure!(
+                        start.elapsed() >= Duration::from_secs(16),
+                        "Long video finished before the bridge timeout"
+                    );
+                    ensure!(
+                        fs::read_to_string(home.path().join("write-failure"))?
+                            .contains("Could not save the edit")
+                    );
+                    let inserted = read("inserted")?;
+                    let clips = inserted["clips"].as_array().context("No inserted clip")?;
+                    ensure!(
+                        clips.len() == original["clips"].as_array().context("No clips")?.len() + 1
+                    );
+                    ensure!(clips.iter().any(|c| {
+                        c["start"] == 360
+                            && c.to_string()
+                                .contains(assets[0]["id"].as_str().unwrap_or("missing"))
+                    }));
+                }
+            }
+        }
         "desktop" | "narrow" => {
             for row in [["Chat", "preview", "Media"], ["agent", "model", "send"]] {
                 let mut end = 0.;
@@ -949,7 +1414,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         }
         "scroll" => {
             let [_, top, _, height] = rect("chat-options")?;
-            let [_, y, _, h] = rect("suggestion-9")?;
+            let [_, y, _, h] = rect("suggestion-11")?;
             ensure!(
                 y >= top && y + h <= top + height + 0.1,
                 "last ability clipped after scroll"

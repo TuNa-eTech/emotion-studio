@@ -447,7 +447,7 @@ fn peaks(asset: &Asset, files: &Files) -> Vec<u8> {
     peaks
 }
 
-fn import(
+pub(crate) fn import(
     library: &Library,
     project: &str,
     fps: u32,
@@ -581,6 +581,7 @@ mod tests {
 
     /// A project in a folder of its own, and a video of `seconds` beside it.
     fn library(name: &str, seconds: u32) -> (PathBuf, Library, String, PathBuf) {
+        let _encoder = crate::test_encoder();
         let folder = std::env::temp_dir().join(format!("emotion-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let library = Library::open(folder.join("library")).unwrap();

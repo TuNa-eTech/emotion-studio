@@ -288,12 +288,20 @@ impl Library {
         let folder = self.folder(id).join(ASSETS);
         fs::create_dir_all(&folder).map_err(at(&folder))?;
         let path = folder.join(file);
+        if folder.is_symlink() || path.is_symlink() {
+            return Err(at(&path)(io::ErrorKind::InvalidInput.into()));
+        }
         if !path.exists() {
-            let part = folder.join(format!(".{file}.part"));
-            let copied = fs::copy(source, &part).and_then(|_| fs::rename(&part, &path));
-            if let Err(error) = copied {
-                let _ = fs::remove_file(&part);
-                return Err(at(source)(error));
+            // A background download and a normal import can finish together.
+            // Keep their writes independent, even in a project with stale part files.
+            let mut part = tempfile::NamedTempFile::new_in(&folder).map_err(at(&folder))?;
+            let mut input = fs::File::open(source).map_err(at(source))?;
+            io::copy(&mut input, &mut part).map_err(at(&path))?;
+            part.as_file().sync_all().map_err(at(&path))?;
+            if let Err(error) = part.persist_noclobber(&path)
+                && (error.error.kind() != io::ErrorKind::AlreadyExists || path.is_symlink())
+            {
+                return Err(at(&path)(error.error));
             }
         }
         Ok(())
@@ -326,7 +334,7 @@ fn at(path: &Path) -> impl Fn(io::Error) -> Error {
 }
 
 /// Tells files apart by what is in them.
-fn fingerprint(path: &Path) -> io::Result<String> {
+pub fn fingerprint(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut part = vec![0; 1 << 20];
@@ -474,6 +482,26 @@ mod tests {
         assert_eq!(fs::read_to_string(media).unwrap(), "video");
         assert_eq!(library.load(&copy).unwrap().title, "Demo 2");
         assert_eq!(library.load(&id).unwrap().title, "Demo");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn imports_ignore_stale_part_links_and_refuse_redirected_destinations() {
+        let (dir, library) = library();
+        let id = library.create(&Project::new("Media")).unwrap();
+        let source = dir.path().join("frame.png");
+        fs::write(&source, "content").unwrap();
+        let file = format!("{}.png", fingerprint(&source).unwrap());
+        let assets = library.files(&id).assets;
+        fs::create_dir_all(&assets).unwrap();
+        let other = dir.path().join("unrelated");
+        fs::write(&other, "unchanged").unwrap();
+        std::os::unix::fs::symlink(&other, assets.join(format!(".{file}.part"))).unwrap();
+        library.import(&id, &source).unwrap();
+        fs::remove_file(assets.join(&file)).unwrap();
+        std::os::unix::fs::symlink(&other, assets.join(&file)).unwrap();
+        assert!(library.import(&id, &source).is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "unchanged");
     }
 
     #[test]

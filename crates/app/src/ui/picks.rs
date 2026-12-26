@@ -178,7 +178,9 @@ pub fn time_card(
     index: Option<usize>,
     k: &Kit,
 ) -> El {
-    let status = t.status(s.history.project());
+    let status = t
+        .status(s.history.project())
+        .or_else(|| (index.is_some() && !t.check_input(s.history.project())).then_some("Changed"));
     let label = match status {
         Some(reason) => format!("{reason} · {}", t.label),
         None => t.label.clone(),
@@ -210,7 +212,19 @@ pub fn time_card(
         .center_y()
         .child(jump);
     if let Some(i) = index {
-        card = card.key(format!("time-card-{i}"));
+        card = card.key(format!("time-card-{i}")).child(
+            IconButton::new(&icons::SPARKLE)
+                .variant(IconButtonVariant::Ghost)
+                .side(24.)
+                .help("Choose source, Preview and sound for generation")
+                .on_press(move |s: &mut Studio| {
+                    s.ai.managed.reviewing = Some(i);
+                    s.ai.managed.error = None;
+                })
+                .build(k)
+                .key(format!("time-generation-{i}")),
+        );
+
         if status == Some("Changed") {
             card = card.child(
                 IconButton::new(&icons::HISTORY)

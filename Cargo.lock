@@ -755,6 +755,7 @@ dependencies = [
  "tracing-subscriber",
  "unicode-normalization",
  "ureq",
+ "uuid",
  "zeroize",
 ]
 

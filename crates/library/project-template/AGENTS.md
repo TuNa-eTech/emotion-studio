@@ -21,6 +21,7 @@ For a cover, a thumbnail or the title and description of a post, use [social-pos
 | Read a marked frame | `studio annotation ID` returns the marked image path for the exact 32-character hex ID. Compare with a current still. Never copy marks or pins unless requested. |
 | Look at the cover | `studio cover` draws `cover` from `project.json` and prints the path of the PNG. |
 | Edit beyond available tools | Read `studio schema` first. Make minimal edits to `project.json` only. Preserve IDs, groups, formatting and asset metadata. Never change version, fps, folders or assets. Explain unsupported effects. |
+| Create or edit images and videos, or extend a video | Use Emotion Image Gen or Emotion Video Gen via `studio ai visual`. Follow the generation workflow below. |
 | Generate or process audio with ElevenLabs or Gemini | Use the audio workflow below. Never read credentials, contact providers directly or write media files. |
 
 Use local music to lower background volume, gain to change a clip's volume, and clean to reduce noise. Use provider audio to create new music or sounds. For a multi-step edit, inspect before writing and verify the changed state before dependent work.
@@ -31,6 +32,13 @@ For example, `studio tools run '{"steps":[{"id":"split"}]}'` uses the selected c
 - `applied` already changed the project. Re-read before further edits. Never repeat the operation.
 - `awaiting_review` requires approval in Chat. Report what is pending and wait.
 - On errors, check the current state and correct the cause. Never retry an uncertain submission.
+
+# Emotion generation
+
+1. Only for a generation request, inspect `studio ai visual`. Use only that request’s numbered pins and compatible options. Preserve source, Preview and sound choices. Never choose providers, model IDs, cost, credentials or retries.
+2. Run `studio ai image REQUEST JSON` or `studio ai video REQUEST JSON` once with the one-based request number. For example, `studio ai video 1 '{"capability":"video.generate.v1","prompt":"Waves","durationMs":5000}'`. This spends Emotion credits automatically. Omit unrequested quality.
+3. Poll `studio ai observe OPERATION` for that operation, with pauses. On error, insufficient credits or review, report the status and stop. Never resubmit. Results save to Media automatically. Read the document again.
+4. Leave the timeline alone unless the person explicitly asked to insert, replace or append. Only then use `studio tools place '{"operation":"OPERATION","media":"MEDIA_ID","action":"insert","frame":360}'` once. For `replace` or `append` give the selected source `clip` instead of `frame`. Respect stale pins, locks and baked Preview layers. Never add a full extension after its source again.
 
 # Provider audio
 

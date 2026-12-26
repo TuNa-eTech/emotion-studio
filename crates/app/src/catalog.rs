@@ -328,6 +328,7 @@ mod playback_tests {
     // imported footage and compare the middle of every variant against its source preview.
     #[test]
     fn catalog_matches_decoded_export() {
+        let _encoder = crate::test_encoder();
         let tmp = tempfile::tempdir().unwrap();
         let files = Arc::new(Files {
             assets: tmp.path().into(),

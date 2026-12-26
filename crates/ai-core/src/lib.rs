@@ -1,5 +1,6 @@
 //! Serializable contracts shared by desktop, CLI, adapters and the queue. No secrets.
 use serde::{Deserialize, Serialize};
+pub mod visual;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 

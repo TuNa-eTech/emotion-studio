@@ -65,6 +65,8 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
         let modal = !picking
             && ((s.chat.local.review.is_some() && !s.chat.local.background)
                 || s.chat.local.outgoing.is_some()
+                || s.ai.managed.form.is_some()
+                || s.ai.managed.reviewing.is_some()
                 || s.dna_editor.reviewing
                 || s.chat.local.workflows
                 || s.chat.local.help);
@@ -277,6 +279,20 @@ fn you(s: &Studio, index: usize, message: &Message, width: f32, k: &Kit) -> El {
             .items_start()
             .gap(6.0)
             .children(picks::sent(s, request, inner, k))
+            .children(
+                request
+                    .generation
+                    .as_ref()
+                    .and_then(|key| s.ai.managed.row(key))
+                    .map(|r| {
+                        super::chat_tools::generation::status(
+                            s,
+                            r,
+                            &format!("gen-{index}-{number}"),
+                            k,
+                        )
+                    }),
+            )
             .child(
                 text(words)
                     .wrap()
@@ -511,7 +527,7 @@ fn bill_again(asked: usize, k: &Kit) -> El {
         .border(1.0, k.c.border_base)
         .child(
             small(
-                "This turn may already have created paid audio. Retrying can charge your account again.",
+                "This turn may already have started a paid job. Emotion checks the original job. Personal services may charge again.",
                 k,
             )
             .wrap()
