@@ -1,0 +1,420 @@
+//! One authenticated origin and app. No caller supplies an absolute request URL.
+//! The token lives here for this signed-in session only, never in a workflow.
+use super::{Saved, Server, Token, UNEXPECTED, UNREACHABLE};
+use emotion_ai_core::{Answer, digest};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const PREFIX: &str = "/v1/me/apps/emotion-studio";
+pub const SIGN_IN: &str = "Sign in again with the same Emotion account to continue.";
+pub const LEGACY: &str =
+    "Emotion generation isn’t available on this server. Personal tools are still available.";
+const INVALID: &str = "Couldn’t verify the result. Check its status again.";
+const MAX_RESULT: u64 = 512 * 1024 * 1024;
+
+pub fn key() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+pub fn checked(id: &str) -> Answer<&str> {
+    if uuid::Uuid::parse_str(id).is_ok() && id.len() == 36 {
+        Ok(id)
+    } else {
+        Err(UNEXPECTED.into())
+    }
+}
+
+pub fn credits(n: u64) -> String {
+    let s = n.to_string();
+    let mut out = String::new();
+    for (i, c) in s.chars().enumerate() {
+        if i > 0 && (s.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub fn problem(status: u16, body: &[u8]) -> String {
+    let parsed = serde_json::from_slice::<Value>(body).unwrap_or_default();
+    let e = &parsed["error"];
+    let amount = |field: &str| e[field].as_u64().map(credits).unwrap_or_else(|| "—".into());
+    match (status, e["code"].as_str().unwrap_or_default()) {
+        (401, _) => SIGN_IN.into(),
+        (403, "trial_disabled") => {
+            "Trial is unavailable. Upgrade to Pro or use personal tools.".into()
+        }
+        (403, "plan_required") => "Upgrade to Pro to use Emotion generation.".into(),
+        (402, _) => format!(
+            "Needs {} credits. You have {} and need {} more.",
+            amount("requiredCredits"),
+            amount("availableCredits"),
+            amount("shortfallCredits")
+        ),
+        (429, "trial_quota_exhausted") => format!(
+            "Trial {} limit reached. {} used, {} held, {} allowed. {}",
+            match e["kind"].as_str() {
+                Some("video") => "video",
+                Some("image") => "image",
+                _ => "audio",
+            },
+            amount("used"),
+            amount("held"),
+            amount("limit"),
+            e["resetsAt"]
+                .as_str()
+                .and_then(|s| s.get(..10))
+                .map_or(String::new(), |s| format!("Resets {s}."))
+        ),
+        (429, _) => "Too many requests. Check the status later.".into(),
+        (409, "quote_expired") => "Quote expired. Refresh the price before creating.".into(),
+        (409, "request_key_conflict") => {
+            "This request has different inputs. Check the original job.".into()
+        }
+        (422, "invalid_asset") => "A reference changed or expired. Attach it again.".into(),
+        (422, _) => "These options aren’t supported. Check quality and references.".into(),
+        (404, _) => LEGACY.into(),
+        (503, _) => "Generation paused. Existing results can still be checked.".into(),
+        _ => UNEXPECTED.into(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Me {
+    id: String,
+    email: String,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Upload {
+    id: String,
+    part_size: usize,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Uploaded {
+    asset_id: String,
+    mime_type: String,
+    size_bytes: u64,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub quote_id: String,
+    pub required_credits: u64,
+    pub available_credits: u64,
+    pub refund_percent: u8,
+    pub quality: String,
+    pub expires_at: String,
+    #[serde(default)]
+    pub preflight: bool,
+}
+impl Quote {
+    pub fn same_terms(&self, q: &Self) -> bool {
+        self.required_credits == q.required_credits
+            && self.quality == q.quality
+            && self.refund_percent == q.refund_percent
+    }
+}
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Output {
+    pub index: usize,
+    pub mime_type: String,
+    pub result_url: String,
+    pub kind: String,
+    pub extension_mode: Option<String>,
+    pub source_duration_ms: Option<u32>,
+    pub size_bytes: Option<u64>,
+    pub sha256: Option<String>,
+}
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Job {
+    pub id: String,
+    pub capability: String,
+    pub status: String,
+    pub held_credits: u64,
+    pub charged_credits: Option<u64>,
+    pub result_url: Option<String>,
+    #[serde(default)]
+    pub outputs: Vec<Output>,
+}
+
+pub struct Session {
+    server: Server,
+    token: Token,
+    pub scope: String,
+    active: AtomicBool,
+    #[cfg(any(test, debug_assertions))]
+    pub(super) sandbox: Option<tempfile::TempDir>,
+    #[cfg(debug_assertions)]
+    pub(super) simulator: Option<std::sync::Arc<std::sync::Mutex<super::simulator::Log>>>,
+}
+impl Session {
+    pub fn connect(email: &str) -> Answer<Arc<Self>> {
+        let server = Server::chosen();
+        let saved = Saved::read(&server).ok_or(SIGN_IN)?;
+        Self::verify(server, Token::new(saved.token), email)
+    }
+    pub(super) fn verify(server: Server, token: Token, email: &str) -> Answer<Arc<Self>> {
+        let user: Me = decode(
+            server
+                .agent
+                .get(format!("{}/v1/me", server.origin))
+                .header("Authorization", format!("Bearer {}", token.as_str()))
+                .call(),
+        )?;
+        if user.id.is_empty() || (!email.is_empty() && user.email != email) {
+            return Err(SIGN_IN.into());
+        }
+        let scope = digest(format!("{}{PREFIX}\n{}", server.origin, user.id).as_bytes());
+        Ok(Arc::new(Self {
+            server,
+            token,
+            scope,
+            active: AtomicBool::new(true),
+            #[cfg(any(test, debug_assertions))]
+            sandbox: None,
+            #[cfg(debug_assertions)]
+            simulator: None,
+        }))
+    }
+    pub fn cancel(&self) {
+        self.active.store(false, Ordering::Release);
+    }
+    fn auth(&self) -> Answer<Token> {
+        if !self.active.load(Ordering::Acquire) {
+            return Err(SIGN_IN.into());
+        }
+        Ok(Token::new(format!("Bearer {}", self.token.as_str())))
+    }
+    fn url(&self, route: &str) -> String {
+        format!("{}{PREFIX}/{route}", self.server.origin)
+    }
+    pub(super) fn get<T: DeserializeOwned>(&self, route: &str) -> Answer<T> {
+        decode(
+            self.server
+                .agent
+                .get(self.url(route))
+                .header("Authorization", self.auth()?.as_str())
+                .call(),
+        )
+    }
+    pub(super) fn post<T: DeserializeOwned>(&self, route: &str, data: &Value) -> Answer<T> {
+        decode(
+            self.server
+                .agent
+                .post(self.url(route))
+                .header("Authorization", self.auth()?.as_str())
+                .send_json(data),
+        )
+    }
+    pub fn quote(&self, body: &Value) -> Answer<Quote> {
+        let quote: Quote = self.post("ai/quotes", body)?;
+        checked(&quote.quote_id)?;
+        if quote.required_credits == 0
+            || quote.refund_percent > 100
+            || quote.quality.is_empty()
+            || quote.preflight != (body["preflight"] == true)
+        {
+            return Err(UNEXPECTED.into());
+        }
+        if quote.required_credits > quote.available_credits {
+            return Err(format!(
+                "Needs {} credits. You have {} and need {} more.",
+                credits(quote.required_credits),
+                credits(quote.available_credits),
+                credits(quote.required_credits - quote.available_credits)
+            ));
+        }
+        Ok(quote)
+    }
+    pub fn submit(&self, body: &Value) -> Result<Job, (bool, String)> {
+        self.submit_once("ai/jobs", body)
+    }
+    /// True on ambiguous failure. Keep the key and only query the original intent.
+    pub(super) fn submit_once<T: DeserializeOwned>(
+        &self,
+        route: &str,
+        body: &Value,
+    ) -> Result<T, (bool, String)> {
+        let auth = self.auth().map_err(|e| (false, e))?;
+        let reply = self
+            .server
+            .agent
+            .post(self.url(route))
+            .header("Authorization", auth.as_str())
+            .send_json(body);
+        let refused = reply.as_ref().is_ok_and(|r| {
+            matches!(
+                r.status().as_u16(),
+                400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 429
+            )
+        });
+        decode(reply).map_err(|e| (!refused, e))
+    }
+    pub fn lookup(&self, request_key: &str, job: Option<&str>) -> Answer<Job> {
+        let route = if let Some(id) = job {
+            format!("ai/jobs/{}", checked(id)?)
+        } else {
+            format!("ai/jobs?requestKey={}", checked(request_key)?)
+        };
+        self.get(&route).map_err(|e| {
+            if e == LEGACY {
+                "Job not found yet. Check again without creating another job.".into()
+            } else {
+                e
+            }
+        })
+    }
+    pub fn upload(&self, path: &Path, mime: &str, size: u64) -> Answer<String> {
+        let mut file = std::fs::File::open(path).map_err(|_| INVALID)?;
+        let file_name = match mime {
+            "image/png" => "frame.png",
+            "image/jpeg" => "frame.jpg",
+            "video/mp4" => "clip.mp4",
+            _ => return Err(INVALID.into()),
+        };
+        let start: Upload = self.post(
+            "ai/uploads",
+            &json!({"fileName":file_name,"mimeType":mime,"sizeBytes":size}),
+        )?;
+        let route = format!("ai/uploads/{}", checked(&start.id)?);
+        let send = || -> Answer<String> {
+            if !(1..=64 * 1024 * 1024).contains(&start.part_size) {
+                return Err(UNEXPECTED.into());
+            }
+            let mut remaining = size as usize;
+            let mut part = 1;
+            while remaining > 0 {
+                let mut buf = vec![0; remaining.min(start.part_size)];
+                file.read_exact(&mut buf).map_err(|_| INVALID)?;
+                let _: Value = decode(
+                    self.server
+                        .agent
+                        .put(self.url(&format!("{route}/parts/{part}")))
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Authorization", self.auth()?.as_str())
+                        .send(&buf[..]),
+                )?;
+                remaining -= buf.len();
+                part += 1;
+            }
+            let asset: Uploaded = self.post(&format!("{route}/complete"), &json!({}))?;
+            if asset.mime_type != mime || asset.size_bytes != size {
+                return Err(INVALID.into());
+            }
+            checked(&asset.asset_id)?;
+            Ok(asset.asset_id)
+        };
+        let mut send = send;
+        let answer = send();
+        if answer.is_err()
+            && let Ok(auth) = self.auth()
+        {
+            let _ = self
+                .server
+                .agent
+                .delete(self.url(&route))
+                .header("Authorization", auth.as_str())
+                .call();
+        }
+        answer
+    }
+
+    pub fn verify_result(&self, job: &str, index: usize, url: &str) -> Answer<String> {
+        let base = self.url(&format!("ai/jobs/{}/result", checked(job)?));
+        let indexed = format!("{base}?index={index}");
+        if url != indexed && !(index == 0 && url == base) {
+            return Err(INVALID.into());
+        }
+        Ok(indexed)
+    }
+    pub fn download(&self, job: &str, output: &Output, path: &Path) -> Answer<()> {
+        use sha2::{Digest, Sha256};
+        let indexed = self.verify_result(job, output.index, &output.result_url)?;
+        let mut response = self
+            .server
+            .agent
+            .get(indexed)
+            .header("Authorization", self.auth()?.as_str())
+            .config()
+            .timeout_global(Some(std::time::Duration::from_secs(180)))
+            .build()
+            .call()
+            .map_err(|_| UNREACHABLE)?;
+        if response.status().as_u16() == 401 {
+            return Err(SIGN_IN.into());
+        }
+        if response.status().as_u16() != 200
+            || response
+                .headers()
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.split(';').next())
+                != Some(output.mime_type.as_str())
+        {
+            return Err(INVALID.into());
+        }
+        let expected = response
+            .headers()
+            .get("content-length")
+            .and_then(|h| h.to_str().ok()?.parse::<u64>().ok());
+        let space = "Couldn’t save the download. Check available disk space.";
+        let mut staged =
+            tempfile::NamedTempFile::new_in(path.parent().ok_or(INVALID)?).map_err(|_| space)?;
+        let mut input = response.body_mut().as_reader();
+        let mut hash = Sha256::new();
+        let mut total = 0u64;
+        let mut buf = vec![0; 65536];
+        loop {
+            let n = input.read(&mut buf).map_err(|_| INVALID)?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > MAX_RESULT {
+                return Err(INVALID.into());
+            }
+            hash.update(&buf[..n]);
+            staged.write_all(&buf[..n]).map_err(|_| space)?;
+        }
+        if total == 0
+            || expected.is_some_and(|n| n != total)
+            || output.size_bytes.is_some_and(|n| n != total)
+            || output
+                .sha256
+                .as_ref()
+                .is_some_and(|s| s != &format!("{:x}", hash.finalize()))
+        {
+            return Err(INVALID.into());
+        }
+        staged.as_file().sync_all().map_err(|_| space)?;
+        staged.persist_noclobber(path).map_err(|_| space)?;
+        Ok(())
+    }
+}
+
+fn decode<T: DeserializeOwned>(reply: super::Reply) -> Answer<T> {
+    let mut reply = reply.map_err(|_| UNREACHABLE)?;
+    let status = reply.status().as_u16();
+    let data = reply
+        .body_mut()
+        .with_config()
+        .limit(2 * 1024 * 1024)
+        .read_to_vec()
+        .map_err(|_| UNEXPECTED)?;
+    if !(200..300).contains(&status) {
+        return Err(problem(status, &data));
+    }
+    serde_json::from_slice(&data).map_err(|_| UNEXPECTED.into())
+}

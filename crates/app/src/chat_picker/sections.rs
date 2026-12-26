@@ -183,6 +183,15 @@ impl Studio {
             )
         };
         if query.is_empty() {
+            if self.chat.local.add_open {
+                add(
+                    Media,
+                    "Tools",
+                    "Manual editing and generation",
+                    "",
+                    Action::Command("tools"),
+                );
+            }
             add(
                 Media,
                 "Upload files",

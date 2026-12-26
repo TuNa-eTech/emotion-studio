@@ -1,0 +1,11 @@
+{
+  "request": { "capability": "image.generate.v1", "input": { "prompt": "Một điểm sáng", "count": 1 } },
+  "requestKey": "00000000-0000-4000-a000-000000000221",
+  "mimeType": "image/png",
+  "data": [{ "b64_json": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" }],
+  "video": [
+    { "id": "video_fixture", "model": "sora-2", "status": "queued" },
+    { "id": "video_fixture", "model": "sora-2", "status": "in_progress" },
+    { "id": "video_fixture", "model": "sora-2", "status": "completed" }
+  ]
+}

@@ -50,6 +50,8 @@ impl Kind {
 /// A clip the person points at.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pick {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
     pub clip: String,
     /// Its name then. The clip can be gone later.
     pub label: String,
@@ -65,6 +67,9 @@ pub struct Pick {
 impl Pick {
     pub fn new(clip: &Clip, rect: Option<[f32; 4]>, at: Option<[f32; 2]>) -> Self {
         Self {
+            revision: Some(emotion_ai_core::digest(
+                &serde_json::to_vec(clip).unwrap_or_default(),
+            )),
             clip: clip.id.clone(),
             label: clip.label.clone(),
             kind: Kind::of(&clip.content),
@@ -252,6 +257,9 @@ impl Attachment {
 /// One thing that is asked for.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Request {
+    /// Opaque link retained on retry. Never pass it in the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generation: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<Attachment>,
     pub words: String,
@@ -361,7 +369,11 @@ impl From<Saved> for Message {
 impl From<Message> for Saved {
     fn from(Message(mut requests): Message) -> Self {
         match requests.as_mut_slice() {
-            [one] if one.picks.is_empty() && one.attachments.is_empty() => {
+            [one]
+                if one.generation.is_none()
+                    && one.picks.is_empty()
+                    && one.attachments.is_empty() =>
+            {
                 Self::Words(std::mem::take(&mut one.words))
             }
             _ => Self::Requests(requests),
@@ -372,6 +384,7 @@ impl From<Message> for Saved {
 impl From<String> for Message {
     fn from(words: String) -> Self {
         Self(vec![Request {
+            generation: None,
             attachments: Vec::new(),
             words,
             picks: Vec::new(),
@@ -536,6 +549,7 @@ mod tests {
 
     fn request(words: &str, picks: Vec<Pick>) -> Request {
         Request {
+            generation: None,
             attachments: Vec::new(),
             words: words.into(),
             picks,

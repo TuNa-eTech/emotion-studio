@@ -362,6 +362,7 @@ impl Studio {
         redraw |= self.poll_chat();
         redraw |= self.poll_ai(tx);
         redraw |= self.poll_account(now, tx);
+        redraw |= self.poll_managed(now, tx);
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
             tx.wake_after(Duration::from_secs(1));

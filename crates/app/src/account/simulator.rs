@@ -1,0 +1,882 @@
+//! Loopback only. Exercises the real JSON reader and HTTP methods without
+//! a saved sign-in, provider, checkout, external network or customer file.
+use super::{Server, Token, cloud::Session};
+use base64::Engine;
+use serde_json::{Value, json};
+use std::{
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+const IMAGE: &str = "00000000-0000-4000-a000-000000000020";
+const CHECKOUT: &str = "00000000-0000-4000-a000-000000000030";
+const APP: &str = "/v1/me/apps/emotion-studio";
+fn fixture() -> Value {
+    serde_json::from_str(include_str!("studio.json")).unwrap()
+}
+fn png() -> Vec<u8> {
+    let x: Value = serde_json::from_str(include_str!("media.json")).unwrap();
+    base64::engine::general_purpose::STANDARD
+        .decode(x["data"][0]["b64_json"].as_str().unwrap())
+        .unwrap()
+}
+
+#[derive(Default)]
+pub(super) struct Log {
+    video: Vec<u8>,
+    submissions: Vec<Value>,
+    quotes: Vec<Value>,
+    uploads: Vec<u8>,
+    gets: usize,
+    downloads: usize,
+    checks: usize,
+    checkout: Vec<Value>,
+    lookups: Vec<String>,
+    capability: String,
+}
+struct Mock {
+    origin: String,
+    log: Arc<Mutex<Log>>,
+}
+impl Mock {
+    fn start(mode: &'static str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let log = Arc::new(Mutex::new(Log::default()));
+        let mock = Self {
+            origin: origin.clone(),
+            log: log.clone(),
+        };
+        listener.set_nonblocking(true).unwrap();
+        std::thread::spawn(move || {
+            while Arc::strong_count(&log) > 1 {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    stream.set_nonblocking(false).unwrap();
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+                    if let Ok((method, route, body)) = read(&stream) {
+                        let mut seen = log.lock().unwrap();
+                        let response = answer(&origin, mode, &method, &route, &body, &mut seen);
+                        if let Some((status, mime, bytes)) = response {
+                            let _ = write!(
+                                stream,
+                                "HTTP/1.1 {status} Reply\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                bytes.len()
+                            );
+                            let _ = stream.write_all(&bytes);
+                        }
+                    }
+                } else {
+                    std::thread::sleep(Duration::from_millis(3));
+                }
+            }
+        });
+        mock
+    }
+    fn session(&self) -> Arc<Session> {
+        let mut s = Session::verify(
+            Server::new(&self.origin),
+            Token::new(String::new()),
+            "editor@example.invalid",
+        )
+        .unwrap();
+        Arc::get_mut(&mut s).unwrap().sandbox = Some(tempfile::tempdir().unwrap());
+        s
+    }
+}
+type Response = (u16, &'static str, Vec<u8>);
+fn answer(
+    origin: &str,
+    mode: &str,
+    method: &str,
+    path: &str,
+    body: &[u8],
+    seen: &mut Log,
+) -> Option<Response> {
+    let data = serde_json::from_slice::<Value>(body).unwrap_or_default();
+    let fx = fixture();
+    let json =
+        |code, body: Value| Some((code, "application/json", serde_json::to_vec(&body).unwrap()));
+    if path == "/v1/me" {
+        return json(
+            200,
+            json!({"id":if mode=="switch"{"other"}else{"editor"},"email":"editor@example.invalid"}),
+        );
+    }
+    let route = path.strip_prefix(APP)?;
+    if mode == "legacy" && route.starts_with("/ai/") {
+        return json(404, json!({}));
+    }
+    let mut job = fx["job"].clone();
+    let held = !seen.submissions.is_empty();
+    let settled = held
+        && seen.gets > 0
+        && mode != "review"
+        && (!matches!(mode, "slow" | "video") || seen.gets >= 20);
+    let release = if settled && mode == "failed" {
+        240000
+    } else {
+        0
+    };
+    let balance = if held {
+        release
+    } else if mode == "short" {
+        200000
+    } else {
+        320000
+    };
+    match (method, route) {
+        ("GET", "/ai/access") => {
+            let mut access = fx["access"].clone();
+            if mode != "short" {
+                access["availableCredits"] = 320000.into();
+                access["periodCredits"] = 240000.into();
+            }
+            if held {
+                access["availableCredits"] = balance.into();
+                access["periodCredits"] = release.into();
+                access["topUpCredits"] = 0.into();
+                access["heldCredits"] = if settled { 0 } else { 320000 }.into();
+            }
+            if mode == "free" {
+                access["plan"] = "free".into();
+                access["enabled"] = false.into();
+            }
+            if mode == "trial" {
+                access["plan"] = "trial".into();
+                access["quotas"] = json!([{"kind":"video","used":1,"held":0,"limit":1,"resetsAt":"2027-02-01T00:00:00Z"}]);
+            }
+            json(200, access)
+        }
+        ("GET", "/ai/catalog") => {
+            let item = |name: &str, video: bool| {
+                let roles = match name {
+                    "image.generate.v1" => vec!["reference"],
+                    "image.edit.v1" => vec!["reference", "source"],
+                    "video.generate.v1" => vec!["first", "last", "reference", "video_reference"],
+                    _ => vec!["source", "reference", "video_reference"],
+                };
+                json!({"capability":name,"quality":"High","isDefault":true,"aspectRatios":["16:9","9:16"],
+                    "resolutions":["720p","1080p"],"durationsMs":if video{vec![5000,10000]}else{vec![]},
+                    "maxReferences":4,"roles":roles,"maxCount":4,"allowAudio":video})
+            };
+            json(
+                200,
+                json!({"items":[item("video.generate.v1",true),item("video.edit.v1",true),item("video.extend.v1",true),item("image.generate.v1",false),item("image.edit.v1",false)]}),
+            )
+        }
+        ("GET", "/billing/offers") => json(
+            200,
+            json!({"enabled":false,"proPriceCents":999,"proCredits":2800000,"minTopUpUsd":5,"creditsPerUsd":200000}),
+        ),
+        ("GET", "/credits") => json(200, json!({"balance":balance})),
+        ("GET", "/credits/entries?limit=20") => {
+            let mut entries = vec![
+                json!({"id":IMAGE,"kind":"grant","source":"pro","amount":if mode=="short"{200000}else{320000},"createdAt":"2026-12-26T00:00:00Z","extra":1}),
+            ];
+            if held {
+                entries.insert(0,json!({"id":CHECKOUT,"jobId":IMAGE,"kind":"hold","amount":-320000,"createdAt":"2026-12-26T00:00:01Z"}));
+            }
+            if settled {
+                entries.insert(0,json!({"id":"00000000-0000-4000-a000-000000000040","jobId":IMAGE,"kind":"settle","amount":release,"createdAt":"2026-12-26T00:00:02Z"}));
+            }
+            json(200, entries.into())
+        }
+        ("POST", "/billing/checkouts") => {
+            seen.checkout.push(data);
+            if mode == "declined" {
+                return json(403, fx["errors"][0].clone());
+            }
+            if mode == "missing_checkout" && seen.checkout.len() == 1 {
+                return None;
+            }
+            json(
+                200,
+                json!({"id":CHECKOUT,"url":"https://sandbox.polar.sh/checkout"}),
+            )
+        }
+        ("GET", p) if p == format!("/billing/checkouts/{CHECKOUT}") => {
+            seen.checks += 1;
+            json(
+                200,
+                json!({"id":CHECKOUT,"status":if seen.checks==1{"processing"}else{"paid"}}),
+            )
+        }
+        ("POST", "/ai/quotes") => {
+            seen.quotes.push(data.clone());
+            match mode {
+                "short" => return json(402, fx["errors"][2].clone()),
+                "trial" => return json(429, fx["errors"][1].clone()),
+                "free" => return json(403, fx["errors"][0].clone()),
+                "expired" => return json(401, json!({})),
+                _ => {}
+            }
+            let mut quote = fx["quote"].clone();
+            quote["preflight"] = (data["preflight"] == true).into();
+            if mode == "increase" && quote["preflight"] == false {
+                quote["requiredCredits"] = 350000.into();
+                quote["availableCredits"] = 400000.into();
+            }
+            json(200, quote)
+        }
+        ("POST", "/ai/uploads") => json(
+            200,
+            json!({"id":IMAGE,"partSize":if mode=="video"{65536}else{24}}),
+        ),
+        ("PUT", p) if p.starts_with("/ai/uploads/") => {
+            let part = seen.uploads.len() / if mode == "video" { 65536 } else { 24 } + 1;
+            if p != format!("/ai/uploads/{IMAGE}/parts/{part}") {
+                return json(400, json!({}));
+            }
+            seen.uploads.extend(body);
+            json(200, json!({"part":part}))
+        }
+        ("POST", p) if p == format!("/ai/uploads/{IMAGE}/complete") => json(
+            200,
+            json!({"assetId":IMAGE,"mimeType":if mode=="video"{"video/mp4"}else{"image/png"},"sizeBytes":seen.uploads.len()}),
+        ),
+        ("POST", "/ai/jobs") => {
+            seen.capability = data["request"]["capability"].as_str()?.into();
+            seen.submissions.push(data);
+            if matches!(mode, "lost" | "video") {
+                return None;
+            }
+            job["status"] = "queued".into();
+            job["capability"] = seen.capability.clone().into();
+            json(202, job)
+        }
+        ("GET", p) if p.starts_with("/ai/jobs?") || p == format!("/ai/jobs/{IMAGE}") => {
+            if let Some(key) = p.strip_prefix("/ai/jobs?requestKey=") {
+                seen.lookups.push(key.into());
+                if seen
+                    .submissions
+                    .first()
+                    .is_none_or(|s| s["requestKey"] != key)
+                {
+                    return json(404, json!({}));
+                }
+            }
+            seen.gets += 1;
+            job["capability"] = seen.capability.clone().into();
+            if mode == "review" {
+                return json(200, job);
+            }
+            if mode == "failed" {
+                job["status"] = "failed".into();
+                job["chargedCredits"] = 80000.into();
+                return json(200, job);
+            }
+            if matches!(mode, "slow" | "video") && seen.gets < 20 {
+                job["status"] = "running".into();
+                return json(200, job);
+            }
+            let url = format!("{origin}{APP}/ai/jobs/{IMAGE}/result");
+            job["resultUrl"] = url.clone().into();
+            job["status"] = "succeeded".into();
+            job["chargedCredits"] = 320000.into();
+            if mode == "video" {
+                job["outputs"] = json!([{"index":0,"kind":"video","mimeType":"video/mp4","resultUrl":format!("{url}?index=0"),"extensionMode":"full","sourceDurationMs":4000}]);
+                return json(200, job);
+            }
+            let outputs = if mode == "multiple" { 2 } else { 1 };
+            job["outputs"]=Value::Array((0..outputs).map(|i|json!({"index":i,"kind":"image","mimeType":"image/png","resultUrl":if mode=="foreign"{"https://example.invalid/result".into()}else{format!("{url}?index={i}")}})).collect());
+            json(200, job)
+        }
+        ("GET", p) if p.starts_with(&format!("/ai/jobs/{IMAGE}/result?index=")) => {
+            seen.downloads += 1;
+            if mode == "video" {
+                return Some((200, "video/mp4", seen.video.clone()));
+            }
+            let mut bytes = png();
+            if mode == "broken" && seen.downloads == 1 {
+                bytes.truncate(6);
+            }
+            if p.ends_with("=1") {
+                bytes = tiny_skia::Pixmap::new(3, 3).unwrap().encode_png().unwrap();
+            }
+            Some((200, "image/png", bytes))
+        }
+        _ => json(404, json!({})),
+    }
+}
+
+fn read(stream: &TcpStream) -> std::io::Result<(String, String, Vec<u8>)> {
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let mut first = line.split_whitespace();
+    let method = first.next().unwrap_or_default().to_owned();
+    let route = first.next().unwrap_or_default().to_owned();
+    let mut length = 0;
+    let mut chunked = false;
+    loop {
+        line.clear();
+        if reader.read_line(&mut line)? == 0 || line == "\r\n" {
+            break;
+        }
+        let lower = line.to_ascii_lowercase();
+        if let Some(size) = lower.strip_prefix("content-length:") {
+            length = size.trim().parse::<usize>().unwrap_or_default();
+        }
+        if lower.starts_with("transfer-encoding:") {
+            chunked = true;
+        }
+    }
+    let mut body = vec![];
+    loop {
+        if chunked {
+            line.clear();
+            reader.read_line(&mut line)?;
+            length = usize::from_str_radix(line.trim(), 16).unwrap_or_default();
+        }
+        if length == 0 || length > 1024 * 1024 || body.len() > 1024 * 1024 {
+            break;
+        }
+        let offset = body.len();
+        body.resize(offset + length, 0);
+        reader.read_exact(&mut body[offset..])?;
+        if !chunked {
+            break;
+        }
+        reader.read_exact(&mut [0; 2])?;
+    }
+    Ok((method, route, body))
+}
+
+#[cfg(debug_assertions)]
+pub(super) fn preview() -> Option<super::Account> {
+    let mode = match std::env::var("EMOTION_STUDIO_AI_FIXTURE").ok()?.as_str() {
+        "short" => "short",
+        "trial" => "trial",
+        "pro" => "pro",
+        "lost" => "lost",
+        _ => return None,
+    };
+    let server = Mock::start(mode);
+    let mut session = server.session();
+    let mut account = super::Account {
+        state: super::State::In {
+            email: "editor@example.invalid".into(),
+        },
+        ..Default::default()
+    };
+    let w = &mut account.wallet;
+    w.access = Some(session.get("ai/access").unwrap());
+    w.catalog = session.get("ai/catalog").unwrap();
+    w.offers = session.get("billing/offers").ok();
+    w.history = session.get("credits/entries?limit=20").unwrap();
+    // The private server shuts down with the temporary session.
+    Arc::get_mut(&mut session).unwrap().simulator = Some(server.log);
+    w.email = Some("editor@example.invalid".into());
+    w.session = Some(session);
+    Some(account)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        account::{
+            cloud::{Job, Quote, problem},
+            wallet::{Access, Entry, storage},
+        },
+        ai::{
+            delivery::register,
+            inputs::{Input, Source},
+            jobs::{Context, Phase, Record, estimate},
+        },
+        importer,
+        projects::trust_key,
+    };
+    use emotion_ai_core::visual::{Catalog, Intent, Role};
+    use emotion_library::Library;
+    use emotion_project::{History, Project};
+
+    fn context(mode: &'static str) -> (Mock, Context, Intent) {
+        let mock = Mock::start(mode);
+        let api = mock.session();
+        let root = storage(&api).unwrap();
+        let library = Library::open(root.join("library")).unwrap();
+        let doc = Arc::new(Project::demo());
+        let project = library.create(&doc).unwrap();
+        let files = Arc::new(library.files(&project));
+        let owner = trust_key(&library, &project).unwrap();
+        let intent =
+            serde_json::from_value(json!({"capability":"image.generate.v1","prompt":"A sunrise"}))
+                .unwrap();
+        (
+            mock,
+            Context {
+                api,
+                root: root.join("jobs"),
+                owner,
+                project,
+                library,
+                doc,
+                files,
+            },
+            intent,
+        )
+    }
+    fn pin(ctx: &mut Context) -> Input {
+        let path = ctx.library.root().join("input.png");
+        std::fs::write(&path, png()).unwrap();
+        let asset = importer::import(&ctx.library, &ctx.project, ctx.doc.fps, &path, None).unwrap();
+        let source = Source::Media(asset.id.clone());
+        Arc::make_mut(&mut ctx.doc).assets.push(asset);
+        Input {
+            name: "Sky".into(),
+            sound: false,
+            preview: false,
+            role: Role::Reference,
+            video: false,
+            source,
+        }
+    }
+    #[test]
+    fn shared_studio_contract_and_legacy_history() {
+        let fx = fixture();
+        let a: Access = serde_json::from_value(fx["access"].clone()).unwrap();
+        assert_eq!(a.available_credits, 200000);
+        let catalog: Catalog = serde_json::from_value(fx["catalog"].clone()).unwrap();
+        assert_eq!(catalog.items[0].roles, vec![Role::First]);
+        let quote: Quote = serde_json::from_value(fx["quote"].clone()).unwrap();
+        assert_eq!(quote.refund_percent, 75);
+        let review: Job = serde_json::from_value(fx["job"].clone()).unwrap();
+        assert_eq!(review.status, "needs_review");
+        assert_eq!(fx["checkout"]["status"], "pending");
+        assert!(problem(409, fx["errors"][3].to_string().as_bytes()).contains("expired"));
+        assert_eq!(
+            serde_json::from_str::<emotion_ai_core::Task>(r#""image.generate.v1""#).unwrap(),
+            emotion_ai_core::Task::Image
+        );
+        assert!(!emotion_ai_core::Task::ALL.contains(&emotion_ai_core::Task::Image));
+        assert!(problem(402, fx["errors"][2].to_string().as_bytes()).contains("120,000"));
+        assert!(problem(429, fx["errors"][1].to_string().as_bytes()).contains("2027-02-01"));
+        assert!(problem(429, b"{}").contains("Too many"));
+        let (server, ctx, _) = context("legacy");
+        assert!(
+            ctx.api
+                .get::<Access>("ai/access")
+                .unwrap_err()
+                .contains("Personal tools")
+        );
+        assert_eq!(
+            ctx.api
+                .get::<Vec<Entry>>("credits/entries?limit=20")
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(ctx.api.get::<Value>("credits").unwrap()["balance"], 320000);
+        assert!(server.log.lock().unwrap().submissions.is_empty());
+    }
+    #[test]
+    fn scoped_sessions_deny_foreign_links_accounts_and_cancellation() {
+        let (_server, ctx, _) = context("pro");
+        let other = Mock::start("switch");
+        let session = other.session();
+        assert_ne!(ctx.api.scope, session.scope);
+        let path = format!("{APP}/ai/jobs/{IMAGE}/result");
+        for url in [
+            format!("{}{path}", other.origin),
+            format!("{}{path}?index=1", _server.origin),
+            format!("{}@example.invalid/{path}", _server.origin),
+            format!("{}{path}/../../me", _server.origin),
+            format!(
+                "{}{}",
+                _server.origin,
+                path.replace("emotion-studio", "another-app")
+            ),
+        ] {
+            assert!(ctx.api.verify_result(IMAGE, 0, &url).is_err());
+        }
+        assert!(
+            Session::verify(
+                Server::new(&other.origin),
+                Token::new(String::new()),
+                "someone@example.invalid"
+            )
+            .is_err()
+        );
+        ctx.api.cancel();
+        assert!(ctx.api.get::<Access>("ai/access").is_err());
+        assert_eq!(other.log.lock().unwrap().downloads, 0);
+    }
+    #[test]
+    fn refusal_precedes_upload_and_charge() {
+        for (mode, reason) in [
+            ("short", "120,000"),
+            ("trial", "1 used"),
+            ("free", "Upgrade"),
+            ("expired", "Sign in"),
+        ] {
+            let (mock, mut ctx, intent) = context(mode);
+            let inputs = [pin(&mut ctx)];
+            let mut row = Record::new(&ctx, &intent, &inputs, true).unwrap();
+            let err = row
+                .create(&ctx, &intent, &inputs, None, |_| {})
+                .unwrap_err();
+            assert!(err.contains(reason), "{err}");
+            let log = mock.log.lock().unwrap();
+            assert_eq!(log.quotes.len(), 1);
+            assert!(log.uploads.is_empty() && log.submissions.is_empty());
+            assert_eq!(log.quotes[0]["plannedAssets"][0]["role"], "reference");
+        }
+    }
+    #[test]
+    fn same_quote_for_manual_and_chat_only_verified_assets_on_submit() {
+        for manual in [false, true] {
+            let (mock, mut ctx, intent) = context("pro");
+            let inputs = [pin(&mut ctx)];
+            let offer = manual.then(|| {
+                estimate(
+                    &ctx.api,
+                    &intent,
+                    Arc::new(ctx.materials(&inputs).unwrap()),
+                    None,
+                )
+                .unwrap()
+            });
+            let mut r = Record::new(&ctx, &intent, &inputs, !manual).unwrap();
+            r.create(&ctx, &intent, &inputs, offer.as_ref(), |_| {})
+                .unwrap();
+            assert_eq!(r.terms.as_ref().unwrap().required_credits, 320000);
+            assert_eq!(r.phase, Phase::Queued);
+            let wallet: Access = ctx.api.get("ai/access").unwrap();
+            assert_eq!((wallet.held_credits, wallet.available_credits), (320000, 0));
+            let outputs = r.check(&ctx).unwrap();
+            assert_eq!(outputs.len(), 1);
+            let wallet: Access = ctx.api.get("ai/access").unwrap();
+            let history: Vec<Entry> = ctx.api.get("credits/entries?limit=20").unwrap();
+            assert_eq!((wallet.held_credits, wallet.available_credits), (0, 0));
+            assert_eq!(history.iter().map(|e| e.amount).sum::<i64>(), 0);
+            assert_eq!(
+                history.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(),
+                ["settle", "hold", "grant"]
+            );
+            assert_eq!(history[0].job_id, r.job);
+            assert_eq!(r.charged, Some(320000));
+            assert!(r.create(&ctx, &intent, &inputs, None, |_| {}).is_err());
+            let log = mock.log.lock().unwrap();
+            assert_eq!(log.uploads, png());
+            assert_eq!(log.submissions.len(), 1);
+            let submitted = &log.submissions[0];
+            assert_eq!(submitted["request"]["input"]["assets"][0]["assetId"], IMAGE);
+            assert_eq!(submitted["requestKey"], r.key);
+            assert_eq!(submitted["request"], log.quotes.last().unwrap()["request"]);
+            assert!(!submitted.to_string().contains("Sky"));
+        }
+    }
+    #[test]
+    fn restart_lookup_and_redelivery_do_not_rebill_or_cross_projects() {
+        for mode in ["lost", "broken", "multiple", "foreign"] {
+            let (mock, ctx, intent) = context(mode);
+            let mut r = Record::new(&ctx, &intent, &[], true).unwrap();
+            let result = r.create(&ctx, &intent, &[], None, |_| {});
+            assert_eq!(result.is_err(), mode == "lost");
+            let mut recovered = ctx.records().unwrap().pop().unwrap();
+            let mut other = ctx.clone();
+            other.project = ctx.library.create(&ctx.doc).unwrap();
+            other.owner = trust_key(&ctx.library, &other.project).unwrap();
+            assert!(recovered.check(&other).is_err());
+            if mode == "foreign" {
+                assert!(recovered.check(&ctx).is_err());
+                assert_eq!(mock.log.lock().unwrap().downloads, 0);
+                continue;
+            }
+            if mode == "broken" {
+                assert!(recovered.check(&ctx).is_err());
+            }
+            let files = recovered.check(&ctx).unwrap();
+            let downloads = mock.log.lock().unwrap().downloads;
+            recovered = ctx.records().unwrap().pop().unwrap();
+            assert_eq!(recovered.check(&ctx).unwrap(), files);
+            assert_eq!(mock.log.lock().unwrap().downloads, downloads);
+            assert_eq!(files.len(), if mode == "multiple" { 2 } else { 1 });
+            let mut history = History::new(ctx.doc.clone());
+            for _ in 0..2 {
+                register(
+                    &ctx.library,
+                    &ctx.project,
+                    &ctx.project,
+                    &mut history,
+                    None,
+                    &files,
+                )
+                .unwrap();
+            }
+            recovered.phase = Phase::Imported;
+            recovered.save(&ctx).unwrap();
+            let mut done = ctx.records().unwrap().pop().unwrap();
+            assert!(done.check(&ctx).is_err());
+            assert_eq!(done.outputs.len(), files.len());
+            let saved = ctx.library.load(&ctx.project).unwrap();
+            assert_eq!(saved.assets.len(), files.len());
+            assert_eq!(saved.clips, ctx.doc.clips);
+            assert!(ctx.library.load(&other.project).unwrap().assets.is_empty());
+            let log = mock.log.lock().unwrap();
+            assert_eq!(log.submissions.len(), 1);
+            if mode == "lost" {
+                assert_eq!(log.lookups, vec![r.key]);
+            }
+        }
+    }
+    #[test]
+    fn changed_price_review_partial_refund_and_slow_status() {
+        for mode in ["increase", "review", "failed", "slow"] {
+            let (mock, ctx, intent) = context(mode);
+            let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
+            let result = row.create(&ctx, &intent, &[], None, |_| {});
+            if mode == "increase" {
+                assert!(result.is_err());
+                assert!(mock.log.lock().unwrap().submissions.is_empty());
+                continue;
+            }
+            result.unwrap();
+            let mut files = row.check(&ctx).unwrap();
+            match mode {
+                "review" => {
+                    assert_eq!(row.phase, Phase::Review);
+                    assert!(row.message().contains("320,000"));
+                }
+                "failed" => {
+                    assert_eq!(row.phase, Phase::Failed);
+                    assert!(row.message().contains("240,000"));
+                }
+                _ => {
+                    assert_eq!(row.phase, Phase::Running);
+                    for _ in 1..20 {
+                        files = row.check(&ctx).unwrap();
+                    }
+                    assert_eq!(files.len(), 1);
+                }
+            }
+            assert_eq!(mock.log.lock().unwrap().submissions.len(), 1);
+        }
+    }
+
+    #[test]
+    fn video_recovers_by_key_then_only_explicit_edits_use_the_frozen_source() {
+        use crate::{
+            local_tools::PlaceCall,
+            request::{Attachment, Request},
+            timeline_refs::Reference,
+        };
+        use emotion_project::{Author, Clip};
+        let (mock, mut ctx, _) = context("video");
+        let make = |name: &str, color: &str| {
+            let path = ctx.library.root().join(name);
+            assert!(
+                std::process::Command::new("ffmpeg")
+                    .args([
+                        "-v",
+                        "error",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        &format!("color={color}:s=320x180:r=30:d=7"),
+                        "-c:v",
+                        "h264_videotoolbox"
+                    ])
+                    .arg(&path)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+            path
+        };
+        let original = make("original.mp4", "red");
+        mock.log.lock().unwrap().video = std::fs::read(make("extension.mp4", "blue")).unwrap();
+        let mut doc = Project::new("Extension");
+        let source =
+            importer::import(&ctx.library, &ctx.project, doc.fps, &original, None).unwrap();
+        doc.clips.push(Clip {
+            id: "shot".into(),
+            track: doc.tracks[0].id.clone(),
+            label: "Shot".into(),
+            start: 0,
+            duration: 150,
+            content: source.content(doc.size.pixels()),
+            motion: [[0.; 2]; 2],
+            fade: [0; 2],
+        });
+        doc.assets.push(source);
+        doc.settle();
+        ctx.library.save(&ctx.project, &doc).unwrap();
+        ctx.doc = Arc::new(doc);
+        let t = Reference::capture(
+            &ctx.project,
+            &ctx.doc,
+            &["shot".into()].into(),
+            Some(30..150),
+            30,
+        );
+        let input = Input {
+            source: Source::Timeline(Box::new(t.clone())),
+            role: Role::Source,
+            preview: false,
+            sound: false,
+            video: true,
+            name: "Shot".into(),
+        };
+        let intent:Intent=serde_json::from_value(json!({"capability":"video.extend.v1","prompt":"Continue", "references":[{"reference":1,"role":"source"}]})).unwrap();
+        let mut row = Record::new(&ctx, &intent, std::slice::from_ref(&input), true).unwrap();
+        assert!(row.create(&ctx, &intent, &[input], None, |_| {}).is_err());
+        let mut other = ctx.clone();
+        other.project = ctx.library.create(&Project::new("Other")).unwrap();
+        other.owner = trust_key(&ctx.library, &other.project).unwrap();
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        assert!(row.check(&other).is_err());
+        for _ in 0..19 {
+            assert!(row.check(&ctx).unwrap().is_empty());
+            row = ctx.records().unwrap().pop().unwrap();
+            assert_eq!(row.phase, Phase::Running);
+        }
+        let files = row.check(&ctx).unwrap();
+        let mut history = History::new(ctx.doc.clone());
+        register(
+            &ctx.library,
+            &ctx.project,
+            &ctx.project,
+            &mut history,
+            None,
+            &files,
+        )
+        .unwrap();
+        assert!(ctx.library.load(&other.project).unwrap().assets.is_empty());
+        assert_eq!(mock.log.lock().unwrap().submissions.len(), 1);
+        let imported = history.project().clone();
+        assert_eq!(imported.clips, ctx.doc.clips);
+        assert_eq!(imported.assets.len(), 2);
+        row.phase = Phase::Imported;
+        let mut request = Request {
+            generation: Some(row.key.clone()),
+            words: "Create only".into(),
+            attachments: vec![Attachment::Timeline(Box::new(t))],
+            picks: vec![],
+            frame: 30,
+        };
+        let call = |action: &str| {
+            serde_json::from_value::<PlaceCall>(
+                json!({"operation":row.key,"media":files[0].id,"action":action,"clip":"shot"}),
+            )
+            .unwrap()
+        };
+        let append = call("append");
+        let replace = call("replace");
+        for words in ["Create only", "Don’t append", "Đừng nối thêm"] {
+            request.words = words.into();
+            assert!(
+                append
+                    .authorize(&request, &row, &ctx.project, &imported)
+                    .is_err()
+            );
+        }
+        for (mode, offset) in [("full", 120), ("tail", 0)] {
+            row.outputs[0].extension_mode = Some(mode.into());
+            request.words = "Dùng kết quả và nối vào cuối clip".into();
+            let p = append
+                .authorize(&request, &row, &ctx.project, &imported)
+                .unwrap()
+                .prepare(&imported)
+                .unwrap();
+            history.edit("Append", Author::Agent, p.edits).unwrap();
+            let clip = history.project().clip(&p.selection[0]).unwrap();
+            assert_eq!(
+                (clip.start, clip.duration, clip.content.from()),
+                (150, 210 - offset, offset)
+            );
+            assert!(history.undo());
+            assert_eq!(history.project(), &imported);
+        }
+        request.words = "Replace the selected section".into();
+        let plan = replace
+            .authorize(&request, &row, &ctx.project, &imported)
+            .unwrap()
+            .prepare(&imported)
+            .unwrap();
+        history.edit("Replace", Author::Agent, plan.edits).unwrap();
+        let clip = history.project().clip(&plan.selection[0]).unwrap();
+        assert_eq!(
+            (clip.start, clip.duration, clip.content.asset()),
+            (30, 120, Some(files[0].id.as_str()))
+        );
+        assert!(history.undo());
+        assert_eq!(history.project(), &imported);
+        let mut changed = (*imported).clone();
+        changed.clips[0].start = 1;
+        assert!(
+            replace
+                .authorize(&request, &row, &ctx.project, &changed)
+                .is_err()
+        );
+        changed.clips[0].start = 0;
+        changed.tracks[0].locked = true;
+        assert!(
+            replace
+                .authorize(&request, &row, &ctx.project, &changed)
+                .is_err()
+        );
+        let mut preview = row.clone();
+        preview.preview = true;
+        request.words = "Insert here".into();
+        let insert: PlaceCall = serde_json::from_value(
+            json!({"operation":row.key,"media":files[0].id,"action":"insert"}),
+        )
+        .unwrap();
+        assert!(
+            insert
+                .authorize(&request, &preview, &ctx.project, &imported)
+                .unwrap()
+                .prepare(&imported)
+                .is_err()
+        );
+        row.placed.push(files[0].id.clone());
+        assert!(
+            insert
+                .authorize(&request, &row, &ctx.project, &imported)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn checkout_is_pending_on_early_return_and_reuses_the_same_intent() {
+        use crate::account::wallet::{Action, browser, checkout, payment};
+        for mode in ["declined", "missing_checkout"] {
+            let (mock, ctx, _) = context(mode);
+            let path = ctx.root.join("checkout.json");
+            assert!(checkout(&ctx.api, &path, Action::TopUp, 5).is_err());
+            if mode == "declined" {
+                assert!(!path.exists());
+                continue;
+            }
+            assert!(payment(&ctx.api, &path).unwrap().1);
+            checkout(&ctx.api, &path, Action::Resume, 0).unwrap();
+            let log = mock.log.lock().unwrap();
+            assert_eq!(log.checkout[0], log.checkout[1]);
+            assert_eq!(log.checkout[1]["units"], 5);
+        }
+        let (mock, ctx, _) = context("pro");
+        let path = ctx.root.join("checkout.json");
+        checkout(&ctx.api, &path, Action::Pro, 0).unwrap();
+        assert!(payment(&ctx.api, &path).unwrap().1);
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("https://"));
+        checkout(&ctx.api, &path, Action::Resume, 0).unwrap();
+        assert!(!payment(&ctx.api, &path).unwrap().1);
+        assert!(!path.exists());
+        let log = mock.log.lock().unwrap();
+        assert_eq!(log.checkout.len(), 2);
+        assert_eq!(log.checkout[0], log.checkout[1]);
+        assert!(log.submissions.is_empty());
+        for url in [
+            "https://polar.sh.example.invalid",
+            "http://polar.sh",
+            "https://bad@polar.sh",
+            "file:///test",
+        ] {
+            assert!(browser(url.into()).is_err());
+        }
+    }
+}

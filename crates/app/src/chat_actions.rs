@@ -166,6 +166,7 @@ impl Studio {
             Some(Pick::new(project.clip(id)?, rect, at))
         });
         Request {
+            generation: None,
             attachments: Vec::new(),
             words,
             picks: picks.collect(),
@@ -264,7 +265,10 @@ impl Studio {
         // Saved without its place in the video if it had only words.
         let frame = self.playhead();
         for request in &mut message.0 {
-            if request.picks.is_empty() && request.attachments.is_empty() {
+            if request.generation.is_none()
+                && request.picks.is_empty()
+                && request.attachments.is_empty()
+            {
                 request.frame = frame;
             }
         }
@@ -350,6 +354,8 @@ impl Studio {
         if !self.locked() && self.chat.local.job.is_none() {
             self.give_back_queue();
             self.save_review_draft();
+            self.ai.managed.form = None;
+            self.ai.managed.reviewing = None;
             self.chat.chats.start();
             self.load_review_draft();
             self.save_chats();
@@ -362,6 +368,8 @@ impl Studio {
         if !self.locked() && self.chat.local.job.is_none() {
             self.give_back_queue();
             self.save_review_draft();
+            self.ai.managed.form = None;
+            self.ai.managed.reviewing = None;
             self.chat.chats.open(index);
             self.load_review_draft();
             self.save_chats();
@@ -819,10 +827,12 @@ impl Studio {
 
     /// A snapshot shows the end of a turn, or the question it waits with.
     pub fn wait_for_agent(&mut self) {
+        let clock = Instant::now();
         while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_chat();
             self.poll_bridge();
+            self.drive_generation(clock.elapsed().as_secs_f64(), |_| {});
         }
     }
 }

@@ -468,6 +468,7 @@ mod tests {
         let mut chats = Chats::default();
         let item = Attachment::Mark(Box::new(mark.clone()));
         let request = Request {
+            generation: None,
             frame: 132,
             words: "Use this reference".into(),
             attachments: vec![

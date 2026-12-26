@@ -1,5 +1,9 @@
 //! Desktop integration. The project and the agent never own the queue or credentials.
 pub mod bridge;
+pub(crate) mod delivery;
+pub(crate) mod inputs;
+pub(crate) mod jobs;
+pub(crate) mod managed;
 mod media;
 pub mod providers;
 use crate::{
@@ -18,6 +22,7 @@ use std::{
 use zeroize::Zeroizing;
 
 pub struct Ai {
+    pub managed: managed::Managed,
     queue: Answer<Queue>,
     _sandbox: Option<tempfile::TempDir>,
     pub bridge: Option<bridge::Bridge>,
@@ -70,6 +75,7 @@ impl Ai {
                 .to_string(),
         );
         Self {
+            managed: Default::default(),
             queue,
             _sandbox: sandbox,
             bridge: None,
@@ -96,6 +102,7 @@ impl Ai {
         }
     }
     pub fn switch_project(&mut self) {
+        self.managed.leave_project();
         self.auto_place.clear();
         self.focus_plan = None;
         self.message.clear();

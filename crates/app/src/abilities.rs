@@ -64,6 +64,12 @@ catalog! {
     Storyboard => "storyboard", Video, "Storyboard", true,
     "Build editable scenes", "story board scenes phân cảnh kịch bản dựng cảnh",
     "Plan scenes with fframes-video. For editable text scenes use storyboard with one line per scene and duration in frames. Preserve the script and requested timing.";
+    CreateImage => "create-image", Video, "Generate an image", true,
+    "Create or edit an image with Emotion credits", "ảnh hình tạo ảnh image gen edit photo",
+    "Use studio ai visual, then studio ai image for the requested image using only authorized references. Save to Media. Place only on explicit request.";
+    CreateVideo => "create-video", Video, "Generate a video", true,
+    "Create, edit or extend video with Emotion credits", "tạo video kéo dài nối phim video gen edit extend",
+    "Use studio ai visual, then studio ai video for the requested video. Keep source and audio choices. Place only on explicit request.";
     Cover => "cover", Publish, "Cover", false,
     "Make a picture to post the video with", "thumbnail poster ảnh bìa ảnh thu nhỏ hình nền video",
     "Follow studio skill social-post. Change only cover in project.json. Look at it with studio cover before you finish.";
@@ -223,7 +229,7 @@ mod tests {
     #[test]
     fn catalog_has_stable_unique_ids_and_no_group_interleaving() {
         let mut ids = std::collections::HashSet::new();
-        assert_eq!(Ability::ALL.len(), 10);
+        assert_eq!(Ability::ALL.len(), 12);
         for &a in Ability::ALL {
             let id = a.spec().id;
             assert!(ids.insert(id));

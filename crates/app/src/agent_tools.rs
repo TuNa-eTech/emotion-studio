@@ -73,7 +73,12 @@ fn describe(op: Op, access: &crate::chat_local::Options) -> Value {
 fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer<Draft> {
     let call: Call =
         serde_json::from_str(input).map_err(|_| "Invalid call. See studio tools list.")?;
-    let steps = checked_steps(&call.steps)?;
+    let mut steps = checked_steps(&call.steps)?;
+    if let [step] = steps.as_mut_slice()
+        && step.op == Op::Insert
+    {
+        step.frame = call.frame;
+    }
     if steps.iter().any(|s| s.op == Op::Eleven) {
         return Err("Use studio ai generate with provider elevenlabs.".into());
     }
@@ -138,7 +143,41 @@ fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer
 }
 
 impl Studio {
+    fn place_generation(&mut self, body: &str) -> Answer<Value> {
+        let call: local_tools::PlaceCall =
+            serde_json::from_str(body).map_err(|_| "Invalid placement request.")?;
+        let asked = self.chat.working.as_ref().ok_or("No active turn")?.asked;
+        let Some(Item::You(message)) = self.chat.chats.now().items.get(asked) else {
+            return Err("No active request".into());
+        };
+        let request = message
+            .0
+            .iter()
+            .find(|r| r.generation.as_ref() == Some(&call.operation))
+            .ok_or("Unknown operation in this turn.")?;
+        let ctx = self.cloud_context()?;
+        let mut record = self
+            .ai
+            .managed
+            .row(&call.operation)
+            .ok_or("Check the generation status first.")?
+            .clone();
+        let placement = call.authorize(request, &record, &ctx.project, &ctx.doc)?;
+        if self.media.is_missing(&call.media) {
+            return Err("Locate the file first.".into());
+        }
+        placement.prepare(&ctx.doc)?;
+        let before = revision(&ctx.doc)?;
+        // One grant per output. Lost replies never trigger a second insertion.
+        record.placed.push(call.media);
+        record.save(&ctx)?;
+        self.ai.managed.remember(record);
+        Ok(json!({"placement":placement,"before":before}))
+    }
     pub(crate) fn agent_tools(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+        if args == ["place"] {
+            return self.place_generation(body);
+        }
         if args == ["list"] {
             let items: Vec<_> = Op::ALL
                 .iter()
@@ -148,6 +187,7 @@ impl Studio {
                 .collect();
             return Ok(json!({
                 "tools":items,
+                "generation":"studio ai visual for Emotion Image Gen and Emotion Video Gen. Use studio tools place JSON only if asked to place a returned Media ID.",
                 "run":"studio tools run JSON",
                 "input":{"steps":[{"id":"gain","value":75}],"clips":["clip-id"]},
                 "optional":"clips (omit for pinned or selected targets), frame (default playhead), request (1-based), text (exact content only). Step options: value, ripple, whole, voice.",
@@ -196,6 +236,15 @@ fn revision(doc: &Project) -> Answer<String> {
 pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     let reply = bridge::command(args, folder)?;
     let result: Value = serde_json::from_str(&reply).map_err(|_| "Invalid tool response")?;
+    if let Some(generated) = result.get("placement") {
+        let placement: local_tools::Placement =
+            serde_json::from_value(generated.clone()).map_err(|_| "Invalid placement")?;
+        return write_plan(
+            folder,
+            result["before"].as_str().ok_or("Missing revision")?,
+            |doc| placement.prepare(doc),
+        );
+    }
     let Some(edit) = result.get("edit") else {
         return Ok(reply);
     };
@@ -210,12 +259,21 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
 }
 
 fn apply(folder: &Path, draft: &Draft, before: &str) -> Answer<String> {
+    write_plan(folder, before, |doc| {
+        local_tools::prepare(doc, draft, |_| false)
+    })
+}
+fn write_plan(
+    folder: &Path,
+    before: &str,
+    prepare: impl FnOnce(&Project) -> Answer<local_tools::Plan>,
+) -> Answer<String> {
     let changed = "Project changed. Read project.json again before continuing.";
     let mut doc = tools::load(folder)?;
     if revision(&doc)? != before {
         return Err(changed.into());
     }
-    let plan = local_tools::prepare(&doc, draft, |_| false)?;
+    let plan = prepare(&doc)?;
     if plan.export || !plan.jobs.is_empty() || plan.edits.is_empty() {
         return Err("Only reversible project edits can be applied directly.".into());
     }
@@ -324,5 +382,89 @@ mod discovery_tests {
         assert_eq!(describe(Op::Gain, &access)["value_range"], json!([0, 200]));
         assert_eq!(describe(Op::Split, &access)["action"], "edit");
         assert_eq!(describe(Op::Export, &access)["action"], "review");
+    }
+}
+
+#[cfg(test)]
+mod generated_turn {
+    use super::*;
+    use crate::watch::Watcher;
+    use emotion_library::Library;
+    use emotion_project::{Author, History};
+    use std::sync::Arc;
+
+    #[test]
+    fn running_turn_can_use_new_media_once_and_undo_keeps_it() {
+        let root = tempfile::tempdir().unwrap();
+        let lib = Library::open(root.path()).unwrap();
+        let doc = Project::demo();
+        let id = lib.create(&doc).unwrap();
+        let other = lib.create(&doc).unwrap();
+        let folder = lib.folder(&id);
+        let path = root.path().join("Generated.png");
+        tiny_skia::Pixmap::new(64, 64)
+            .unwrap()
+            .save_png(&path)
+            .unwrap();
+        let asset = crate::importer::import(&lib, &id, doc.fps, &path, None).unwrap();
+        let mut before = Arc::new(doc.clone());
+        let mut history = History::new(before.clone());
+        let watcher = Watcher::spawn(folder.clone(), before.clone(), None);
+        let mut edited = doc.clone();
+        edited.title = "Edited before generation".into();
+        lib.save(&id, &edited).unwrap();
+        history.take("Agent", Author::Agent, &before, edited);
+        assert!(
+            crate::ai::delivery::register(
+                &lib,
+                &other,
+                &id,
+                &mut history,
+                Some(&mut before),
+                std::slice::from_ref(&asset)
+            )
+            .is_err()
+        );
+        assert_eq!(lib.load(&other).unwrap(), doc);
+        let mut watcher = watcher;
+        for _ in 0..2 {
+            crate::ai::delivery::register(
+                &lib,
+                &id,
+                &id,
+                &mut history,
+                Some(&mut before),
+                std::slice::from_ref(&asset),
+            )
+            .unwrap();
+            watcher = Watcher::spawn(folder.clone(), before.clone(), None);
+        }
+        let live = history.project();
+        assert_eq!(live.assets.len(), doc.assets.len() + 1);
+        assert_eq!(live.clips, doc.clips);
+        let mut msg = Message::from("Generate and insert at 12 seconds");
+        msg.0[0].attachments.push(Attachment::Asset {
+            id: asset.id.clone(),
+            name: asset.name.clone(),
+        });
+        let at = doc.fps * 12;
+        let d = draft(
+            &json!({"steps":[{"id":"insert"}],"frame":at}).to_string(),
+            &msg,
+            &id,
+            live,
+        )
+        .unwrap();
+        let old = revision(live).unwrap();
+        apply(&folder, &d, &old).unwrap();
+        assert!(apply(&folder, &d, &old).is_err());
+        let after = watcher.finish().unwrap();
+        assert!(after.uses(&asset.id).any(|c| c.start == at));
+        history.take("Agent", Author::Agent, &before, after);
+        assert!(history.undo());
+        assert_eq!(history.project().title, doc.title);
+        assert_eq!(history.project().clips, doc.clips);
+        assert!(history.project().asset(&asset.id).is_some());
+        assert!(lib.files(&id).asset(&asset).is_file());
     }
 }

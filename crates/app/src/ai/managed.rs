@@ -1,0 +1,743 @@
+//! The shared Tools / Chat driver. IPC only starts work or reads a snapshot.
+//! Jobs outlive any one bridge. A delivery channel belongs to its original project.
+use super::{
+    inputs::{self, Bundle, Input},
+    jobs::{self, Context, Estimate, Phase, Record},
+};
+use crate::{
+    account::{cloud::SIGN_IN, wallet::storage},
+    chat::Item,
+    studio::Studio,
+    watch::Watcher,
+};
+use emotion_ai_core::{
+    Answer,
+    visual::{Intent, Operation, Pin, Role},
+};
+use emotion_project::Asset;
+use rune::{TextEdit, Tx};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, mpsc},
+    time::Duration,
+};
+
+pub struct Form {
+    pub intent: Intent,
+    pub inputs: Vec<Input>,
+    pub estimate: Option<Estimate>,
+    pub error: Option<String>,
+    pub submitted: Option<String>,
+    pub recent: Option<String>,
+    dirty: Option<f64>,
+    estimate_rx: Option<mpsc::Receiver<Answer<Estimate>>>,
+    /// Keep the exact rendered inputs as pricing options or wording change.
+    cache: Option<(Vec<Input>, Arc<Bundle>)>,
+}
+impl Form {
+    pub fn reset(&mut self) {
+        self.dirty = Some(0.);
+        self.error = None;
+        self.estimate = None;
+        // Let any existing render finish before starting another.
+        self.submitted = None;
+    }
+    pub fn busy(&self) -> bool {
+        self.estimate_rx.is_some() || self.dirty.is_some()
+    }
+    pub fn reset_options(&mut self) {
+        self.intent.aspect_ratio = None;
+        self.intent.resolution = None;
+        self.intent.duration_ms = None;
+        self.intent.count = None;
+        self.reset();
+    }
+    pub fn request(&self) -> Intent {
+        let mut intent = self.intent.clone();
+        intent.references = self
+            .inputs
+            .iter()
+            .enumerate()
+            .map(|(i, v)| Pin {
+                reference: i + 1,
+                role: v.role,
+            })
+            .collect();
+        intent
+    }
+}
+enum Event {
+    Progress(Record),
+    Done(Record, Vec<Asset>),
+}
+#[derive(Default)]
+pub struct Managed {
+    identity: Option<Identity>,
+    parked: HashMap<Identity, (String, mpsc::Receiver<Event>)>,
+    misses: HashMap<String, u8>,
+    pub form: Option<Form>,
+    pub prompt: TextEdit,
+    pub rows: Vec<Record>,
+    pub error: Option<String>,
+    pub focus: Option<String>,
+    rx: Option<mpsc::Receiver<Event>>,
+    active: Option<String>,
+    next: HashMap<String, f64>,
+    available: Option<Assets>,
+    pub reviewing: Option<usize>,
+    preview: Option<Arc<Bundle>>,
+    preview_rx: Option<mpsc::Receiver<Answer<Bundle>>>,
+}
+type Assets = (String, Vec<Asset>);
+type Identity = (String, String);
+impl Managed {
+    pub(super) fn leave_project(&mut self) {
+        let mut parked = std::mem::take(&mut self.parked);
+        if let (Some(id), Some(key), Some(rx)) =
+            (self.identity.take(), self.active.take(), self.rx.take())
+        {
+            parked.insert(id, (key, rx));
+        }
+        *self = Self {
+            parked,
+            ..Default::default()
+        };
+    }
+    pub fn busy(&self) -> bool {
+        self.rx.is_some() || self.available.is_some()
+    }
+    pub fn row(&self, key: &str) -> Option<&Record> {
+        self.rows.iter().find(|r| r.key == key)
+    }
+    pub fn selected(&self) -> Option<&Record> {
+        self.focus.as_ref().and_then(|key| self.row(key))
+    }
+    pub fn check_now(&mut self, key: String) {
+        if let Some(r) = self.row(&key)
+            && r.phase.poll()
+        {
+            self.next.insert(key.clone(), 0.);
+            self.focus = Some(key);
+        }
+    }
+    pub(crate) fn remember(&mut self, row: Record) {
+        if let Some(old) = self.rows.iter_mut().find(|r| r.key == row.key) {
+            *old = row;
+        } else {
+            self.rows.insert(0, row);
+        }
+    }
+    fn run(
+        &mut self,
+        ctx: Context,
+        mut row: Record,
+        submit: Option<(Intent, Vec<Input>, Option<Estimate>)>,
+    ) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.active = Some(row.key.clone());
+        if submit.is_some() {
+            self.focus = Some(row.key.clone());
+        }
+        self.error = None;
+        self.remember(row.clone());
+        std::thread::spawn(move || {
+            let result = if let Some((intent, inputs, terms)) = submit {
+                row.create(&ctx, &intent, &inputs, terms.as_ref(), |r| {
+                    let _ = tx.send(Event::Progress(r.clone()));
+                })
+                .map(|_| vec![])
+            } else {
+                row.check(&ctx)
+            };
+            let files = match result {
+                Ok(files) => files,
+                Err(e) => {
+                    if row.phase == Phase::Preparing {
+                        row.phase = Phase::Failed;
+                    }
+                    row.error = Some(e);
+                    if let Err(e) = row.save(&ctx) {
+                        row.error = Some(e);
+                    }
+                    vec![]
+                }
+            };
+            let _ = tx.send(Event::Done(row, files));
+        });
+    }
+}
+
+impl Studio {
+    pub(crate) fn cloud_context(&self) -> Answer<Context> {
+        let api = self.account.wallet.session.clone().ok_or(SIGN_IN)?;
+        let owner = self.ai_project()?;
+        let root = storage(&api)?
+            .join("jobs")
+            .join(emotion_ai_core::digest(owner.as_bytes()));
+        Ok(Context {
+            api,
+            root,
+            owner,
+            project: self.projects.open.clone(),
+            library: self.projects.library().clone(),
+            doc: self.history.project().clone(),
+            files: self.media.files.clone(),
+        })
+    }
+    fn ready(&self, intent: &Intent, inputs: &[Input]) -> Answer<Context> {
+        let ctx = self.cloud_context()?;
+        if self.ai.managed.identity.as_ref() != Some(&(ctx.api.scope.clone(), ctx.owner.clone())) {
+            return Err("Wait for the current account to load.".into());
+        }
+        let wallet = &self.account.wallet;
+        let access = wallet.access.as_ref().ok_or_else(|| {
+            wallet
+                .error
+                .clone()
+                .unwrap_or_else(|| "Refresh your account.".into())
+        })?;
+        if access.plan == "free" {
+            return Err(
+                "Upgrade to Pro for Emotion generation. Personal tools remain free.".into(),
+            );
+        }
+        if !access.enabled {
+            return Err("Emotion generation is unavailable for this plan.".into());
+        }
+        for input in inputs {
+            input.scene(&ctx.doc, &ctx.project)?;
+            if input.role == Role::Source
+                && (input.video || input.preview) != intent.capability.video()
+            {
+                return Err("Choose a source that matches the output type.".into());
+            }
+        }
+        wallet
+            .catalog
+            .validate(intent, inputs.iter().any(|v| v.sound && v.role.video()))?;
+        Ok(ctx)
+    }
+    pub fn open_generation(&mut self, video: bool, tx: &mut Tx) {
+        if self.chat.is_working() || !self.chat.chats.now().steps.is_empty() {
+            return self.local_error("Finish the current edit before opening generation.");
+        }
+        let catalog = &self.account.wallet.catalog;
+        let mut inputs = inputs::available(self.history.project(), &self.chat.attachments);
+        let preferred = if video {
+            Operation::Video
+        } else if inputs.is_empty() {
+            Operation::Image
+        } else {
+            Operation::EditImage
+        };
+        let op = catalog
+            .items
+            .iter()
+            .filter_map(|i| i.op())
+            .filter(|op| op.video() == video)
+            .min_by_key(|op| *op != preferred)
+            .unwrap_or(preferred);
+        if matches!(op, Operation::EditVideo | Operation::Extend)
+            && let Some(source) = inputs.iter_mut().find(|v| v.video)
+        {
+            source.role = Role::Source;
+        }
+        if let Some(item) = catalog
+            .items
+            .iter()
+            .find(|i| i.op() == Some(op) && i.is_default)
+        {
+            for input in &mut inputs {
+                if !item.roles.contains(&input.role)
+                    && let Some(role) = item
+                        .roles
+                        .iter()
+                        .find(|r| r.video() == input.video)
+                        .or(item.roles.first())
+                {
+                    input.role = *role;
+                    input.sound &= role.video();
+                }
+            }
+        }
+        let prompt = self.chat.composer.text.trim().to_owned();
+        let state = &mut self.ai.managed;
+        state.prompt = TextEdit::new(prompt.clone());
+        state.form = Some(Form {
+            intent: Intent {
+                capability: op,
+                prompt,
+                quality: None,
+                aspect_ratio: None,
+                resolution: None,
+                duration_ms: None,
+                count: None,
+                references: vec![],
+            },
+            inputs,
+            estimate: None,
+            error: None,
+            dirty: Some(0.),
+            estimate_rx: None,
+            cache: None,
+            submitted: None,
+            recent: None,
+        });
+        tx.focus("generation-prompt", false);
+    }
+    pub fn create_manual(&mut self) {
+        let answer = (|| -> Answer<()> {
+            let m = &self.ai.managed;
+            let f = m.form.as_ref().ok_or("Choose a tool.")?;
+            if m.busy()
+                || f.submitted.is_some()
+                || f.estimate.is_none()
+                || m.prompt.text.trim() != f.intent.prompt
+            {
+                return Err("Wait for the current price.".into());
+            }
+            let intent = f.request();
+            let inputs = f.inputs.clone();
+            let ctx = self.ready(&intent, &inputs)?;
+            let record = Record::new(&ctx, &intent, &inputs, false)?;
+            if let Some(existing) = m.rows.iter().find(|r| {
+                r.fingerprint == record.fingerprint
+                    && (r.phase.poll() || r.phase == Phase::Preparing)
+            }) {
+                let key = existing.key.clone();
+                self.ai.managed.form.as_mut().unwrap().submitted = Some(key.clone());
+                self.ai.managed.check_now(key);
+                return Ok(());
+            }
+            record.save(&ctx)?;
+            let f = self.ai.managed.form.as_mut().unwrap();
+            f.submitted = Some(record.key.clone());
+            let terms = f.estimate.take();
+            self.ai
+                .managed
+                .run(ctx, record, Some((intent, inputs, terms)));
+            Ok(())
+        })();
+        if let Err(e) = answer
+            && let Some(f) = &mut self.ai.managed.form
+        {
+            f.error = Some(e);
+        }
+    }
+    fn poll_form(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let managed = &mut self.ai.managed;
+        let Some(f) = &mut managed.form else {
+            return false;
+        };
+        if f.intent.prompt != managed.prompt.text.trim() {
+            f.intent.prompt = managed.prompt.text.trim().to_owned();
+            f.reset();
+        }
+        if f.dirty.is_some()
+            && let Some(rx) = &f.estimate_rx
+        {
+            if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                tx.wake_after(Duration::from_millis(90));
+                return false;
+            }
+            f.estimate_rx = None;
+        }
+        if let Some(rx) = &f.estimate_rx {
+            match rx.try_recv() {
+                Ok(Ok(estimate)) => {
+                    f.cache = Some((f.inputs.clone(), estimate.bundle.clone()));
+                    f.estimate = Some(estimate);
+                    f.estimate_rx = None;
+                    return true;
+                }
+                Ok(Err(e)) => {
+                    tx.scroll_to_bottom("generation-scroll");
+                    f.error = Some(e);
+                    f.estimate_rx = None;
+                    return true;
+                }
+                Err(mpsc::TryRecvError::Empty) => tx.wake_after(Duration::from_millis(90)),
+                Err(_) => {
+                    f.error = Some("Check the price again.".into());
+                    f.estimate_rx = None;
+                    return true;
+                }
+            }
+        }
+        if let Some(at) = f.dirty {
+            if f.intent.prompt.is_empty() {
+                f.dirty = None;
+                return true;
+            }
+            if at == 0. {
+                f.dirty = Some(now + 0.45);
+                tx.wake_at(now + 0.45);
+                return true;
+            }
+            if now < at {
+                tx.wake_at(at);
+                return false;
+            }
+            f.dirty = None;
+            let intent = f.request();
+            let inputs = f.inputs.clone();
+            let ready = self.ready(&intent, &inputs);
+            let f = self.ai.managed.form.as_mut().unwrap();
+            match ready {
+                Err(e) => f.error = Some(e),
+                Ok(ctx) => {
+                    let (tell, rx) = mpsc::channel();
+                    f.estimate_rx = Some(rx);
+                    let cache = f.cache.take().filter(|(old, _)| old == &inputs);
+                    std::thread::spawn(move || {
+                        let result = match cache {
+                            Some((_, bundle)) => inputs
+                                .iter()
+                                .try_for_each(|v| v.verify(&ctx.doc, &ctx.files, &ctx.project))
+                                .map(|_| bundle),
+                            None => ctx.materials(&inputs).map(Arc::new),
+                        }
+                        .and_then(|bundle| jobs::estimate(&ctx.api, &intent, bundle, None));
+                        let _ = tell.send(result);
+                    });
+                    tx.wake_after(Duration::from_millis(90));
+                }
+            }
+            return true;
+        }
+        false
+    }
+    pub fn preview_input(&mut self, input: Input, tx: &mut Tx) {
+        let (tell, rx) = mpsc::channel();
+        self.ai.managed.preview_rx = Some(rx);
+        self.ai.managed.error = None;
+        let (doc, files, id) = (
+            self.history.project().clone(),
+            self.media.files.clone(),
+            self.projects.open.clone(),
+        );
+        std::thread::spawn(move || {
+            let _ = tell.send(Bundle::prepare(&doc, &files, &id, &[input]));
+        });
+        tx.wake_after(Duration::from_millis(80));
+    }
+    fn poll_input(&mut self, tx: &mut Tx) -> bool {
+        let m = &mut self.ai.managed;
+        let Some(rx) = &m.preview_rx else {
+            return false;
+        };
+        match rx.try_recv() {
+            Err(mpsc::TryRecvError::Empty) => {
+                tx.wake_after(Duration::from_millis(80));
+                return false;
+            }
+            Ok(Ok(bundle)) => {
+                if tx.open_path(&bundle.files[0].path).is_err() {
+                    m.error = Some("Couldn’t open this preview.".into());
+                }
+                m.preview = Some(Arc::new(bundle));
+            }
+            Ok(Err(e)) => m.error = Some(e),
+            Err(_) => m.error = Some("Preview stopped.".into()),
+        }
+        m.preview_rx = None;
+        true
+    }
+
+    fn owns_request(&self, key: &str) -> bool {
+        self.chat.working.as_ref().is_some_and(|w| {
+            matches!(self.chat.chats.now().items.get(w.asked),
+            Some(Item::You(message)) if message.0.iter().any(|r|r.generation.as_deref()==Some(key)))
+        })
+    }
+    fn deliver(&mut self, ctx: &Context, key: &str, assets: &[Asset]) -> Answer<()> {
+        if !self.projects.verify_trust_folder()
+            || self.ai_project()? != ctx.owner
+            || self.chat.is_working() && !self.owns_request(key)
+        {
+            return Err("Return to the original project and check the result.".into());
+        }
+        self.finish_writing();
+        self.save();
+        self.projects.saver.flush();
+        let before = self.chat.working.as_mut().map(|w| &mut w.before);
+        super::delivery::register(
+            &ctx.library,
+            &self.projects.open,
+            &ctx.project,
+            &mut self.history,
+            before,
+            assets,
+        )?;
+        let waker = self.chat.waker();
+        if let Some(w) = &mut self.chat.working {
+            w.watcher = Watcher::spawn(ctx.library.folder(&ctx.project), w.before.clone(), waker);
+        }
+        for a in assets {
+            self.media.importer.prepare(a, &ctx.files, ctx.doc.fps);
+        }
+        self.show_document();
+        Ok(())
+    }
+    pub fn poll_managed(&mut self, now: f64, tx: &mut Tx) -> bool {
+        let mut changed = self.poll_input(tx);
+        let identity = self
+            .account
+            .wallet
+            .session
+            .as_ref()
+            .and_then(|s| Some((s.scope.clone(), self.ai_project().ok()?)));
+        if self.ai.managed.identity != identity {
+            let mut next = Managed {
+                identity,
+                ..Default::default()
+            };
+            if self.ai.managed.identity.is_none() && next.identity.is_some() {
+                next.form = self.ai.managed.form.take();
+                next.prompt = std::mem::take(&mut self.ai.managed.prompt);
+                if let Some(f) = &mut next.form {
+                    f.reset();
+                }
+            }
+            self.ai.managed.leave_project();
+            next.parked = std::mem::take(&mut self.ai.managed.parked);
+            if let Some(session) = &self.account.wallet.session {
+                next.parked.retain(|(scope, _), _| scope == &session.scope);
+            } else {
+                next.parked.clear();
+            }
+            if let Some((key, rx)) = next.identity.as_ref().and_then(|id| next.parked.remove(id)) {
+                next.active = Some(key);
+                next.rx = Some(rx);
+            }
+            if let Ok(ctx) = self.cloud_context() {
+                match ctx.records() {
+                    Ok(rows) => {
+                        next.rows = rows;
+                        for r in &mut next.rows {
+                            if next.active.as_ref() == Some(&r.key) {
+                                continue;
+                            }
+                            if r.phase.poll() {
+                                next.next.insert(r.key.clone(), 0.);
+                            }
+                            if r.phase == Phase::Preparing {
+                                r.phase = Phase::Failed;
+                                r.error =
+                                    Some("Stopped before submission. Start a new request.".into());
+                            }
+                        }
+                        next.focus = next.active.clone().or_else(|| {
+                            next.rows
+                                .iter()
+                                .find(|r| r.phase.poll())
+                                .map(|r| r.key.clone())
+                        });
+                    }
+                    Err(e) => next.error = Some(e),
+                }
+            }
+            self.ai.managed = next;
+            changed = true;
+        }
+        changed |= self.poll_form(now, tx);
+        changed | self.drive_generation(now, |at| tx.wake_at(at))
+    }
+    pub(crate) fn drive_generation(&mut self, now: f64, mut wake: impl FnMut(f64)) -> bool {
+        let mut changed = false;
+        if self.ai.managed.identity.is_none() {
+            return changed;
+        }
+        let m = &mut self.ai.managed;
+        while let Some(rx) = &m.rx {
+            match rx.try_recv() {
+                Ok(Event::Progress(r)) => {
+                    m.remember(r);
+                    changed = true;
+                }
+                Ok(Event::Done(r, files)) => {
+                    m.rx = None;
+                    m.active = None;
+                    if !files.is_empty() {
+                        m.available = Some((r.key.clone(), files));
+                    }
+                    if r.phase.poll() && r.error.is_none() {
+                        m.misses.remove(&r.key);
+                        m.next.insert(
+                            r.key.clone(),
+                            now + if r.phase == Phase::Review { 30. } else { 2. },
+                        );
+                    } else if matches!(r.phase, Phase::Submitted | Phase::Queued | Phase::Running)
+                        && r.error.as_deref() != Some(SIGN_IN)
+                    {
+                        // Only read status after an ambiguous send or temporary outage.
+                        let misses = m.misses.entry(r.key.clone()).or_default();
+                        if *misses < 4 {
+                            *misses += 1;
+                            m.next
+                                .insert(r.key.clone(), now + 2f64.powi(i32::from(*misses)));
+                        }
+                    }
+                    if matches!(r.phase, Phase::Failed | Phase::Ready | Phase::Queued) {
+                        self.account.wallet.refresh();
+                    }
+                    m.remember(r);
+                    changed = true;
+                }
+                Err(mpsc::TryRecvError::Empty) => {
+                    wake(now + 0.1);
+                    break;
+                }
+                Err(_) => {
+                    m.rx = None;
+                    m.active = None;
+                    m.identity = None;
+                    return true;
+                }
+            }
+        }
+        if let Some((key, _)) = &self.ai.managed.available {
+            if self.media.importer.waiting > 0
+                || self.timeline.drag.is_some()
+                || self.canvas.drag.is_some()
+                || self.canvas.writing.is_some()
+                || (self.chat.is_working() && !self.owns_request(key))
+            {
+                wake(now + 0.3);
+                return changed;
+            }
+            let (key, assets) = self.ai.managed.available.take().unwrap();
+            let result = self.cloud_context().and_then(|ctx| {
+                self.deliver(&ctx, &key, &assets)?;
+                let mut r = self.ai.managed.row(&key).unwrap().clone();
+                r.phase = Phase::Imported;
+                r.save(&ctx)?;
+                self.ai.managed.remember(r);
+                Ok(())
+            });
+            self.ai.managed.next.remove(&key);
+            if let Err(e) = result
+                && let Some(r) = self.ai.managed.rows.iter_mut().find(|r| r.key == key)
+            {
+                r.error = Some(e);
+            }
+            changed = true;
+        }
+        let m = &mut self.ai.managed;
+        if !m.busy()
+            && let Some((key, at)) = m
+                .next
+                .iter()
+                .min_by(|a, b| a.1.total_cmp(b.1))
+                .map(|(k, v)| (k.clone(), *v))
+        {
+            if now < at {
+                wake(at);
+            } else if let Some(r) = m.row(&key).cloned() {
+                m.next.remove(&key);
+                if let Ok(ctx) = self.cloud_context() {
+                    self.ai.managed.run(ctx, r, None);
+                    wake(now + 0.1);
+                }
+            }
+        }
+        changed
+    }
+    pub fn visual_command(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+        let asked = self.chat.working.as_ref().ok_or("No active turn.")?.asked;
+        let Some(Item::You(message)) = self.chat.chats.now().items.get(asked) else {
+            return Err("No active message.".into());
+        };
+        if args == ["visual"] {
+            let refs=message.0.iter().enumerate().map(|(i,r)|json!({"request":i+1,
+                "references":inputs::available(self.history.project(),&r.attachments).iter().enumerate().map(|(n,v)|json!({
+                    "reference":n+1,"name":v.name,"video":v.video,"preview":v.preview,"sound":v.sound,"role":v.role
+                })).collect::<Vec<_>>()})).collect::<Vec<_>>();
+            return Ok(
+                json!({"items":self.account.wallet.catalog.items.iter().filter(|v|v.op().is_some()).collect::<Vec<_>>(),
+                "requests":refs,"run":"studio ai image REQUEST JSON or studio ai video REQUEST JSON. One creation per request. Use default quality unless requested.",
+                "example":{"capability":"video.generate.v1","prompt":"Move closer","references":[{"reference":1,"role":"first"}],"durationMs":5000},
+                "optional":["quality","aspectRatio","resolution","durationMs","count","references"],
+                "observe":"studio ai observe OPERATION. Poll until Imported, Failed or Review. Never repeat a submission. Only edit when asked."}),
+            );
+        }
+        if let ["observe", key] = args {
+            if !self.owns_request(key) {
+                return Err("This operation belongs to another turn.".into());
+            }
+            return self
+                .ai
+                .managed
+                .row(key)
+                .map(Record::report)
+                .ok_or_else(|| SIGN_IN.into());
+        }
+        let [tool, n] = args else {
+            return Err("Use studio ai visual.".into());
+        };
+        let index = n
+            .parse::<usize>()
+            .ok()
+            .and_then(|v| v.checked_sub(1))
+            .ok_or("Use a one-based request number.")?;
+        let request = message.0.get(index).ok_or("Unknown request.")?;
+        let intent: Intent = serde_json::from_str(body)
+            .map_err(|_| "Invalid generation options. Use studio ai visual.")?;
+        if (*tool == "video") != intent.capability.video() {
+            return Err("Use the matching image or video tool.".into());
+        }
+        let pins = inputs::available(self.history.project(), &request.attachments);
+        let inputs = inputs::resolve(&pins, &intent.references)?;
+        let ctx = self.cloud_context()?;
+        let record = Record::new(&ctx, &intent, &inputs, true)?;
+        if let Some(key) = &request.generation {
+            let old = self
+                .ai
+                .managed
+                .row(key)
+                .ok_or("Sign in with the original account to check this request.")?;
+            if old.fingerprint != record.fingerprint {
+                return Err(
+                    "This request already has different generation instructions. Don’t resubmit."
+                        .into(),
+                );
+            }
+            return Ok(old.report());
+        }
+        let refusal = self.ready(&intent, &inputs).err();
+        if self.ai.managed.busy() {
+            return Err("Wait for the current operation to finish.".into());
+        }
+        let mut record = record;
+        if let Some(why) = refusal {
+            record.phase = Phase::Failed;
+            record.error = Some(why);
+        }
+        record.save(&ctx)?;
+        if let Some(Item::You(message)) = self.chat.chats.now_mut().items.get_mut(asked) {
+            message.0[index].generation = Some(record.key.clone());
+        }
+        self.save_chats();
+        self.projects.saver.flush();
+        // A disk error must not leave a billed request with no link from Chat.
+        if !matches!(self.read_chats().now().items.get(asked),Some(Item::You(message)) if message.0.get(index).is_some_and(|r|r.generation.as_ref()==Some(&record.key)))
+        {
+            record.phase = Phase::Failed;
+            record.error = Some(
+                "Couldn’t save this turn. Check disk space before starting another request.".into(),
+            );
+            record.save(&ctx)?;
+        }
+        let result = record.report();
+        if record.phase == Phase::Failed {
+            self.ai.managed.remember(record);
+            return Ok(result);
+        }
+        self.ai
+            .managed
+            .run(ctx, record, Some((intent, inputs, None)));
+        Ok(result)
+    }
+}

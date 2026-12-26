@@ -29,9 +29,15 @@ fn before(folder: &Path) -> PathBuf {
 pub fn keep_before(folder: &Path, project: &Project) -> Result<()> {
     let path = before(folder);
     let json = serde_json::to_vec(project).expect("a document is plain data");
-    fs::create_dir_all(folder.join(CACHE))
-        .and_then(|()| fs::write(&path, json))
-        .map_err(at(&path))
+    let cache = folder.join(CACHE);
+    if cache.is_symlink() || path.is_symlink() {
+        return Err(at(&path)(std::io::ErrorKind::InvalidInput.into()));
+    }
+    fs::create_dir_all(&cache).map_err(at(&cache))?;
+    let mut temp = tempfile::NamedTempFile::new_in(&cache).map_err(at(&cache))?;
+    std::io::Write::write_all(&mut temp, &json).map_err(at(&path))?;
+    temp.persist(&path).map_err(|e| at(&path)(e.error))?;
+    Ok(())
 }
 
 /// The document in `folder`, if it may follow the one from [`keep_before`], or `known` where the
@@ -113,6 +119,18 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn saving_the_agent_baseline_rejects_redirected_files() {
+        let (root, doc) = folder();
+        let path = before(root.path());
+        let other = root.path().join("other");
+        fs::write(&other, "untouched").unwrap();
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&other, path).unwrap();
+        assert!(keep_before(root.path(), &doc).is_err());
+        assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
+    }
     #[test]
     fn a_good_document_is_taken_with_its_length_set_right() {
         let (folder, mut project) = folder();

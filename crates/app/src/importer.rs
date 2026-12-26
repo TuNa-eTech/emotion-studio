@@ -447,7 +447,7 @@ fn peaks(asset: &Asset, files: &Files) -> Vec<u8> {
     peaks
 }
 
-fn import(
+pub(crate) fn import(
     library: &Library,
     project: &str,
     fps: u32,

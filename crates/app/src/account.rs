@@ -6,6 +6,10 @@
 //!
 //! The token never leaves this file and the encrypted store. It is not in preferences, logs or
 //! anything an agent is given.
+pub mod cloud;
+#[cfg(any(test, debug_assertions))]
+mod simulator;
+pub mod wallet;
 use std::{
     sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, TryRecvError},
     time::{Duration, Instant},
@@ -76,6 +80,7 @@ pub struct Notice {
 
 #[derive(Default)]
 pub struct Account {
+    pub wallet: wallet::Wallet,
     pub state: State,
     pub notice: Option<Notice>,
     job: Option<Job>,
@@ -196,6 +201,7 @@ impl Account {
                 None
             }
             Event::Refused => {
+                self.wallet.clear();
                 self.state = State::Out;
                 self.notify("You’ve been signed out", "Sign in again to continue.", true);
                 Some(Next::Forget)
@@ -246,6 +252,13 @@ impl Studio {
 
     /// Signs this Mac out even if the server cannot be told.
     pub fn sign_out(&mut self) {
+        #[cfg(debug_assertions)]
+        if rune::is_headless() && self.account.wallet.session.is_some() {
+            self.account.wallet.clear();
+            self.ai.managed = Default::default();
+            self.account = Account::default();
+            return;
+        }
         self.account.job = None;
         let server = Server::chosen();
         let saved = Saved::read(&server);
@@ -253,6 +266,8 @@ impl Studio {
             self.account.notify("Couldn’t sign out", NOT_REMOVED, true);
             return;
         }
+        self.account.wallet.clear();
+        self.ai.managed = Default::default();
         self.account.state = State::Out;
         self.account.notify(
             "You’re signed out",
@@ -266,6 +281,13 @@ impl Studio {
 
     /// Shows who was signed in last, and asks the server whether they still are.
     pub fn restore_account(&mut self, waker: Waker) {
+        #[cfg(debug_assertions)]
+        if rune::is_headless()
+            && let Some(account) = simulator::preview()
+        {
+            self.account = account;
+            return;
+        }
         if online() {
             self.account.run(Some(waker), |_, tell| {
                 restore(&Server::chosen(), tell);
@@ -288,6 +310,7 @@ impl Studio {
                 Some(Next::OpenPage(_)) => self.open_sign_in_page(tx),
                 Some(Next::ComeForward) => tx.focus_window(WINDOW),
                 Some(Next::Forget) => {
+                    self.ai.managed = Default::default();
                     if let Err(error) = vault::delete_account(STUDIO) {
                         tracing::warn!(error, "a refused sign-in is still saved");
                     }
@@ -299,7 +322,7 @@ impl Studio {
     }
 
     pub fn poll_account(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let news = self.take_account_news(tx);
+        let news = self.take_account_news(tx) | self.poll_wallet(now, tx);
         if let Some(notice) = self.account.notice.as_mut().filter(|n| !n.failed) {
             let until = *notice.until.get_or_insert(now + SHOWN);
             if now >= until {

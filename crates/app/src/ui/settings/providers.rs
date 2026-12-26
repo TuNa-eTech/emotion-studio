@@ -116,6 +116,7 @@ pub fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
         (1, Some(d)) => rows.extend(usage::view(s, d, project, k)),
         (1, None) => rows.push(label("Audio usage is unavailable.", k)),
         (_, data) => {
+            rows.push(label("Personal connections use your own account. Your provider may charge separately. No Emotion credits or trial requests are used.",k));
             rows.push(voice::connection(s, k));
             if let Some(d) = data {
                 rows.extend(connections(s, d, k));

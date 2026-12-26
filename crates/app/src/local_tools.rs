@@ -7,6 +7,8 @@ use emotion_project::{Clip, Content, Edit, Gesture, Project, Track};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ops::Range;
+mod placement;
+pub(crate) use placement::{Call as PlaceCall, Placement};
 
 macro_rules! catalog {
     ($($op:ident => ($id:literal,$name:literal,$group:literal,$detail:literal,$value:expr)),+ $(,)?)=>{
@@ -417,7 +419,10 @@ pub fn prepare(doc: &Project, d: &Draft, missing: impl Fn(&str) -> bool) -> Resu
     if d.steps.len() > 32 {
         return Err("Choose at most 32 steps".into());
     }
-    if d.at >= doc.duration
+    // An explicit insertion can extend the project beyond its current end.
+    // A stale playhead or a range still has to point inside it.
+    let extending = d.steps.iter().all(|s| s.op == Insert && s.frame.is_some());
+    if (d.at >= doc.duration && !extending)
         || d.range
             .as_ref()
             .is_some_and(|r| r.start >= r.end || r.end > doc.duration)
@@ -439,7 +444,7 @@ pub fn prepare(doc: &Project, d: &Draft, missing: impl Fn(&str) -> bool) -> Resu
         }
         let at = step.frame.unwrap_or(d.at);
         let r = range_for(d, step);
-        if at >= p.duration
+        if (at >= p.duration && !(step.op == Insert && step.frame.is_some()))
             || r.as_ref()
                 .is_some_and(|r| r.start >= r.end || r.end > p.duration)
         {

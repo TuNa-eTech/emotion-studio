@@ -1,6 +1,6 @@
 # Rune UI checks
 
-Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh), [Brand Chat](brand-chat.sh) and [Chat replies](chat-reply.sh) CLI stubs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
+Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh), [Brand Chat](brand-chat.sh) [Chat replies](chat-reply.sh) and [generation](generation.sh) CLI stubs. Generation cases use a loopback HTTP simulator and a temporary session. The debug fixture is limited to scripted Rune runs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
 
 Review `out/verification/ui/<case>/` for the Rune script, stderr log, final element tree and screenshot. A failed image comparison also saves a white-on-black difference mask. A scenario that fails before its screenshot may only have a log and script.
 
@@ -11,7 +11,11 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | brand-update, brand-sources | Resolve a color conflict, retain a custom role and publish from kit chat. Open /sources and type a URL without fetching. |
 | brand-author, brand-exception | At 860 × 560, enter a custom style and publish it or persist a clip exception and reopen Review. |
 | desktop, narrow | Panel and composer controls fit and do not overlap their neighbours. Sidebar collapses at 1024 × 650. |
-| scroll | Scroll the abilities list on a narrow window. The eighth item must fit inside the popup. |
+| scroll | Scroll the abilities list on a narrow window. The last of twelve items must fit inside the popup. |
+| generation-wallet, generation-balance | At 860 × 560, show the verified wallet, then check the balance and hold and settlement entries after an image reaches Media. |
+| generation-quote, generation-wide, generation-short | Open Tools from the keyboard, verify prompt focus and a pinned price and refund policy at 860 × 560 and 1280 × 720. Scroll to the precise shortfall and recovery action without losing the draft. |
+| generation-input, generation-manual | Pin a Preview frame via `@`, select its role and check file preview access. Double-click Generate, then scroll to the single saved result. |
+| generation-chat, generation-retry | Use real CLI calls from a disposable agent. Recover a lost submission, insert at 12 seconds, reject duplicate placement and undo. Retry a failed agent turn with the same operation and require a request for any timeline edit. |
 | home, search | Opening the page or command palette focuses its input. |
 | dna-style, dna-pin | Find Bếp using `@Bep`, supply the matching dish and use a rule once at 860 × 560 or pin its version for the project. |
 | dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, select a project observation and accept it, or approve one simulated proposal in a disposable folder. |

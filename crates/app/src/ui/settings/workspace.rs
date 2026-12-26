@@ -124,20 +124,18 @@ fn general(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
         State::In { email } if !email.is_empty() => format!("Signed in as {email}."),
         _ => account::name(s),
     };
+    let mut account_rows = vec![setting(
+        s,
+        "Account",
+        label(about, k),
+        btn("account-action", words, k, move |s, t| {
+            account::choose(s, id, t)
+        }),
+        k,
+    )];
+    account_rows.extend(credits_panel(s, k));
     vec![
-        group(
-            "Emotion Studio account",
-            vec![setting(
-                s,
-                "Account",
-                label(about, k),
-                btn("account-action", words, k, move |s, t| {
-                    account::choose(s, id, t)
-                }),
-                k,
-            )],
-            k,
-        ),
+        group("Emotion Studio account", account_rows, k),
         group(
             "Appearance",
             vec![
@@ -564,4 +562,244 @@ fn about(s: &Studio, k: &Kit) -> Vec<El> {
             k,
         ),
     ]
+}
+
+fn credits_panel(s: &Studio, k: &Kit) -> Vec<El> {
+    use crate::account::{cloud::credits, wallet::Action};
+    let w = &s.account.wallet;
+    if !matches!(s.account.state, State::In { .. }) {
+        return vec![line(k).child(label("Editing, local models and personal connections are free to use without signing in. Your provider may charge separately.",k))];
+    }
+    let date = |value: &str| value.get(..10).unwrap_or("—").to_owned();
+    let body = || col().w_full().min_w(0.).padding(16.).gap(8.);
+    let mut rows = vec![];
+    let title = match w.access.as_ref().map(|a| a.plan.as_str()) {
+        Some("pro") => "Pro",
+        Some("trial") => "Trial",
+        Some("free") => "Free",
+        _ if w.legacy_balance.is_some() => "Credit balance",
+        _ if w.busy() => "Loading credits…",
+        _ => "Credits unavailable",
+    };
+    let mut balances = body().key("wallet").child(
+        row()
+            .w_full()
+            .center_y()
+            .child(
+                text(title)
+                    .font(k.ty.ui_medium)
+                    .color(k.c.text_base)
+                    .min_w(0.)
+                    .grow(1.)
+                    .wrap(),
+            )
+            .child(
+                btn("wallet-refresh", "Refresh", k, |s, _| {
+                    s.wallet_action(Action::Refresh)
+                })
+                .disabled(w.busy()),
+            ),
+    );
+    if let Some(a) = &w.access {
+        balances = balances.child(
+            text(format!(
+                "{} credits available",
+                credits(a.available_credits)
+            ))
+            .font(k.ty.ui_medium)
+            .color(k.c.text_base)
+            .wrap()
+            .w_full(),
+        );
+        let period = if a.plan == "trial" {
+            "Trial"
+        } else {
+            "This period"
+        };
+        for (name, n) in [
+            (period, a.period_credits),
+            ("Purchased", a.top_up_credits),
+            ("Other grants", a.manual_credits),
+            ("Held", a.held_credits),
+            ("Locked", a.locked_credits),
+            ("Expired", a.expired_credits),
+        ] {
+            if n == 0 && matches!(name, "Other grants" | "Expired") {
+                continue;
+            }
+            balances = balances.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(label(name, k).min_w(0.).grow(1.))
+                    .child(text(credits(n)).font(k.ty.ui_compact).color(k.c.text_base)),
+            );
+        }
+        if let Some(end) = &a.period_end {
+            balances = balances.child(label(
+                format!(
+                    "Period ends {} UTC. Unused period credits expire.",
+                    date(end)
+                ),
+                k,
+            ));
+        }
+        if a.plan == "free" || !a.enabled || a.locked_credits > 0 {
+            balances=balances.child(label(if a.plan=="pro"{"Generation is restricted. Check your subscription or contact support."}else{"Purchased credits require Pro. Editing and personal connections remain available."},k));
+        }
+        for q in &a.quotas {
+            let left = q.limit.saturating_sub(q.used.saturating_add(q.held));
+            let reset = q
+                .resets_at
+                .as_ref()
+                .map_or(String::new(), |t| format!(" Resets {} UTC.", date(t)));
+            balances = balances.child(label(
+                format!(
+                    "{left} of {} {} requests left. {} used, {} held.{reset}",
+                    q.limit, q.kind, q.used, q.held
+                ),
+                k,
+            ));
+        }
+    }
+    if let Some(n) = w.legacy_balance {
+        balances = balances.child(label(
+            format!("{} credits on the previous service", credits(n)),
+            k,
+        ));
+    }
+    if let Some(e) = &w.error {
+        balances = balances.child(label(e, k).role("alert"));
+    }
+    rows.push(balances);
+    if !w.status.is_empty() || w.offers.is_some() || w.access.is_some() {
+        let mut pay = body().key("wallet-billing");
+        if !w.status.is_empty() {
+            pay = pay.child(label(&w.status, k));
+        }
+        if w.pending && !w.status.contains("review") {
+            pay = pay.child(
+                btn("checkout-resume", "Reopen checkout", k, |s, _| {
+                    s.wallet_action(Action::Resume)
+                })
+                .disabled(w.busy()),
+            );
+        }
+        if let Some(a) = &w.access {
+            if let Some(o) = &w.offers {
+                let pro = a.plan == "pro";
+                let offer = if pro {
+                    format!(
+                        "From ${} USD for {} credits. Purchased credits carry over.",
+                        o.min_top_up_usd,
+                        credits(o.min_top_up_usd.saturating_mul(o.credits_per_usd))
+                    )
+                } else {
+                    format!(
+                        "Pro costs ${}.{:02} USD per month for {} credits.",
+                        o.pro_price_cents / 100,
+                        o.pro_price_cents % 100,
+                        credits(o.pro_credits)
+                    )
+                };
+                pay = pay.child(label(offer, k));
+                if o.enabled && !w.pending {
+                    pay = pay.child(
+                        Button::new(if pro { "Buy credits" } else { "Upgrade to Pro" })
+                            .variant(ButtonVariant::Contrast)
+                            .on_press(move |s: &mut Studio| {
+                                s.wallet_action(if pro { Action::TopUp } else { Action::Pro })
+                            })
+                            .disabled(w.busy())
+                            .build(k)
+                            .key("wallet-checkout")
+                            .help("Open Polar in your browser"),
+                    );
+                } else if !o.enabled {
+                    pay = pay.child(label("Purchases are currently unavailable.", k));
+                }
+            } else {
+                pay = pay.child(label("No purchase offers available.", k));
+            }
+            if a.plan == "pro" || a.top_up_credits > 0 {
+                pay = pay.child(
+                    btn("wallet-portal", "Manage subscription", k, |s, _| {
+                        s.wallet_action(Action::Portal)
+                    })
+                    .disabled(w.busy()),
+                );
+            }
+        }
+        rows.push(pay);
+    }
+    if !w.history.is_empty() || w.access.is_some() {
+        let mut history = body().key("wallet-history").child(
+            text("Credit history")
+                .font(k.ty.ui_medium)
+                .color(k.c.text_base),
+        );
+        if w.history_failed {
+            history = history.child(label(
+                "Couldn’t load credit history. Refresh to try again.",
+                k,
+            ));
+        } else if w.history.is_empty() {
+            history = history.child(label("No credit activity yet.", k));
+        }
+        for entry in &w.history {
+            let reason = match entry.kind.as_str() {
+                "grant" => "Credit grant",
+                "settle" => "Settlement",
+                "hold" => "Hold",
+                "expire" => "Expiry",
+                "reversal" => "Reversal",
+                _ => "Adjustment",
+            };
+            let source = match entry.source.as_deref() {
+                Some("topup") => "Purchased",
+                Some("pro") => "Pro",
+                Some("trial") => "Trial",
+                Some("manual") => "Manual",
+                _ => "",
+            };
+            let job = entry
+                .job_id
+                .as_ref()
+                .and_then(|id| id.get(..8))
+                .map_or(String::new(), |id| format!("  Job {id}"));
+            history = history.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .gap(8.)
+                    .child(
+                        label(
+                            format!("{}  {source} {reason}{job}", date(&entry.created_at)),
+                            k,
+                        )
+                        .min_w(0.)
+                        .grow(1.),
+                    )
+                    .child(
+                        text(format!(
+                            "{}{}",
+                            if entry.amount < 0 { "−" } else { "+" },
+                            credits(entry.amount.unsigned_abs())
+                        ))
+                        .font(k.ty.ui_compact)
+                        .color(k.c.text_base),
+                    ),
+            );
+        }
+        if w.more {
+            history = history.child(
+                btn("older-credits", "Show older entries", k, |s, _| {
+                    s.wallet_action(Action::Older)
+                })
+                .disabled(w.busy()),
+            );
+        }
+        rows.push(history);
+    }
+    rows
 }

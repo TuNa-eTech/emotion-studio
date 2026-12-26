@@ -1,0 +1,21 @@
+{
+  "access": {"plan":"pro","enabled":true,"availableCredits":200000,"periodCredits":120000,"topUpCredits":80000,"heldCredits":0,"lockedCredits":0,"manualCredits":0,"expiredCredits":0,"periodEnd":"2027-02-01T00:00:00.000Z","quotas":[]},
+  "catalog": {"items":[{"capability":"video.generate.v1","quality":"High","isDefault":true,"aspectRatios":["16:9"],"resolutions":["720p"],"durationsMs":[5000],"maxReferences":1,"roles":["first"],"maxCount":1,"allowAudio":true}]},
+  "quote": {"quoteId":"00000000-0000-4000-a000-000000000001","requiredCredits":320000,"availableCredits":320000,"quality":"High","refundPercent":75,"expiresAt":"2027-01-20T00:05:00.000Z","preflight":false},
+  "requests":[
+    {"capability":"image.generate.v1","input":{"prompt":"Bình minh","count":1}},
+    {"capability":"image.edit.v1","input":{"prompt":"Đổi màu","assets":[{"assetId":"00000000-0000-4000-a000-000000000010","role":"reference"}]}},
+    {"capability":"video.generate.v1","input":{"prompt":"Gió nhẹ","durationMs":5000,"quality":"High","resolution":"720p","aspectRatio":"16:9","includeAudio":false}},
+    {"capability":"video.generate.v1","input":{"prompt":"Gió nhẹ","durationMs":5000,"assets":[{"assetId":"00000000-0000-4000-a000-000000000011","role":"first"},{"assetId":"00000000-0000-4000-a000-000000000012","role":"last"}]}},
+    {"capability":"video.edit.v1","input":{"prompt":"Đổi màu","assets":[{"assetId":"00000000-0000-4000-a000-000000000013","role":"source"}]}},
+    {"capability":"video.extend.v1","input":{"prompt":"Thêm cảnh","durationMs":5000,"assets":[{"assetId":"00000000-0000-4000-a000-000000000013","role":"source"}]}}
+  ],
+  "job": {"id":"00000000-0000-4000-a000-000000000020","status":"needs_review","capability":"video.generate.v1","heldCredits":320000,"chargedCredits":null,"resultUrl":null,"createdAt":"2027-01-20T00:00:00.000Z","finishedAt":null},
+  "errors":[
+    {"error":{"code":"plan_required","message":"Cần gói Pro."}},
+    {"error":{"code":"trial_quota_exhausted","message":"Đã hết lượt.","kind":"video","used":1,"held":0,"limit":1,"resetsAt":"2027-02-01T00:00:00.000Z"}},
+    {"error":{"code":"insufficient_credit","message":"Không đủ credit để tạo video.","requiredCredits":320000,"availableCredits":200000,"shortfallCredits":120000}},
+    {"error":{"code":"quote_expired","message":"Cần lấy báo giá mới."}}
+  ],
+  "checkout":{"id":"00000000-0000-4000-a000-000000000030","status":"pending"}
+}

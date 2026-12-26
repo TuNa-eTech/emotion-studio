@@ -14,6 +14,10 @@ pub const NAME: &str = "studio";
 const HELP: &str = "\
 studio schema          reads project.json fields, editing rules and an example
 studio tools list      lists editing tools. Run studio tools run JSON during a chat turn.
+studio ai visual       lists Emotion Image Gen and Emotion Video Gen options and the current request references
+studio ai image REQUEST JSON   generates an image with Emotion credits. Use studio ai video REQUEST JSON for video.
+studio ai observe OPERATION    read status only, including the new Media IDs when imported
+studio tools place JSON    place one returned Media ID only when asked
 studio ai list         lists available audio tasks. Use studio ai describe TASK for inputs.
 studio ai generate JSON   runs speech, dialogue, sound or music now and auto-adds to the timeline. Charges may apply.
 studio ai wait PLAN    waits up to 30 seconds for generation results

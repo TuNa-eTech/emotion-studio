@@ -17,6 +17,14 @@ pub struct Reference {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub path: Vec<Point>,
     clips: Vec<Span>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub preview: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sound: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<emotion_ai_core::visual::Role>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scene: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Point {
@@ -34,6 +42,8 @@ struct Span {
     asset: Option<String>,
     frames: Range<u32>,
     source: Range<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    content: Option<String>,
 }
 impl Span {
     fn new(c: &Clip) -> Self {
@@ -46,6 +56,9 @@ impl Span {
             asset: c.content.asset().map(str::to_owned),
             frames: c.start..c.end(),
             source: at..at.saturating_add(c.duration),
+            content: Some(emotion_ai_core::digest(
+                &serde_json::to_vec(c).unwrap_or_default(),
+            )),
         }
     }
     fn find<'a>(&self, p: &'a Project) -> Option<&'a Clip> {
@@ -100,7 +113,24 @@ impl Reference {
             label,
             path: vec![],
             clips,
+            preview: false,
+            sound: false,
+            role: None,
+            scene: Some(Self::fingerprint(p)),
         }
+    }
+    fn fingerprint(p: &Project) -> String {
+        emotion_ai_core::digest(
+            &serde_json::to_vec(&(p.fps, p.size, &p.background, &p.clips, &p.tracks))
+                .unwrap_or_default(),
+        )
+    }
+    pub fn check_input(&self, p: &Project) -> bool {
+        self.status(p).is_none()
+            && self
+                .scene
+                .as_ref()
+                .is_some_and(|s| s == &Self::fingerprint(p))
     }
     pub fn ids(&self) -> impl Iterator<Item = &str> {
         self.clips.iter().map(|clip| clip.id.as_str())
@@ -109,10 +139,15 @@ impl Reference {
         if self.clips.iter().any(|s| s.find(p).is_none()) {
             return Some("Missing clip");
         }
-        let changed = self
-            .clips
-            .iter()
-            .any(|s| s.find(p).is_some_and(|c| Span::new(c) != *s));
+        let changed = self.clips.iter().any(|s| {
+            s.find(p).is_some_and(|c| {
+                let mut current = Span::new(c);
+                if s.content.is_none() {
+                    current.content = None;
+                }
+                current != *s
+            })
+        });
         (changed
             || self.fps != p.fps
             || self.frame >= p.duration
@@ -222,6 +257,7 @@ mod tests {
         assert_eq!(r.clips.len(), 1);
         assert_eq!(r.clips[0].frames, 15..145);
         let mut req = Request {
+            generation: None,
             attachments: vec![Attachment::Timeline(Box::new(r.clone()))],
             picks: vec![Pick::new(p.clip("subtitle").unwrap(), None, None)],
             frame: 175,
