@@ -1,4 +1,5 @@
 //! The settings rail replaces the project rail while the editor stays mounted in Studio.
+mod billing;
 mod providers;
 mod tools;
 mod voice;
@@ -95,6 +96,7 @@ fn glyph(section: Section) -> Option<&'static Icon> {
     use Section::*;
     Some(match section {
         General => &icons::SETTINGS,
+        Billing => &icons::WALLET,
         Editing => &icons::BLADE,
         Export => &icons::EXPORT,
         Storage => &icons::FOLDER,
@@ -132,11 +134,11 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
         .grow(1.)
         .scroll(ScrollSpec::default())
         .gap(3.);
-    for (i, section) in Section::ALL.into_iter().enumerate() {
-        if let Some(title) = match i {
-            0 => Some("WORKSPACE"),
-            5 => Some("AI & TOOLS"),
-            8 => Some("APPLICATION"),
+    for section in Section::ALL {
+        if let Some(title) = match section {
+            Section::General => Some("WORKSPACE"),
+            Section::Agents => Some("AI & TOOLS"),
+            Section::About => Some("APPLICATION"),
             _ => None,
         } {
             list = list.child(
@@ -256,6 +258,7 @@ pub fn view(s: &Studio, (width, height): (f32, f32), k: &Kit, over: &mut Vec<El>
         matches(s, k)
     } else {
         match sec {
+            Billing => billing::content(s, k),
             Agents => tools::agents(s, k),
             Models => tools::models(s, k),
             Voice => providers::content(s, k, over),

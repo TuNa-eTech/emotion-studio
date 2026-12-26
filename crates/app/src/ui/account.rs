@@ -47,10 +47,12 @@ pub fn press(s: &mut Studio, tx: &mut Tx) {
     }
     let (id, words) = action(s);
     let menu = PopupMenu::new()
-        .item(PopupItem::new(id, words))
+        .item(PopupItem::new("billing", "Plans & credits…"))
+        .item(PopupItem::new("settings", "Account settings…"))
         .separator()
-        .item(PopupItem::new("settings", "Account settings…"));
+        .item(PopupItem::new(id, words));
     tx.popup_menu(menu, "account", |s: &mut Studio, picked, tx| match picked {
+        Some("billing") => s.open_billing("account", tx),
         Some("settings") => {
             s.go(Page::Settings);
             s.settings.focus = Some("account".into());

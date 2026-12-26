@@ -140,7 +140,9 @@ fn answer(
     } else {
         0
     };
-    let balance = if held {
+    let balance = if mode == "billing_free" {
+        0
+    } else if held {
         release
     } else if mode == "short" {
         200000
@@ -148,6 +150,13 @@ fn answer(
         320000
     };
     match (method, route) {
+        ("GET", "/ai/access") if mode == "billing_free" => json(
+            200,
+            json!({
+                "plan":"free", "enabled":false, "availableCredits":0, "periodCredits":0,
+                "topUpCredits":0, "lockedCredits":0, "heldCredits":0, "periodEnd":null, "quotas":[]
+            }),
+        ),
         ("GET", "/ai/access") => {
             let mut access = fx["access"].clone();
             if mode != "short" {
@@ -197,9 +206,21 @@ fn answer(
         }
         ("GET", "/billing/offers") => json(
             200,
-            json!({"enabled":false,"proPriceCents":999,"proCredits":2800000,"minTopUpUsd":5,"creditsPerUsd":200000}),
+            json!({
+                "enabled": matches!(mode, "billing_free" | "billing_pro"),
+                "currency": "usd", "proPriceCents": 999, "proCredits": 2800000,
+                "minTopUpUsd": 5, "maxTopUpUsd": 100, "creditsPerUsd": 200000
+            }),
         ),
         ("GET", "/credits") => json(200, json!({"balance":balance})),
+        ("GET", "/credits/entries?limit=20") if mode == "billing_free" => json(200, json!([])),
+        ("GET", "/credits/entries?limit=20") if mode == "billing_pro" => json(
+            200,
+            json!([
+                {"id":CHECKOUT,"kind":"grant","source":"topup","amount":80000,"createdAt":"2026-12-26T00:00:01Z"},
+                {"id":IMAGE,"kind":"grant","source":"pro","amount":240000,"createdAt":"2026-12-26T00:00:00Z"}
+            ]),
+        ),
         ("GET", "/credits/entries?limit=20") => {
             let mut entries = vec![
                 json!({"id":IMAGE,"kind":"grant","source":"pro","amount":if mode=="short"{200000}else{320000},"createdAt":"2026-12-26T00:00:00Z","extra":1}),
@@ -482,6 +503,8 @@ pub(super) fn preview() -> Option<super::Account> {
         "speech" => "speech",
         "trial" => "trial",
         "pro" => "pro",
+        "billing_free" => "billing_free",
+        "billing_pro" => "billing_pro",
         "lost" => "lost",
         "long" => "long",
         _ => return None,
@@ -493,7 +516,22 @@ pub(super) fn preview() -> Option<super::Account> {
         make_video(&path, "blue", 5);
         server.log.lock().unwrap().video = std::fs::read(path).unwrap();
     }
-    let mut session = server.session();
+    let mut account = fixture_account(&server);
+    // The private server shuts down with the temporary session.
+    let session = account.wallet.session.as_mut().unwrap();
+    Arc::get_mut(session).unwrap().simulator = Some(server.log);
+    Some(account)
+}
+
+#[cfg(test)]
+pub(super) fn billing_fixture() -> (super::Account, impl Fn() -> Vec<Value>) {
+    let server = Mock::start("billing_pro");
+    let account = fixture_account(&server);
+    (account, move || server.log.lock().unwrap().checkout.clone())
+}
+
+fn fixture_account(server: &Mock) -> super::Account {
+    let session = server.session();
     let mut account = super::Account {
         state: super::State::In {
             email: "editor@example.invalid".into(),
@@ -503,13 +541,11 @@ pub(super) fn preview() -> Option<super::Account> {
     let w = &mut account.wallet;
     w.access = Some(session.get("ai/access").unwrap());
     w.catalog = session.get("ai/catalog").unwrap();
-    w.offers = session.get("billing/offers").ok();
+    w.set_offers(session.get("billing/offers").ok());
     w.history = session.get("credits/entries?limit=20").unwrap();
-    // The private server shuts down with the temporary session.
-    Arc::get_mut(&mut session).unwrap().simulator = Some(server.log);
     w.email = Some("editor@example.invalid".into());
     w.session = Some(session);
-    Some(account)
+    account
 }
 
 #[cfg(test)]
@@ -1416,9 +1452,9 @@ mod tests {
             let (mock, ctx, _) = context(mode);
             let path = ctx.root.join("checkout.json");
             assert!(checkout(&ctx.api, &path, Action::TopUp, 5).is_err());
-            assert!(payment(&ctx.api, &path).unwrap().1);
+            assert!(payment(&ctx.api, &path).unwrap().pending());
             assert!(checkout(&ctx.api, &path, Action::Resume, 0).is_err());
-            let pending = payment(&ctx.api, &path).unwrap().1;
+            let pending = payment(&ctx.api, &path).unwrap().pending();
             assert_eq!(pending, mode == "before_busy", "{mode}");
             if pending {
                 assert!(checkout(&ctx.api, &path, Action::Pro, 0).is_err());
@@ -1480,7 +1516,7 @@ mod tests {
                 assert!(!path.exists());
                 continue;
             }
-            assert!(payment(&ctx.api, &path).unwrap().1);
+            assert!(payment(&ctx.api, &path).unwrap().pending());
             checkout(&ctx.api, &path, Action::Resume, 0).unwrap();
             let log = mock.log.lock().unwrap();
             assert_eq!(log.checkout[0], log.checkout[1]);
@@ -1489,10 +1525,10 @@ mod tests {
         let (mock, ctx, _) = context("pro");
         let path = ctx.root.join("checkout.json");
         checkout(&ctx.api, &path, Action::Pro, 0).unwrap();
-        assert!(payment(&ctx.api, &path).unwrap().1);
+        assert!(payment(&ctx.api, &path).unwrap().pending());
         assert!(!std::fs::read_to_string(&path).unwrap().contains("https://"));
         checkout(&ctx.api, &path, Action::Resume, 0).unwrap();
-        assert!(!payment(&ctx.api, &path).unwrap().1);
+        assert!(!payment(&ctx.api, &path).unwrap().pending());
         assert!(!path.exists());
         let log = mock.log.lock().unwrap();
         assert_eq!(log.checkout.len(), 2);

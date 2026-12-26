@@ -9,9 +9,7 @@ use crate::{
         managed::Form,
     },
     layout::Panel,
-    pages::Page,
     request::Attachment,
-    settings::Section,
 };
 use emotion_ai_core::visual::{Item, Operation, Role, VOICES};
 use rune::Key;
@@ -31,38 +29,12 @@ fn close(s: &mut Studio, tx: &mut Tx) {
     s.ai.managed.reviewing = None;
     tx.focus("composer", false);
 }
-fn account(s: &mut Studio, tx: &mut Tx) {
-    s.go(Page::Settings);
-    s.settings.focus = Some("account".into());
-    s.visit_settings(Section::General, Some("Account"), tx);
-}
 fn remedy(s: &Studio, k: &Kit, id: &str) -> El {
-    use crate::account::wallet::Action;
-    let wallet = &s.account.wallet;
-    if matches!(s.account.state, State::In { .. })
-        && !wallet.pending
-        && wallet.offers.as_ref().is_some_and(|o| o.enabled)
-        && let Some(access) = &wallet.access
-    {
-        let pro = access.plan == "pro";
-        return key(
-            if pro { "Buy credits" } else { "Upgrade to Pro" },
-            id,
-            k,
-            move |s, _| s.wallet_action(if pro { Action::TopUp } else { Action::Pro }),
-        )
-        .disabled(wallet.busy());
-    }
-    key(
-        if matches!(s.account.state, State::Out) {
-            "Sign in"
-        } else {
-            "View account"
-        },
-        id,
-        k,
-        account,
-    )
+    let label = match &s.account.wallet.access {
+        Some(a) if a.plan == "pro" => "View credits",
+        _ => "View plans",
+    };
+    key(label, id, k, |s, tx| s.open_billing("composer", tx))
 }
 pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
     let mut result = col()

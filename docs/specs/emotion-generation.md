@@ -2,7 +2,9 @@
 
 Editors can generate from **+ → Tools**, `/tools` or Chat. The two manual tools use the same account service as the two Chat abilities. `@` selects references. Project trust still controls the existing send approval and every CLI keeps its permission checks.
 
-This L4 change affects app, AI core, library and xtask. It preserves PRJ-01, TL-01/03, MEDIA-01, CHAT-01/02/05, AI-01/02/03, ACC-01/02 and UI-01. See AI-04 through AI-07 and ACC-03 in [product rules](../product/rules.md).
+Open **Plans & credits** in the sidebar, Settings or the command palette (⌘K) to see the current plan, balance and credit history. If generation stops for insufficient credits, you can visit the same page and return to your draft. Signing in loads the offer from the service. When sales are available, choose **Upgrade to Pro** or, on Pro, enter a whole USD amount and check the credit preview before choosing **Buy credits**. Review the final total in Polar. Monthly credits expire each period and purchased credits carry over.
+
+This L4 change affects app, AI core, library and xtask. It preserves PRJ-01, TL-01/03, MEDIA-01, CHAT-01/02/05, AI-01/02/03, ACC-01/02 and UI-01. See AI-04 through AI-07 and ACC-03/04 in [product rules](../product/rules.md).
 
 | Plan | Observable behavior | Retained checks |
 | --- | --- | --- |

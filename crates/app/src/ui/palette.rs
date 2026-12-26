@@ -112,6 +112,7 @@ fn entry(s: &Studio, command: &Command, index: usize, marked: bool, k: &Kit) -> 
                 Command::Reveal => &icons::FOLDER,
                 Command::Export => &icons::EXPORT,
                 Command::ToggleSidebar => &icons::SIDEBAR,
+                Command::Billing => &icons::WALLET,
                 Command::Go(Page::Home) => &icons::HOME,
                 Command::SaveBrand
                 | Command::ApplyBrand
