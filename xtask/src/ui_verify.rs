@@ -16,7 +16,22 @@ const CASES: &[(&str, &[&str])] = &[
     ("home", &["home"]),
     ("search", &["search"]),
     ("settings", &["settings"]),
-    ("generation-wallet", &["settings"]),
+    ("billing-signed-out", &["plans-credits"]),
+    ("billing-free", &["plans-credits"]),
+    (
+        "billing-keyboard",
+        &["key:cmd+k", "type:credits", "key:Enter"],
+    ),
+    ("billing-pro", &["account", "menu:billing"]),
+    (
+        "billing-custom",
+        &["plans-credits", "top-up-usd", "key:cmd+a", "type:7"],
+    ),
+    (
+        "billing-invalid",
+        &["plans-credits", "top-up-usd", "key:cmd+a", "type:101"],
+    ),
+    ("generation-wallet", &["settings", "nav-Billing"]),
     (
         "generation-no-speech",
         &["composer", "type:#voiceover", "key:Enter", "wait-save"],
@@ -162,7 +177,7 @@ const CASES: &[(&str, &[&str])] = &[
             "gen-create",
             "wait-proposal",
             "gen-back",
-            "settings",
+            "plans-credits",
             "wait-save",
             "scroll-wallet",
         ],
@@ -213,6 +228,22 @@ const CASES: &[(&str, &[&str])] = &[
             "wait-save",
             "wait-save",
             "scroll-generation",
+            "gen-recharge",
+            "settings-back",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-recharge",
+        &[
+            "composer",
+            "type:/tools video gen",
+            "key:Enter",
+            "type:Waves in the evening",
+            "wait-save",
+            "wait-save",
+            "scroll-generation",
+            "gen-recharge",
         ],
     ),
     (
@@ -985,7 +1016,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 return None;
             }
             Some(if *key == "scroll-wallet" {
-                json!({"t":t,"type":"scroll","key":"settings-General","dy":-162,"dur":0.2})
+                json!({"t":t,"type":"scroll","key":"settings-Billing","dy":-900,"dur":0.2})
             } else if *key == "scroll-generation" {
                 json!({"t":t,"type":"scroll","key":"generation-scroll","dy":-600,"dur":0.2})
             } else if *key == "scroll-sources" {
@@ -1045,6 +1076,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "video-tab"
             | "chat-reply"
             | "chat-retry"
+            | "billing-signed-out"
+            | "billing-free"
+            | "billing-keyboard"
+            | "billing-custom"
+            | "billing-invalid"
             | "generation-wallet"
             | "generation-no-speech"
             | "generation-speech"
@@ -1058,6 +1094,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "generation-input"
             | "generation-quote"
             | "generation-short"
+            | "generation-recharge"
             | "generation-manual"
             | "generation-chat"
             | "generation-retry"
@@ -1080,6 +1117,22 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
+    // The real checkout remains blocked in headless mode. Exercise the controls with
+    // the same authenticated, loopback-only snapshots as generation scenarios.
+    match name {
+        "billing-signed-out" => {
+            command
+                .env_remove("EMOTION_STUDIO_AI_FIXTURE")
+                .env_remove("EMOTION_STUDIO_API");
+        }
+        "billing-free" | "billing-keyboard" => {
+            command.env("EMOTION_STUDIO_AI_FIXTURE", "billing_free");
+        }
+        "billing-pro" | "billing-custom" | "billing-invalid" => {
+            command.env("EMOTION_STUDIO_AI_FIXTURE", "billing_pro");
+        }
+        _ => {}
+    }
     let generation_chat = matches!(
         name,
         "generation-chat" | "generation-retry" | "generation-quoted" | "generation-mismatch"
@@ -1094,7 +1147,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 "generation-recover" => "absent",
                 "generation-speech" | "generation-speech-tool" => "speech",
                 "generation-retry" => "lost",
-                "generation-short" => "short",
+                "generation-short" | "generation-recharge" => "short",
                 _ => "pro",
             },
         );
@@ -1250,14 +1303,78 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             }
             ensure!(find("gen-sound-0").is_none());
         }
+        "billing-signed-out" => {
+            rect("settings-Billing")?;
+            rect("billing-sign-in")?;
+            for plan in ["Free", "Pro"] {
+                ensure!(
+                    nodes.iter().any(|n| n["text"] == plan),
+                    "Missing signed-out plan option {plan}"
+                );
+            }
+            ensure!(gone("wallet-checkout") && gone("top-up-usd") && gone("wallet-history"));
+        }
+        "billing-free" | "billing-keyboard" => {
+            rect("settings-Billing")?;
+            rect("wallet-checkout")?;
+            ensure!(
+                find("wallet-checkout")
+                    .is_some_and(|n| n["label"] == "Upgrade to Pro" && n["disabled"] != true)
+            );
+            ensure!(gone("top-up-usd"));
+            ensure!(nodes.iter().any(|n| n["text"] == "0 credits available"));
+            for value in ["$9.99", "2,800,000"] {
+                ensure!(
+                    nodes
+                        .iter()
+                        .any(|n| n["text"].as_str().is_some_and(|t| t.contains(value))),
+                    "Missing Pro offer value {value}"
+                );
+            }
+        }
+        "billing-pro" | "billing-custom" | "billing-invalid" => {
+            let [_, top, _, height] = rect("settings-Billing")?;
+            for key in ["top-up-usd", "wallet-checkout"] {
+                let [_, y, _, h] = rect(key)?;
+                ensure!(y >= top && y + h <= top + height + 0.1, "Clipped {key}");
+            }
+            let invalid = name == "billing-invalid";
+            let amount = match name {
+                "billing-custom" => "7",
+                "billing-invalid" => "101",
+                _ => "5",
+            };
+            ensure!(
+                nodes.iter().any(|n| n["label"] == "Amount in US dollars"
+                    && n["text"] == amount
+                    && (name == "billing-pro" || n["focused"] == true)),
+                "Expected USD input {amount} and retained focus after editing"
+            );
+            ensure!(
+                find("wallet-checkout").is_some_and(
+                    |n| n["label"] == "Buy credits" && (n["disabled"] == true) == invalid
+                )
+            );
+            let expected = match name {
+                "billing-invalid" => "Enter $5 to $100.",
+                "billing-custom" => "1,400,000 credits",
+                _ => "1,000,000 credits",
+            };
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"].as_str().is_some_and(|t| t.contains(expected))),
+                "Missing amount feedback {expected}"
+            );
+        }
         "generation-balance" => {
-            let [_, top, _, h] = rect("settings-General")?;
+            let [_, top, _, h] = rect("settings-Billing")?;
             let [_, y, _, height] = rect("wallet-history")?;
             ensure!(
                 y >= top && y + height <= top + h,
                 "Ledger was clipped after scrolling"
             );
-            rect("wallet-refresh")?;
+            ensure!(find("wallet-refresh").is_some());
             ensure!(nodes.iter().any(|n| n["text"] == "0 credits available"));
             for reason in ["Hold", "Settlement"] {
                 ensure!(
@@ -1269,12 +1386,29 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             }
         }
         "generation-wallet" => {
+            rect("settings-Billing")?;
             rect("wallet-refresh")?;
+            ensure!(gone("wallet-checkout"));
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "Purchases are currently unavailable.")
+            );
             ensure!(
                 nodes
                     .iter()
                     .any(|n| n["text"] == "320,000 credits available")
             );
+        }
+        "generation-recharge" => {
+            rect("settings-Billing")?;
+            rect("wallet-refresh")?;
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "200,000 credits available")
+            );
+            ensure!(gone("wallet-checkout") && gone("checkout-resume"));
         }
         "generation-wide" | "generation-quote" => {
             let [_, y, _, height] = rect("gen-policy")?;

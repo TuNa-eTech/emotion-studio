@@ -10,6 +10,7 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 pub enum Section {
     #[default]
     General,
+    Billing,
     Editing,
     Export,
     Storage,
@@ -22,12 +23,13 @@ pub enum Section {
 }
 use Section::*;
 impl Section {
-    pub const ALL: [Self; 9] = [
-        General, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, About,
+    pub const ALL: [Self; 10] = [
+        General, Billing, Editing, Export, Storage, Shortcuts, Agents, Models, Voice, About,
     ];
     pub fn title(self) -> &'static str {
         match self {
             General => "General",
+            Billing => "Plans & credits",
             Editing => "Editing",
             Export => "Export",
             Storage => "Storage",
@@ -41,6 +43,7 @@ impl Section {
     pub fn description(self) -> &'static str {
         match self {
             General => "Personalize the workspace on this Mac.",
+            Billing => "Manage your plan and the credits you use for Emotion AI.",
             Editing => "Adjust the preview and timeline across projects.",
             Export => "Choose starting values for your next export.",
             Storage => "Manage project locations and temporary files.",
@@ -63,6 +66,11 @@ pub const ITEMS: &[Item] = &[
         General,
         "Account",
         "sign in out login logout email dang nhap dang xuat tai khoan",
+    ),
+    Item(
+        Billing,
+        "Plans & credits",
+        "billing buy credits upgrade pro subscription top up payment pricing history wallet mua goi nap credit thanh toan",
     ),
     Item(
         General,
@@ -250,7 +258,7 @@ pub struct Settings {
     pub marked: usize,
     pub target: Option<&'static str>,
     pub confirm: Option<Confirm>,
-    pub offsets: [Rc<Cell<f32>>; 9],
+    pub offsets: [Rc<Cell<f32>>; Section::ALL.len()],
     pub failed: BTreeMap<String, serde_json::Value>,
     pub folder_error: Option<String>,
     pub model_errors: [Option<String>; 3],
@@ -292,9 +300,7 @@ impl Studio {
                 section.scope(),
                 self.settings.offsets[section as usize].get(),
             );
-            if section == Storage {
-                self.scan_storage(false);
-            }
+            self.refresh_section(section);
         }
         // Rune can request a mutable TextEdit on blur too. Only reset navigation
         // when the query itself changed.
@@ -317,6 +323,19 @@ impl Studio {
         self.chat.local.eleven.manage_key = false;
         self.chat.local.eleven.stop_preview();
         self.chat.local.key = TextEdit::default().secure()
+    }
+    fn refresh_section(&mut self, section: Section) {
+        match section {
+            Billing => self.wallet_action(crate::account::wallet::Action::Refresh),
+            Storage => self.scan_storage(false),
+            _ => {}
+        }
+    }
+    pub fn open_billing(&mut self, from: &'static str, tx: &mut Tx) {
+        self.go(Page::Settings);
+        self.settings.focus = Some(from.into());
+        self.settings.offsets[Billing as usize].set(0.);
+        self.visit_settings(Billing, None, tx);
     }
     pub fn visit_settings(&mut self, section: Section, target: Option<&'static str>, tx: &mut Tx) {
         self.wipe_secret();
@@ -349,9 +368,7 @@ impl Studio {
                 self.settings.offsets[section as usize].get(),
             )
         }
-        if section == Storage {
-            self.scan_storage(false)
-        }
+        self.refresh_section(section);
     }
     pub fn review_setup(&self) -> Option<String> {
         let review = self.chat.local.review.as_ref()?;
@@ -505,6 +522,25 @@ mod tests {
             assert_eq!(
                 serde_json::from_value::<Section>(serde_json::json!(name)).unwrap(),
                 Voice
+            );
+        }
+    }
+
+    #[test]
+    fn purchasing_questions_lead_to_plans_instead_of_provider_usage() {
+        for query in [
+            "credits",
+            "billing",
+            "buy credits",
+            "upgrade",
+            "mua gói",
+            "nạp credit",
+            "thanh toán",
+        ] {
+            assert_eq!(
+                results(query).first().map(|i| i.1),
+                Some("Plans & credits"),
+                "{query}"
             );
         }
     }

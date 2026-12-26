@@ -74,6 +74,14 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, over: &mut Vec<El>) -> El {
     .child(place(s, Page::Import, open, k))
     .child(archive(s, open, k))
     .child(line(
+        &icons::WALLET,
+        crate::settings::Section::Billing.title(),
+        "plans-credits",
+        (false, open),
+        k,
+        |s, tx| s.open_billing("plans-credits", tx),
+    ))
+    .child(line(
         &icons::ACCOUNT,
         account::name(s),
         "account",
@@ -119,6 +127,7 @@ fn workspace(open: bool, k: &Kit) -> El {
         let menu = PopupMenu::new()
             .item(PopupItem::new("here", "On this Mac").checked(true))
             .separator()
+            .item(PopupItem::new("billing", "Plans & credits…"))
             .item(PopupItem::new(id, words))
             .item(PopupItem::new("invite", "Invite people… (not available yet)").enabled(false))
             .separator()
@@ -127,6 +136,7 @@ fn workspace(open: bool, k: &Kit) -> El {
             menu,
             "workspace",
             |s: &mut Studio, picked, tx| match picked {
+                Some("billing") => s.open_billing("workspace", tx),
                 Some("settings") => {
                     s.go(Page::Settings);
                     s.settings.focus = Some("workspace".into());

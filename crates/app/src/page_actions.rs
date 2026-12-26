@@ -25,6 +25,7 @@ pub enum Command {
     Reveal,
     Export,
     ToggleSidebar,
+    Billing,
     Go(Page),
 }
 
@@ -51,6 +52,7 @@ impl Command {
             Self::Reveal => "Show project in Finder",
             Self::Export => "Export video",
             Self::ToggleSidebar => "Open or collapse the sidebar",
+            Self::Billing => crate::settings::Section::Billing.title(),
             Self::Go(page) => page.name(),
         }
     }
@@ -207,7 +209,11 @@ impl Studio {
             Command::ToggleSidebar,
         ]);
         let mut pages: Vec<_> = Page::PLACES.map(Command::Go).into();
-        pages.extend([Page::Projects, Page::Settings].map(Command::Go));
+        pages.extend([
+            Command::Go(Page::Projects),
+            Command::Billing,
+            Command::Go(Page::Settings),
+        ]);
         let title = match query.is_empty() {
             true => "Recent projects",
             false => "Projects",
@@ -264,6 +270,7 @@ impl Studio {
                 let open = self.panels.sidebar_open;
                 self.set_open(Panel::Sidebar, !open);
             }
+            Command::Billing => self.open_billing("plans-credits", tx),
             Command::Go(Page::Settings) => {
                 let key = tx.focused().map(str::to_owned);
                 self.go(Page::Settings);
