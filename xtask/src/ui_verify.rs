@@ -44,6 +44,7 @@ const CASES: &[(&str, &[&str])] = &[
             "gen-back",
             "settings",
             "wait-save",
+            "scroll-wallet",
         ],
     ),
     (
@@ -863,7 +864,9 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 extra += 0.5;
                 return None;
             }
-            Some(if *key == "scroll-generation" {
+            Some(if *key == "scroll-wallet" {
+                json!({"t":t,"type":"scroll","key":"settings-General","dy":-162,"dur":0.2})
+            } else if *key == "scroll-generation" {
                 json!({"t":t,"type":"scroll","key":"generation-scroll","dy":-600,"dur":0.2})
             } else if *key == "scroll-sources" {
                 json!({"t":t,"type":"scroll","key":"dna-content-References","dy":-420,"dur":0.22})
@@ -953,7 +956,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
         command.env(
             "EMOTION_STUDIO_AI_FIXTURE",
             match name {
-                "generation-chat" | "generation-retry" => "lost",
+                "generation-chat" => "long",
+                "generation-retry" => "lost",
                 "generation-short" => "short",
                 _ => "pro",
             },
@@ -1082,6 +1086,12 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             ensure!(find("gen-sound-0").is_none());
         }
         "generation-balance" => {
+            let [_, top, _, h] = rect("settings-General")?;
+            let [_, y, _, height] = rect("wallet-history")?;
+            ensure!(
+                y >= top && y + height <= top + h,
+                "Ledger was clipped after scrolling"
+            );
             rect("wallet-refresh")?;
             ensure!(nodes.iter().any(|n| n["text"] == "0 credits available"));
             for reason in ["Hold", "Settlement"] {
@@ -1170,6 +1180,15 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                         "Generation-only request modified the timeline"
                     );
                 } else {
+                    ensure!(
+                        assets[0]["file"]
+                            .as_str()
+                            .is_some_and(|s| s.ends_with(".mp4"))
+                    );
+                    ensure!(
+                        start.elapsed() >= Duration::from_secs(16),
+                        "Long video finished before the bridge timeout"
+                    );
                     let inserted = read("inserted")?;
                     let clips = inserted["clips"].as_array().context("No inserted clip")?;
                     ensure!(

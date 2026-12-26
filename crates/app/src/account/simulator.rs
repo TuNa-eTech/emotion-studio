@@ -109,11 +109,13 @@ fn answer(
         return json(404, json!({}));
     }
     let mut job = fx["job"].clone();
+    let waiting = match mode {
+        "long" => seen.gets < 8,
+        "slow" | "video" => seen.gets < 20,
+        _ => false,
+    };
     let held = !seen.submissions.is_empty();
-    let settled = held
-        && seen.gets > 0
-        && mode != "review"
-        && (!matches!(mode, "slow" | "video") || seen.gets >= 20);
+    let settled = held && seen.gets > 0 && mode != "review" && !waiting;
     let release = if settled && mode == "failed" {
         240000
     } else {
@@ -239,7 +241,7 @@ fn answer(
         ("POST", "/ai/jobs") => {
             seen.capability = data["request"]["capability"].as_str()?.into();
             seen.submissions.push(data);
-            if matches!(mode, "lost" | "video") {
+            if matches!(mode, "lost" | "video" | "long") {
                 return None;
             }
             job["status"] = "queued".into();
@@ -267,7 +269,7 @@ fn answer(
                 job["chargedCredits"] = 80000.into();
                 return json(200, job);
             }
-            if matches!(mode, "slow" | "video") && seen.gets < 20 {
+            if waiting {
                 job["status"] = "running".into();
                 return json(200, job);
             }
@@ -275,6 +277,10 @@ fn answer(
             job["resultUrl"] = url.clone().into();
             job["status"] = "succeeded".into();
             job["chargedCredits"] = 320000.into();
+            if mode == "long" {
+                job["outputs"] = json!([{"index":0,"kind":"video","mimeType":"video/mp4","resultUrl":format!("{url}?index=0")}]);
+                return json(200, job);
+            }
             if mode == "video" {
                 job["outputs"] = json!([{"index":0,"kind":"video","mimeType":"video/mp4","resultUrl":format!("{url}?index=0"),"extensionMode":"full","sourceDurationMs":4000}]);
                 return json(200, job);
@@ -285,7 +291,7 @@ fn answer(
         }
         ("GET", p) if p.starts_with(&format!("/ai/jobs/{IMAGE}/result?index=")) => {
             seen.downloads += 1;
-            if mode == "video" {
+            if matches!(mode, "video" | "long") {
                 return Some((200, "video/mp4", seen.video.clone()));
             }
             let mut bytes = png();
@@ -344,6 +350,25 @@ fn read(stream: &TcpStream) -> std::io::Result<(String, String, Vec<u8>)> {
     Ok((method, route, body))
 }
 
+fn make_video(path: &std::path::Path, color: &str, seconds: u32) {
+    assert!(
+        std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color={color}:s=320x180:r=30:d={seconds}"),
+                "-c:v",
+                "h264_videotoolbox"
+            ])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
 #[cfg(debug_assertions)]
 pub(super) fn preview() -> Option<super::Account> {
     let mode = match std::env::var("EMOTION_STUDIO_AI_FIXTURE").ok()?.as_str() {
@@ -351,9 +376,16 @@ pub(super) fn preview() -> Option<super::Account> {
         "trial" => "trial",
         "pro" => "pro",
         "lost" => "lost",
+        "long" => "long",
         _ => return None,
     };
     let server = Mock::start(mode);
+    if mode == "long" {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("result.mp4");
+        make_video(&path, "blue", 5);
+        server.log.lock().unwrap().video = std::fs::read(path).unwrap();
+    }
     let mut session = server.session();
     let mut account = super::Account {
         state: super::State::In {
@@ -659,6 +691,7 @@ mod tests {
 
     #[test]
     fn video_recovers_by_key_then_only_explicit_edits_use_the_frozen_source() {
+        let _encoder = crate::test_encoder();
         use crate::{
             local_tools::PlaceCall,
             request::{Attachment, Request},
@@ -668,23 +701,7 @@ mod tests {
         let (mock, mut ctx, _) = context("video");
         let make = |name: &str, color: &str| {
             let path = ctx.library.root().join(name);
-            assert!(
-                std::process::Command::new("ffmpeg")
-                    .args([
-                        "-v",
-                        "error",
-                        "-f",
-                        "lavfi",
-                        "-i",
-                        &format!("color={color}:s=320x180:r=30:d=7"),
-                        "-c:v",
-                        "h264_videotoolbox"
-                    ])
-                    .arg(&path)
-                    .status()
-                    .unwrap()
-                    .success()
-            );
+            make_video(&path, color, 7);
             path
         };
         let original = make("original.mp4", "red");

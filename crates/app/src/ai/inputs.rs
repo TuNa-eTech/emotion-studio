@@ -358,6 +358,7 @@ mod tests {
     }
     #[test]
     fn five_seconds_from_original_excludes_other_layers_until_preview_and_sound_are_selected() {
+        let _encoder = crate::test_encoder();
         let root = tempfile::tempdir().unwrap();
         let lib = emotion_library::Library::open(root.path()).unwrap();
         let mut doc = Project::new("Five seconds");

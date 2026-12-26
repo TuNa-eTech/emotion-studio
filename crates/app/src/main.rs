@@ -68,6 +68,16 @@ use rune::{App, AppSpec, Titlebar};
 use studio::Studio;
 use tracing_subscriber::EnvFilter;
 
+/// VideoToolbox has a machine-wide session limit. Keep unrelated app tests
+/// parallel, but give each real MP4 fixture exclusive use of our encoder.
+#[cfg(test)]
+fn test_encoder() -> std::sync::MutexGuard<'static, ()> {
+    static ENCODER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ENCODER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 fn main() -> ExitCode {
     if let Some(done) = tools::run() {
         return done;

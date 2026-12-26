@@ -15,7 +15,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | generation-wallet, generation-balance | At 860 × 560, show the verified wallet, then check the balance and hold and settlement entries after an image reaches Media. |
 | generation-quote, generation-wide, generation-short | Open Tools from the keyboard, verify prompt focus and a pinned price and refund policy at 860 × 560 and 1280 × 720. Scroll to the precise shortfall and recovery action without losing the draft. |
 | generation-input, generation-manual | Pin a Preview frame via `@`, select its role and check file preview access. Double-click Generate, then scroll to the single saved result. |
-| generation-chat, generation-retry | Use real CLI calls from a disposable agent. Recover a lost submission, insert at 12 seconds, reject duplicate placement and undo. Retry a failed agent turn with the same operation and require a request for any timeline edit. |
+| generation-chat, generation-retry | Use real CLI calls from a disposable agent. Recover a lost video submission and wait beyond the IPC timeout, insert at 12 seconds, reject duplicate placement and undo. Retry a failed agent turn with the same operation and require a request for any timeline edit. |
 | home, search | Opening the page or command palette focuses its input. |
 | dna-style, dna-pin | Find Bếp using `@Bep`, supply the matching dish and use a rule once at 860 × 560 or pin its version for the project. |
 | dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, select a project observation and accept it, or approve one simulated proposal in a disposable folder. |

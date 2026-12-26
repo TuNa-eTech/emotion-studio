@@ -153,6 +153,7 @@ fn logo_and_text_are_one_step_and_no_second_logo_is_added() {
 #[test]
 #[cfg(target_os = "macos")]
 fn brand_frame_and_decoded_mp4_show_the_logo_only_in_range() {
+    let _encoder = crate::test_encoder();
     use emotion_render::{Export, Progress, Quality};
     let tmp = tempfile::tempdir().unwrap();
     let (r, _, _, _) = sample(tmp.path());
@@ -346,6 +347,7 @@ fn protected_spelling_is_a_scoped_note_even_without_style_changes() {
 #[test]
 #[cfg(target_os = "macos")]
 fn brand_font_multiscript_coverage_preview_mp4_and_recovery() {
+    let _encoder = crate::test_encoder();
     use emotion_render::{Export, Progress, Quality};
     let temp = tempfile::tempdir().unwrap();
     let (base, store, id, _) = sample(temp.path());

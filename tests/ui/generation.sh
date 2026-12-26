@@ -19,8 +19,13 @@ esac
 echo '{"type":"system","subtype":"init","session_id":"simulated"}'
 if [ ! -f "$HOME/original" ]; then /bin/cp project.json "$HOME/original"; fi
 studio ai visual > "$HOME/options"
+tool=image
 intent='{"capability":"image.generate.v1","prompt":"Waves in the evening"}'
-studio ai image 1 "$intent" > "$HOME/submitted"
+if [ "$only" = no ]; then
+    tool=video
+    intent='{"capability":"video.generate.v1","prompt":"Waves in the evening","durationMs":5000}'
+fi
+studio ai "$tool" 1 "$intent" > "$HOME/submitted"
 field() { /usr/bin/plutil -extract "$1" raw -o - "$2"; }
 op=$(field operation "$HOME/submitted")
 if [ "$only" = yes ]; then
@@ -32,7 +37,7 @@ if [ "$only" = yes ]; then
     test "$op" = "$(field operation "$HOME/first")"
 fi
 i=0
-while [ "$i" -lt 90 ]; do
+while [ "$i" -lt 180 ]; do
     studio ai observe "$op" > "$HOME/result"
     case "$(field state "$HOME/result")" in
         Imported) break ;;
@@ -43,7 +48,7 @@ while [ "$i" -lt 90 ]; do
 done
 media=$(field outputs.0.media "$HOME/result")
 /bin/cp project.json "$HOME/imported"
-studio ai image 1 "$intent" > "$HOME/replay"
+studio ai "$tool" 1 "$intent" > "$HOME/replay"
 test "$op" = "$(field operation "$HOME/replay")"
 call=$(printf '{"operation":"%s","media":"%s","action":"insert","frame":360}' "$op" "$media")
 if [ "$only" = yes ]; then
