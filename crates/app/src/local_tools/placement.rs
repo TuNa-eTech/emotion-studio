@@ -59,22 +59,84 @@ fn requested(words: &str, action: Action) -> bool {
     {
         return false;
     }
+    // A prompt can describe a place, a background replacement or speech.
+    // Require editing context. In particular Vietnamese "nơi" and "nói"
+    // must never collapse to the placement verb "nối".
+    let on_timeline = terms.iter().any(|t| matches!(*t, "timeline" | "playhead"));
+    let directed = |verbs: &[&str], targets: &[&str]| {
+        terms.iter().enumerate().any(|(i, word)| {
+            if !verbs.contains(word) {
+                return false;
+            }
+            let rest = &terms[i + 1..];
+            let first = rest
+                .iter()
+                .find(|t| !matches!(**t, "the" | "this" | "that" | "my" | "theo"));
+            first.is_some_and(|t| targets.contains(t))
+        })
+    };
     match action {
         Action::Insert => {
-            terms
-                .iter()
-                .any(|w| matches!(*w, "insert" | "place" | "chen"))
-                || (terms.contains(&"timeline")
+            let at_time = terms.windows(2).any(|pair| {
+                matches!(pair[0], "at" | "frame" | "giay" | "tai")
+                    && pair[1].starts_with(|c: char| c.is_ascii_digit())
+            });
+            (on_timeline
+                && terms
+                    .iter()
+                    .any(|w| matches!(*w, "add" | "put" | "them" | "dat" | "insert" | "chen")))
+                || (at_time
                     && terms
                         .iter()
-                        .any(|w| matches!(*w, "add" | "put" | "them" | "dat")))
+                        .any(|w| matches!(*w, "insert" | "chen" | "dat" | "them" | "add")))
+                || (on_timeline
+                    && directed(
+                        &["place"],
+                        &["it", "result", "clip", "video", "image", "on", "in", "onto"],
+                    ))
+                || (at_time
+                    && directed(
+                        &["place", "put"],
+                        &["it", "result", "clip", "video", "image"],
+                    ))
+                || directed(
+                    &["insert", "chen"],
+                    &["it", "result", "clip", "here", "day", "vao"],
+                )
+                || terms
+                    .last()
+                    .is_some_and(|w| matches!(*w, "insert" | "chen"))
         }
-        Action::Replace => terms
-            .iter()
-            .any(|w| matches!(*w, "replace" | "substitute" | "thay")),
+        Action::Replace => {
+            directed(
+                &["replace", "substitute"],
+                &[
+                    "it",
+                    "clip",
+                    "selected",
+                    "range",
+                    "selection",
+                    "shot",
+                    "section",
+                    "original",
+                ],
+            ) || directed(&["thay"], &["clip", "doan", "vao", "cho"])
+                || terms.windows(3).any(|w| {
+                    w[0] == "thay"
+                        && w[1] == "the"
+                        && matches!(w[2], "clip" | "doan" | "vung" | "cho")
+                })
+        }
         Action::Append => {
-            terms.iter().any(|w| matches!(*w, "append" | "noi"))
+            let join = words
+                .to_lowercase()
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|w| w == "nối" || w == "noi");
+            terms.contains(&"append")
                 || normalized.contains("add to the end")
+                || (join
+                    && (on_timeline
+                        || directed(&["noi"], &["vao", "clip", "cuoi", "sau", "tiep", "them"])))
         }
     }
 }
@@ -272,5 +334,43 @@ impl Placement {
         plan.selection.push(id);
         plan.lines.push(format!("{} at frame {start}", asset.name));
         Ok(plan)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_subject_or_visual_edit_is_not_an_instruction_to_change_the_timeline() {
+        for (action, words) in [
+            (Action::Insert, "Make a video of a quiet place"),
+            (
+                Action::Insert,
+                "Using the Timeline clip, make a video of a quiet place",
+            ),
+            (
+                Action::Insert,
+                "Generate an image, place a vase on the table",
+            ),
+            (Action::Replace, "Replace the background in the portrait"),
+            (Action::Replace, "Tạo video thay màu áo nhân vật"),
+            (Action::Append, "Kéo dài video, cô ấy nói về nơi ở"),
+            (Action::Insert, "Generate only, don’t insert at 12s"),
+            (Action::Append, "Đừng nối vào cuối clip"),
+        ] {
+            assert!(!requested(words, action), "{words}");
+        }
+        for (action, words) in [
+            (Action::Insert, "Generate and insert at 12s"),
+            (Action::Insert, "Add it to the Timeline"),
+            (Action::Insert, "Tạo ảnh rồi chèn vào giây 12"),
+            (Action::Replace, "Replace the selected section"),
+            (Action::Replace, "Thay thế đoạn đã chọn"),
+            (Action::Append, "Append to the clip"),
+            (Action::Append, "Dùng kết quả và nối vào cuối clip"),
+        ] {
+            assert!(requested(words, action), "{words}");
+        }
     }
 }

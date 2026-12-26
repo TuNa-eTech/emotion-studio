@@ -109,13 +109,13 @@ fn answer(
         return json(404, json!({}));
     }
     let mut job = fx["job"].clone();
-    let waiting = match mode {
-        "long" => seen.gets < 8,
-        "slow" | "video" => seen.gets < 20,
-        _ => false,
+    let completes_at = match mode {
+        "long" => 8,
+        "slow" | "video" => 20,
+        _ => 1,
     };
     let held = !seen.submissions.is_empty();
-    let settled = held && seen.gets > 0 && mode != "review" && !waiting;
+    let settled = held && seen.gets >= completes_at && mode != "review";
     let release = if settled && mode == "failed" {
         240000
     } else {
@@ -269,7 +269,7 @@ fn answer(
                 job["chargedCredits"] = 80000.into();
                 return json(200, job);
             }
-            if waiting {
+            if seen.gets < completes_at {
                 job["status"] = "running".into();
                 return json(200, job);
             }
@@ -752,6 +752,9 @@ mod tests {
             assert_eq!(row.phase, Phase::Running);
         }
         let files = row.check(&ctx).unwrap();
+        assert_eq!(mock.log.lock().unwrap().gets, 20);
+        assert_eq!(row.phase, Phase::Ready);
+        assert_eq!(ctx.api.get::<Access>("ai/access").unwrap().held_credits, 0);
         let mut history = History::new(ctx.doc.clone());
         register(
             &ctx.library,
