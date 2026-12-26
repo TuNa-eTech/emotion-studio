@@ -61,6 +61,11 @@ pub struct Item(pub Section, pub &'static str, pub &'static str);
 pub const ITEMS: &[Item] = &[
     Item(
         General,
+        "Account",
+        "sign in out login logout email dang nhap dang xuat tai khoan",
+    ),
+    Item(
+        General,
         "Appearance",
         "theme dark light system giao dien sang toi",
     ),

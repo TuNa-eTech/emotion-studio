@@ -1,5 +1,6 @@
 //! The window: a header over five zones. Each zone has its own file; this one places them.
 
+mod account;
 pub(crate) mod brand;
 mod chat;
 mod chat_tools;
@@ -71,6 +72,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             background,
         ));
     }
+    account::view(s, &k, &mut over);
     if s.canvas.is_full() {
         export::view(s, window, &k, &mut over);
         return preview::full_screen(s, [window.0, window.1]).children(over);

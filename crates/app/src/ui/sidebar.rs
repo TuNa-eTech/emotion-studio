@@ -9,7 +9,7 @@ use rune::{
 };
 use rune_kit::{HoverCard, IconButton, IconButtonVariant, Kit, Placement, Spinner};
 
-use super::{fold_button, icons};
+use super::{account, fold_button, icons};
 use crate::export::End;
 use crate::layout::{PANEL_HEAD, Panel, Zone};
 use crate::pages::Page;
@@ -73,6 +73,14 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, over: &mut Vec<El>) -> El {
     ))
     .child(place(s, Page::Import, open, k))
     .child(archive(s, open, k))
+    .child(line(
+        &icons::ACCOUNT,
+        account::name(s),
+        "account",
+        (false, open),
+        k,
+        account::press,
+    ))
     .child(place(s, Page::Settings, open, k))
 }
 
@@ -106,20 +114,27 @@ fn head(open: bool, k: &Kit) -> El {
 
 /// There is one workspace so far: this computer.
 fn workspace(open: bool, k: &Kit) -> El {
-    let choose = |_: &mut Studio, tx: &mut Tx| {
+    let choose = |s: &mut Studio, tx: &mut Tx| {
+        let (id, words) = account::action(s);
         let menu = PopupMenu::new()
             .item(PopupItem::new("here", "On this Mac").checked(true))
             .separator()
-            .item(PopupItem::new("sign-in", "Sign in… (not available yet)").enabled(false))
+            .item(PopupItem::new(id, words))
             .item(PopupItem::new("invite", "Invite people… (not available yet)").enabled(false))
             .separator()
             .item(PopupItem::new("settings", "Settings…"));
-        tx.popup_menu(menu, "workspace", |s: &mut Studio, picked, _| {
-            if picked == Some("settings") {
-                s.go(Page::Settings);
-                s.settings.focus = Some("workspace".into());
-            }
-        });
+        tx.popup_menu(
+            menu,
+            "workspace",
+            |s: &mut Studio, picked, tx| match picked {
+                Some("settings") => {
+                    s.go(Page::Settings);
+                    s.settings.focus = Some("workspace".into());
+                }
+                Some(id) => account::choose(s, id, tx),
+                None => {}
+            },
+        );
     };
     let button = IconButton::from_el(super::logo(if open { 40. } else { 26. }))
         .variant(IconButtonVariant::Ghost)

@@ -64,6 +64,7 @@ phosphor! {
     // Places
     SIDEBAR = "sidebar-simple";
     COMPUTER = "desktop";
+    ACCOUNT = "user-circle";
     HOME = "house";
     BRAND = "palette";
     DNA = "dna";

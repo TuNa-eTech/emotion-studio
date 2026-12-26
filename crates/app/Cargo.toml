@@ -48,6 +48,8 @@ icon = "assets/brand/EmotionStudio.icns"
 name = "Emotion Studio"
 id = "com.etech.emotionstudio"
 category = "public.app-category.video"
+# The web page that signs in opens `emotionstudio://auth/done` to bring the app back.
+schemes = ["emotionstudio"]
 min_macos = "13.0"
 formats = ["app-zip", "dmg"]
 resources = ["assets/licenses/webpki-roots.txt:licenses/webpki-roots.txt"]
