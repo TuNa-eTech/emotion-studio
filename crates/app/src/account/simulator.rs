@@ -16,6 +16,18 @@ const APP: &str = "/v1/me/apps/emotion-studio";
 fn fixture() -> Value {
     serde_json::from_str(include_str!("studio.json")).unwrap()
 }
+fn silence() -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend(16036u32.to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    for word in [16u32, 0x00010001, 8000, 16000, 0x00100002] {
+        wav.extend(word.to_le_bytes());
+    }
+    wav.extend(b"data");
+    wav.extend(16000u32.to_le_bytes());
+    wav.resize(16044, 0);
+    wav
+}
 fn png() -> Vec<u8> {
     let x: Value = serde_json::from_str(include_str!("media.json")).unwrap();
     base64::engine::general_purpose::STANDARD
@@ -27,6 +39,7 @@ fn png() -> Vec<u8> {
 pub(super) struct Log {
     video: Vec<u8>,
     submissions: Vec<Value>,
+    attempts: usize,
     quotes: Vec<Value>,
     uploads: Vec<u8>,
     gets: usize,
@@ -163,10 +176,18 @@ fn answer(
                     "resolutions":["720p","1080p"],"durationsMs":if video{vec![5000,10000]}else{vec![]},
                     "maxReferences":4,"roles":roles,"maxCount":4,"allowAudio":video})
             };
-            json(
-                200,
-                json!({"items":[item("video.generate.v1",true),item("video.edit.v1",true),item("video.extend.v1",true),item("image.generate.v1",false),item("image.edit.v1",false)]}),
-            )
+            let mut items = vec![
+                item("video.generate.v1", true),
+                item("video.edit.v1", true),
+                item("video.extend.v1", true),
+                item("image.generate.v1", false),
+                item("image.edit.v1", false),
+            ];
+            if mode == "speech" {
+                items.push(json!({"capability":"speech.generate.v1","quality":"Standard","isDefault":true,
+                    "aspectRatios":[],"resolutions":[],"durationsMs":[],"maxReferences":0,"roles":[],"maxCount":1,"allowAudio":false}));
+            }
+            json(200, json!({"items":items}))
         }
         ("GET", "/billing/offers") => json(
             200,
@@ -187,6 +208,17 @@ fn answer(
         }
         ("POST", "/billing/checkouts") => {
             seen.checkout.push(data);
+            if mode.starts_with("before_") && seen.checkout.len() == 1 {
+                return None;
+            }
+            if seen.checkout.len() == 2 {
+                match mode {
+                    "before_403" => return json(403, fx["errors"][0].clone()),
+                    "before_422" => return json(422, json!({"error":{"code":"invalid_state"}})),
+                    "before_busy" => return json(409, json!({"error":{"code":"conflict"}})),
+                    _ => {}
+                }
+            }
             if mode == "declined" {
                 return json(403, fx["errors"][0].clone());
             }
@@ -207,6 +239,11 @@ fn answer(
         }
         ("POST", "/ai/quotes") => {
             seen.quotes.push(data.clone());
+            if data["request"]["capability"] == "video.generate.v1"
+                && data["request"]["input"]["durationMs"].is_null()
+            {
+                return json(422, json!({"error":{"code":"unsupported_options"}}));
+            }
             match mode {
                 "short" => return json(402, fx["errors"][2].clone()),
                 "trial" => return json(429, fx["errors"][1].clone()),
@@ -215,8 +252,16 @@ fn answer(
                 _ => {}
             }
             let mut quote = fx["quote"].clone();
+            if data["request"]["capability"] == "speech.generate.v1" {
+                if mode != "speech" || data.get("plannedAssets").is_some() {
+                    return json(422, json!({"error":{"code":"unsupported_options"}}));
+                }
+                quote["quality"] = "Standard".into();
+            }
             quote["preflight"] = (data["preflight"] == true).into();
-            if mode == "increase" && quote["preflight"] == false {
+            if (mode == "increase" && quote["preflight"] == false)
+                || (mode == "absent_changed" && seen.attempts > 0)
+            {
                 quote["requiredCredits"] = 350000.into();
                 quote["availableCredits"] = 400000.into();
             }
@@ -239,6 +284,12 @@ fn answer(
             json!({"assetId":IMAGE,"mimeType":if mode=="video"{"video/mp4"}else{"image/png"},"sizeBytes":seen.uploads.len()}),
         ),
         ("POST", "/ai/jobs") => {
+            seen.attempts += 1;
+            if matches!(mode, "absent" | "absent_changed" | "untyped" | "late")
+                && seen.attempts == 1
+            {
+                return None;
+            }
             seen.capability = data["request"]["capability"].as_str()?.into();
             seen.submissions.push(data);
             if matches!(mode, "lost" | "video" | "long") {
@@ -256,7 +307,14 @@ fn answer(
                     .first()
                     .is_none_or(|s| s["requestKey"] != key)
                 {
-                    return json(404, json!({}));
+                    return json(
+                        404,
+                        if mode == "untyped" {
+                            json!({})
+                        } else {
+                            json!({"error":{"code":"not_found"}})
+                        },
+                    );
                 }
             }
             seen.gets += 1;
@@ -277,6 +335,10 @@ fn answer(
             job["resultUrl"] = url.clone().into();
             job["status"] = "succeeded".into();
             job["chargedCredits"] = 320000.into();
+            if mode == "speech" {
+                job["outputs"] = json!([{"index":0,"kind":"audio","mimeType":"audio/wav","resultUrl":format!("{url}?index=0")}]);
+                return json(200, job);
+            }
             if mode == "long" {
                 job["outputs"] = json!([{"index":0,"kind":"video","mimeType":"video/mp4","resultUrl":format!("{url}?index=0")}]);
                 return json(200, job);
@@ -293,6 +355,9 @@ fn answer(
             seen.downloads += 1;
             if matches!(mode, "video" | "long") {
                 return Some((200, "video/mp4", seen.video.clone()));
+            }
+            if mode == "speech" {
+                return Some((200, "audio/wav", silence()));
             }
             let mut bytes = png();
             if mode == "broken" && seen.downloads == 1 {
@@ -373,6 +438,9 @@ fn make_video(path: &std::path::Path, color: &str, seconds: u32) {
 pub(super) fn preview() -> Option<super::Account> {
     let mode = match std::env::var("EMOTION_STUDIO_AI_FIXTURE").ok()?.as_str() {
         "short" => "short",
+        "failed" => "failed",
+        "absent" => "absent",
+        "speech" => "speech",
         "trial" => "trial",
         "pro" => "pro",
         "lost" => "lost",
@@ -601,6 +669,51 @@ mod tests {
             assert!(!submitted.to_string().contains("Sky"));
         }
     }
+    #[test]
+    fn missing_post_requires_explicit_recovery_after_an_authenticated_lookup() {
+        for mode in ["absent", "untyped", "absent_changed", "late"] {
+            let (mock, ctx, intent) = context(mode);
+            let mut row = Record::new(&ctx, &intent, &[], false).unwrap();
+            assert!(row.create(&ctx, &intent, &[], None, |_| {}).is_err());
+            let mut row = ctx.records().unwrap().pop().unwrap();
+            for _ in 0..2 {
+                assert!(row.check(&ctx).is_err());
+                assert_eq!(mock.log.lock().unwrap().attempts, 1);
+            }
+            if mode != "untyped" {
+                assert!(row.message().contains("No job found"), "{}", row.message());
+            }
+            let mut recovered = ctx.records().unwrap().pop().unwrap();
+            assert_eq!(recovered.missing, mode != "untyped");
+            if mode == "late" {
+                let mut seen = mock.log.lock().unwrap();
+                seen.submissions.push(json!({"requestKey":row.key}));
+                seen.capability = "image.generate.v1".into();
+            }
+            let result = recovered.send_missing(&ctx);
+            assert_eq!(result.is_ok(), matches!(mode, "absent" | "late"));
+            assert!(recovered.send_missing(&ctx).is_err());
+            if mode == "absent" {
+                let mut saved = ctx.records().unwrap().pop().unwrap();
+                assert_eq!(saved.key, row.key);
+                assert_eq!(saved.check(&ctx).unwrap().len(), 1);
+                assert_eq!(saved.charged, Some(320000));
+                let entries: Vec<Entry> = ctx.api.get("credits/entries?limit=20").unwrap();
+                assert_eq!(entries.iter().filter(|e| e.kind == "hold").count(), 1);
+                assert_eq!(entries.iter().filter(|e| e.kind == "settle").count(), 1);
+            }
+            let seen = mock.log.lock().unwrap();
+            assert_eq!(seen.attempts, if mode == "absent" { 2 } else { 1 });
+            assert_eq!(
+                seen.submissions.len(),
+                usize::from(matches!(mode, "absent" | "late"))
+            );
+            if let Some(submit) = seen.submissions.first() {
+                assert_eq!(submit["requestKey"], row.key);
+            }
+        }
+    }
+
     #[test]
     fn restart_lookup_and_redelivery_do_not_rebill_or_cross_projects() {
         for mode in ["lost", "broken", "multiple", "foreign"] {
@@ -859,6 +972,155 @@ mod tests {
                 .authorize(&request, &row, &ctx.project, &imported)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn speech_needs_an_active_source_and_uses_only_the_public_voice_and_text() {
+        let (mock, ctx, _) = context("speech");
+        let mut wallet = crate::account::wallet::Wallet::default();
+        wallet.access = Some(ctx.api.get("ai/access").unwrap());
+        wallet.session = Some(ctx.api.clone());
+        assert!(!wallet.speech_enabled());
+        wallet.catalog = ctx.api.get("ai/catalog").unwrap();
+        assert!(wallet.speech_enabled());
+        wallet.access.as_mut().unwrap().enabled = false;
+        assert!(!wallet.speech_enabled());
+        let intent:Intent=serde_json::from_value(json!({"capability":"speech.generate.v1","voice":"alloy","prompt":"Local speech check"})).unwrap();
+        assert!(wallet.catalog.validate(&intent, false).is_ok());
+        let mut bad = intent.clone();
+        bad.voice = Some("@private".into());
+        assert!(wallet.catalog.validate(&bad, false).is_err());
+        assert!(wallet.catalog.validate(&intent, true).is_err());
+        let mut row = Record::new(&ctx, &intent, &[], false).unwrap();
+        row.create(&ctx, &intent, &[], None, |_| {}).unwrap();
+        let mut saved = ctx.records().unwrap().pop().unwrap();
+        let assets = saved.check(&ctx).unwrap();
+        assert!(
+            matches!(assets.as_slice(),[a] if matches!(a.media,emotion_project::Media::Audio{..}))
+        );
+        assert_eq!(saved.check(&ctx).unwrap(), assets);
+        let log = mock.log.lock().unwrap();
+        assert_eq!(log.downloads, 1);
+        assert!(log.uploads.is_empty());
+        assert_eq!(log.submissions.len(), 1);
+        let speech = json!({"capability":"speech.generate.v1","input":{"voice":"alloy","text":"Local speech check"}});
+        assert_eq!(log.submissions[0]["request"], speech);
+        assert!(log.quotes.iter().all(|q| q["request"] == speech));
+    }
+
+    #[test]
+    fn lost_placement_confirmation_reconciles_the_persisted_edit_only_once() {
+        use crate::{
+            agent_tools::{reconcile, reserve},
+            local_tools::PlaceCall,
+            request::Message,
+        };
+        let (_mock, ctx, intent) = context("pro");
+        let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
+        row.create(&ctx, &intent, &[], None, |_| {}).unwrap();
+        let assets = row.check(&ctx).unwrap();
+        let mut history = History::new(ctx.doc.clone());
+        register(
+            &ctx.library,
+            &ctx.project,
+            &ctx.project,
+            &mut history,
+            None,
+            &assets,
+        )
+        .unwrap();
+        let original = history.project().clone();
+        row.phase = Phase::Imported;
+        let mut msg = Message::from("Generate and insert at 12 seconds");
+        msg.0[0].generation = Some(row.key.clone());
+        let media = &assets[0].id;
+        let call: PlaceCall = serde_json::from_value(
+            json!({"action":"insert","operation":row.key,"media":media,"frame":360}),
+        )
+        .unwrap();
+        let place = call
+            .authorize(&msg.0[0], &row, &ctx.project, &original)
+            .unwrap();
+        let plan = || place.prepare(&original).unwrap();
+        reserve(&mut row, media, &original, plan()).unwrap();
+        row.save(&ctx).unwrap();
+        // No persisted document after a failed CLI temporary write.
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        assert!(!reconcile(&mut row, &ctx.library.load(&ctx.project).unwrap()).unwrap());
+        reserve(&mut row, media, &original, plan()).unwrap();
+        history
+            .edit("Insert", emotion_project::Author::Agent, plan().edits)
+            .unwrap();
+        ctx.library.save(&ctx.project, history.project()).unwrap();
+        // Simulate a lost IPC acknowledgement and another request after restart.
+        let mut row = ctx.records().unwrap().pop().unwrap();
+        let disk = ctx.library.load(&ctx.project).unwrap();
+        assert!(reconcile(&mut row, &disk).unwrap());
+        assert!(!reconcile(&mut row, &disk).unwrap());
+        assert!(reserve(&mut row, media, &original, plan()).is_err());
+        assert_eq!(disk.uses(media).count(), 1);
+        assert!(history.undo());
+        assert_eq!(history.project(), &original);
+        assert!(original.asset(media).is_some());
+    }
+
+    #[test]
+    fn topup_rejected_on_resume_does_not_block_a_new_purchase() {
+        use crate::account::wallet::{Action, checkout, payment};
+        for mode in ["before_403", "before_422", "before_busy"] {
+            let (mock, ctx, _) = context(mode);
+            let path = ctx.root.join("checkout.json");
+            assert!(checkout(&ctx.api, &path, Action::TopUp, 5).is_err());
+            assert!(payment(&ctx.api, &path).unwrap().1);
+            assert!(checkout(&ctx.api, &path, Action::Resume, 0).is_err());
+            let pending = payment(&ctx.api, &path).unwrap().1;
+            assert_eq!(pending, mode == "before_busy", "{mode}");
+            if pending {
+                assert!(checkout(&ctx.api, &path, Action::Pro, 0).is_err());
+                checkout(&ctx.api, &path, Action::Resume, 0).unwrap();
+            } else {
+                checkout(&ctx.api, &path, Action::Pro, 0).unwrap();
+            }
+            let l = mock.log.lock().unwrap();
+            assert_eq!(l.checkout[0], l.checkout[1]);
+            assert_eq!(l.checkout[0] == l.checkout[2], pending);
+        }
+    }
+
+    #[test]
+    fn explicit_insert_time_and_captured_playhead_are_binding() {
+        use crate::{local_tools::PlaceCall, request::Message};
+        let (_mock, ctx, intent) = context("pro");
+        let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
+        row.create(&ctx, &intent, &[], None, |_| {}).unwrap();
+        row.check(&ctx).unwrap();
+        row.phase = Phase::Imported;
+        let mut msg = Message::from("Generate and insert at 12 seconds");
+        let r = &mut msg.0[0];
+        r.generation = Some(row.key.clone());
+        r.frame = 23;
+        let valid = |words: &str, frame: Option<u32>, fps: u32| {
+            let mut r = r.clone();
+            r.words = words.to_owned();
+            let mut doc = (*ctx.doc).clone();
+            doc.fps = fps;
+            let call:PlaceCall=serde_json::from_value(json!({"action":"insert","operation":row.key,"media":row.outputs[0].media,"frame":frame})).unwrap();
+            call.authorize(&r, &row, &ctx.project, &doc).is_ok()
+        };
+        for words in [
+            "Generate and insert at 12 seconds",
+            "Insert the result at 12s",
+            "Tạo ảnh rồi chèn vào giây 12",
+        ] {
+            assert!(!valid(words, Some(0), 30));
+            assert!(!valid(words, None, 30));
+            assert!(valid(words, Some(360), 30));
+            assert!(valid(words, Some(300), 25));
+        }
+        assert!(valid("Insert here", None, 30));
+        assert!(valid("Insert it at the playhead", Some(23), 30));
+        assert!(!valid("Insert it at the playhead", Some(360), 30));
+        assert!(!valid("Insert at 12s then at 30s", Some(360), 30));
     }
 
     #[test]

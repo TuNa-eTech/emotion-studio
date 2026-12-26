@@ -330,7 +330,7 @@ fn prepare(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::importer;
     use emotion_project::{Content, Track};
@@ -358,6 +358,9 @@ mod tests {
     }
     #[test]
     fn five_seconds_from_original_excludes_other_layers_until_preview_and_sound_are_selected() {
+        verify_rendered_inputs(|_, _, _| {});
+    }
+    pub(crate) fn verify_rendered_inputs(verify: impl FnOnce(&Prepared, &Prepared, &Prepared)) {
         let _encoder = crate::test_encoder();
         let root = tempfile::tempdir().unwrap();
         let lib = emotion_library::Library::open(root.path()).unwrap();
@@ -457,7 +460,9 @@ mod tests {
         input.preview = false;
         input.sound = false;
         input.role = Role::Last;
-        assert!(pixel(&make(&input).files[0].path)[1] > 90);
+        let last = make(&input);
+        assert!(pixel(&last.files[0].path)[1] > 90);
+        verify(&source.files[0], &preview.files[0], &last.files[0]);
         let mut changed = doc.clone();
         changed.clips[0].content.set_from(16);
         assert!(input.scene(&changed, &id).is_err());

@@ -19,6 +19,29 @@ const MAX_RECORD: u64 = 16 * 1024;
 
 struct Store(PathBuf);
 
+// A potentially unreceived request has a separate, short-lived encrypted
+// copy. Use the existing device-local storage rules without expanding the
+// credential size limit. Delete both files as soon as the job is confirmed.
+pub(crate) struct Submission(Store);
+impl Submission {
+    const LIMIT: u64 = 128 * 1024;
+    pub fn new(dir: PathBuf) -> Self {
+        Self(Store(dir))
+    }
+    pub fn save(&self, body: &str) -> io::Result<()> {
+        let _guard = self.0.lock()?;
+        self.0.write_with_limit(body, Self::LIMIT)
+    }
+    pub fn read(&self) -> io::Result<Zeroizing<String>> {
+        self.0.read_with_limit(Self::LIMIT)
+    }
+    pub fn discard(&self) {
+        if self.0.record().exists() || self.0.master().exists() {
+            let _ = self.0.remove();
+        }
+    }
+}
+
 pub(crate) fn app_dir() -> io::Result<PathBuf> {
     #[cfg(target_os = "macos")]
     let base = std::env::home_dir().map(|p| p.join("Library/Application Support"));
@@ -112,6 +135,10 @@ fn private(path: &Path, dir: bool) -> io::Result<()> {
 }
 
 fn read_file(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
+    read_limited(path, MAX_RECORD)
+}
+
+fn read_limited(path: &Path, limit: u64) -> io::Result<Zeroizing<Vec<u8>>> {
     private(path, false)?;
     let mut options = File::options();
     options.read(true);
@@ -121,11 +148,8 @@ fn read_file(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
         options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
     }
     let mut buf = Zeroizing::new(Vec::new());
-    options
-        .open(path)?
-        .take(MAX_RECORD + 1)
-        .read_to_end(&mut buf)?;
-    if buf.len() as u64 > MAX_RECORD {
+    options.open(path)?.take(limit + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > limit {
         return Err(io::ErrorKind::InvalidData.into());
     }
     Ok(buf)
@@ -185,8 +209,12 @@ impl Store {
     }
 
     fn read(&self) -> io::Result<Zeroizing<String>> {
+        self.read_with_limit(MAX_RECORD)
+    }
+
+    fn read_with_limit(&self, limit: u64) -> io::Result<Zeroizing<String>> {
         private(&self.0, true)?;
-        let mut data = read_file(&self.record())?;
+        let mut data = read_limited(&self.record(), limit)?;
         let invalid = io::ErrorKind::InvalidData;
         if !data.starts_with(HEADER) || data.len() < HEADER.len() + NONCE_LEN {
             return Err(invalid.into());
@@ -207,10 +235,14 @@ impl Store {
     }
 
     fn write(&self, key: &str) -> io::Result<()> {
+        self.write_with_limit(key, MAX_RECORD)
+    }
+
+    fn write_with_limit(&self, key: &str, limit: u64) -> io::Result<()> {
         let record = self.record();
         let master = self.master();
         if key.is_empty()
-            || key.len() + HEADER.len() + NONCE_LEN + AES_256_GCM.tag_len() > MAX_RECORD as usize
+            || key.len() + HEADER.len() + NONCE_LEN + AES_256_GCM.tag_len() > limit as usize
         {
             return Err(io::ErrorKind::InvalidInput.into());
         }

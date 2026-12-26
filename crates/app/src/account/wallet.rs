@@ -109,6 +109,7 @@ pub(super) enum News {
     },
     Older(Vec<Entry>),
     Browser(String, bool),
+    PurchaseRejected(String),
 }
 pub enum Action {
     Refresh,
@@ -129,12 +130,29 @@ pub fn atomic(path: &Path, data: &impl Serialize) -> Answer<()> {
     tmp.persist(path).map_err(|_| STORAGE)?;
     Ok(())
 }
+// Allow a debug Rune test to restore its real device session only in the
+// disposable home used by the loopback Worker integration harness.
+fn joined_test() -> bool {
+    #[cfg(debug_assertions)]
+    if let Some(home) = std::env::var_os("EMOTION_STUDIO_JOINED_TEST").map(PathBuf::from) {
+        return home.is_absolute()
+            && !home.is_symlink()
+            && home.join("isolated-worker-test").is_file()
+            && vault::app_dir().is_ok_and(|p| p.starts_with(&home))
+            && std::env::var_os("RUNE_PREFS_DIR").as_deref()
+                == Some(home.join("prefs").as_os_str())
+            && std::env::var_os("EMOTION_STUDIO_LIBRARY").as_deref()
+                == Some(home.join("projects").as_os_str())
+            && std::env::var(super::SERVER_VAR).as_deref() == Ok("http://localhost:9487");
+    }
+    false
+}
 pub fn storage(session: &Session) -> Answer<PathBuf> {
     #[cfg(any(test, debug_assertions))]
     if let Some(dir) = &session.sandbox {
         return Ok(dir.path().join(&session.scope));
     }
-    if rune::is_headless() {
+    if rune::is_headless() && !joined_test() {
         return Err(STORAGE.into());
     }
     Ok(vault::app_dir()
@@ -195,7 +213,6 @@ pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -
         let b: Browser = api.post("billing/portal", &json!({}))?;
         return Ok(News::Browser(browser(b.url)?, false));
     }
-    let resume = matches!(action, Action::Resume);
     let mut p = match (pending(path)?, action) {
         (Some(p), Action::Resume) => p,
         (None, Action::TopUp) => Pending {
@@ -220,7 +237,7 @@ pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -
     let b: Browser = match api.submit_once("billing/checkouts", &payload) {
         Ok(b) => b,
         Err((uncertain, message)) => {
-            if !uncertain && p.id.is_none() && !resume {
+            if !uncertain && p.id.is_none() {
                 std::fs::remove_file(path).map_err(|_| STORAGE)?;
             }
             return Err(message);
@@ -237,6 +254,14 @@ pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -
 }
 
 impl Wallet {
+    pub fn speech_enabled(&self) -> bool {
+        self.session.is_some()
+            && self
+                .access
+                .as_ref()
+                .is_some_and(|a| a.enabled && matches!(a.plan.as_str(), "pro" | "trial"))
+            && self.catalog.speech().is_some()
+    }
     pub fn busy(&self) -> bool {
         self.busy.is_some()
     }
@@ -315,7 +340,17 @@ impl Wallet {
                         "credits/entries?limit=20&before={}",
                         checked(&before.ok_or(UNEXPECTED)?)?
                     ))?)),
-                    _ => checkout(&api, &storage(&api)?.join("checkout.json"), action, units),
+                    _ => {
+                        let path = storage(&api)?.join("checkout.json");
+                        match checkout(&api, &path, action, units) {
+                            Err(e)
+                                if checkout_request && matches!(path.try_exists(), Ok(false)) =>
+                            {
+                                Ok(News::PurchaseRejected(e))
+                            }
+                            other => other,
+                        }
+                    }
                 }
             })();
             let _ = tx.send(result);
@@ -351,6 +386,12 @@ impl Wallet {
         match news {
             Err(e) => {
                 self.error = Some(e);
+            }
+            Ok(News::PurchaseRejected(reason)) => {
+                self.pending = false;
+                self.status.clear();
+                self.error = Some(reason);
+                self.refresh();
             }
             Ok(News::Browser(url, pay)) => {
                 if pay {
@@ -400,7 +441,7 @@ impl Wallet {
             self.clear();
             self.email = email;
             self.error = Some(SIGN_IN.into());
-        } else if self.pending {
+        } else if self.pending && self.refresh_at.is_none() {
             self.refresh_at = Some(now + 5.);
         }
         if let Some(t) = self.refresh_at {
@@ -416,7 +457,7 @@ impl Studio {
         }
     }
     pub(super) fn poll_wallet(&mut self, now: f64, tx: &mut Tx) -> bool {
-        let allowed = online() && !rune::is_headless();
+        let allowed = online() && (!rune::is_headless() || joined_test());
         #[cfg(debug_assertions)]
         let allowed = allowed
             || self

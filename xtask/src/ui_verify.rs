@@ -18,6 +18,69 @@ const CASES: &[(&str, &[&str])] = &[
     ("settings", &["settings"]),
     ("generation-wallet", &["settings"]),
     (
+        "generation-no-speech",
+        &["composer", "type:#voiceover", "key:Enter", "wait-save"],
+    ),
+    (
+        "generation-speech",
+        &[
+            "composer",
+            "type:#voiceover",
+            "key:Enter",
+            "speech-source",
+            "type:Read this sentence.",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-speech-tool",
+        &[
+            "composer",
+            "type:/tools voiceover",
+            "key:Enter",
+            "speech-source",
+            "type:Read this sentence.",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "generation-failed",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A silent city",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
+        "generation-recover",
+        &[
+            "composer",
+            "type:/tools image gen",
+            "key:Enter",
+            "type:A silent city",
+            "wait-save",
+            "wait-save",
+            "gen-create",
+            "wait-proposal",
+            "scroll-generation",
+            "wait-save",
+            "manual-recover",
+            "wait-proposal",
+            "scroll-generation",
+        ],
+    ),
+    (
         "generation-input",
         &[
             "composer",
@@ -926,6 +989,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "chat-reply"
             | "chat-retry"
             | "generation-wallet"
+            | "generation-no-speech"
+            | "generation-speech"
+            | "generation-speech-tool"
+            | "generation-failed"
+            | "generation-recover"
             | "generation-balance"
             | "generation-input"
             | "generation-quote"
@@ -957,6 +1025,9 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             "EMOTION_STUDIO_AI_FIXTURE",
             match name {
                 "generation-chat" => "long",
+                "generation-failed" => "failed",
+                "generation-recover" => "absent",
+                "generation-speech" | "generation-speech-tool" => "speech",
                 "generation-retry" => "lost",
                 "generation-short" => "short",
                 _ => "pro",
@@ -1069,7 +1140,32 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             .iter()
             .any(|x| x["label"] == label && x["focused"] == true && x["text"] == text)
     };
+    if matches!(
+        name,
+        "generation-manual" | "generation-failed" | "generation-recover" | "generation-speech"
+    ) {
+        rect("gen-again")?;
+        ensure!(find("gen-again").is_some_and(|n| n["label"] == "New request"));
+        ensure!(gone("gen-create") && !nodes.iter().any(|n| n["label"] == "Submitted"));
+    }
     match name {
+        "generation-no-speech" => {
+            rect("attachment-0")?;
+            ensure!(gone("speech-source"));
+        }
+        "generation-speech-tool" => {
+            rect("speech-voice")?;
+            ensure!(
+                find("gen-create").is_some_and(|n| n["label"] == "Generate for 320,000 credits")
+            );
+            ensure!(focused("Generation prompt", "Read this sentence."));
+        }
+        "generation-failed" => {
+            ensure!(nodes.iter().any(
+                |n| n["text"] == "Generation failed. 80,000 credits charged, 240,000 released."
+            ));
+            ensure!(gone("manual-media"));
+        }
         "generation-input" => {
             for (id, label) in [
                 ("gen-scope-0", "Preview"),
@@ -1134,7 +1230,8 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                         && n["text"] == "Waves in the evening")
             );
         }
-        "generation-manual" | "generation-chat" | "generation-retry" => {
+        "generation-manual" | "generation-chat" | "generation-retry" | "generation-speech"
+        | "generation-recover" => {
             let file = fs::read_dir(home.path().join("projects"))?
                 .flatten()
                 .map(|entry| entry.path().join("project.json"))
@@ -1148,7 +1245,17 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 assets.len() == 1 && project["duration"] == 300,
                 "Expected one asset and original duration"
             );
-            if name == "generation-manual" {
+            if matches!(
+                name,
+                "generation-manual" | "generation-speech" | "generation-recover"
+            ) {
+                if name == "generation-speech" {
+                    ensure!(
+                        assets[0]["file"]
+                            .as_str()
+                            .is_some_and(|s| s.ends_with(".wav"))
+                    );
+                }
                 rect("manual-media")?;
                 rect("gen-again")?;
                 ensure!(
@@ -1188,6 +1295,10 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                     ensure!(
                         start.elapsed() >= Duration::from_secs(16),
                         "Long video finished before the bridge timeout"
+                    );
+                    ensure!(
+                        fs::read_to_string(home.path().join("write-failure"))?
+                            .contains("Could not save the edit")
                     );
                     let inserted = read("inserted")?;
                     let clips = inserted["clips"].as_array().context("No inserted clip")?;

@@ -13,7 +13,7 @@ use crate::{
     request::Attachment,
     settings::Section,
 };
-use emotion_ai_core::visual::{Item, Role};
+use emotion_ai_core::visual::{Item, Operation, Role, VOICES};
 use rune::Key;
 
 fn note(t: impl Into<String>, k: &Kit) -> El {
@@ -105,6 +105,18 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
             b.selected.extend(ids.clone());
         }));
     } else if r.phase.poll() {
+        if r.missing
+            && let Some(q) = &r.terms
+        {
+            let key_id = op.clone();
+            let label = format!("Send original for {} credits", credits(q.required_credits));
+            result = result.child(
+                key(&label, &format!("{id}-recover"), k, move |s, _| {
+                    s.confirm_missing(&key_id)
+                })
+                .disabled(s.ai.managed.busy() || s.chat.is_working()),
+            );
+        }
         result = result.child(
             key("Check status", &format!("{id}-check"), k, move |s, _| {
                 s.ai.managed.check_now(op.clone())
@@ -217,27 +229,21 @@ fn options(mut body: El, f: &Form, item: &Item, k: &Kit) -> El {
     }
     if !item.durations_ms.is_empty() {
         let values = item.durations_ms.clone();
-        let mut items = vec!["Default".to_owned()];
-        items.extend(
-            values
-                .iter()
-                .map(|v| format!("{} s", f64::from(*v) / 1000.)),
-        );
+        let items = values
+            .iter()
+            .map(|v| format!("{} s", f64::from(*v) / 1000.))
+            .collect();
         let selected = values
             .iter()
             .position(|n| Some(*n) == f.intent.duration_ms)
-            .map_or(0, |i| i + 1);
+            .unwrap_or(0);
         body = body.child(choice(
             "gen-duration",
             "Duration",
             items,
             Some(selected),
             k,
-            move |s, i| {
-                update(s, |f| {
-                    f.intent.duration_ms = i.checked_sub(1).and_then(|n| values.get(n)).copied()
-                })
-            },
+            move |s, i| update(s, |f| f.intent.duration_ms = values.get(i).copied()),
         ));
     }
     if item.max_count > 1 {
@@ -481,7 +487,10 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
     let f = m.form.as_ref()?;
     let intent = &f.intent;
     let video = intent.capability.video();
-    let title = if video {
+    let speech = intent.capability == Operation::Speech;
+    let title = if speech {
+        "Voiceover with Emotion"
+    } else if video {
         "Emotion Video Gen"
     } else {
         "Emotion Image Gen"
@@ -490,7 +499,9 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
         .width(None)
         .auto_grow(2, 5)
         .label("Generation prompt")
-        .placeholder(if video {
+        .placeholder(if speech {
+            "Enter only the words to read aloud"
+        } else if video {
             "Describe the scene and motion"
         } else {
             "Describe the image"
@@ -520,18 +531,38 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
         .items
         .iter()
         .filter_map(Item::op)
-        .filter(|o| o.video() == video)
+        .filter(|o| *o != Operation::Speech && o.video() == video)
     {
         if !ops.contains(&op) {
             ops.push(op);
         }
     }
-    let available = w
-        .access
-        .as_ref()
-        .is_some_and(|a| a.plan != "free" && a.enabled)
-        && !ops.is_empty();
-    if available {
+    let available = if speech {
+        w.speech_enabled()
+    } else {
+        w.access
+            .as_ref()
+            .is_some_and(|a| a.plan != "free" && a.enabled)
+            && !ops.is_empty()
+    };
+    if speech && available {
+        let names = VOICES.iter().map(|v| v.to_string()).collect();
+        body = body
+            .child(choice(
+                "speech-voice",
+                "Voice",
+                names,
+                VOICES
+                    .iter()
+                    .position(|v| Some(*v) == intent.voice.as_deref()),
+                k,
+                |s, i| update(s, |f| f.intent.voice = Some(VOICES[i].to_owned())),
+            ))
+            .child(note(
+                "Only this text and voice go to Emotion. The recording will appear in Media.",
+                k,
+            ));
+    } else if available {
         body = body.child(choice(
             "gen-operation",
             "Action",
@@ -601,7 +632,7 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
         let recent = m
             .rows
             .iter()
-            .filter(|r| r.op.video() == video)
+            .filter(|r| (r.op == Operation::Speech) == speech && r.op.video() == video)
             .collect::<Vec<_>>();
         let keys = recent.iter().map(|r| r.key.clone()).collect::<Vec<_>>();
         if !keys.is_empty() {
@@ -667,29 +698,34 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
             update(s, |_| {})
         }));
     }
+    let mut terminal = false;
     if let Some(r) = f.submitted.as_ref().and_then(|id| m.row(id)) {
         body = body.child(status(s, r, "manual", k));
-        price = "Submitted".into();
-        if matches!(r.phase, Phase::Failed | Phase::Imported) {
-            body = body.child(key("New request", "gen-again", k, |s, _| update(s, |_| {})));
-        }
+        terminal = matches!(r.phase, Phase::Failed | Phase::Imported);
+        price = if terminal { "New request" } else { "Submitted" }.into();
     }
     let generate = Button::new(price)
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Small)
         .disabled(
-            !available
-                || f.estimate.is_none()
-                || m.busy()
-                || f.submitted.is_some()
-                || intent.prompt != m.prompt.text.trim(),
+            !terminal
+                && (!available
+                    || f.estimate.is_none()
+                    || m.busy()
+                    || f.submitted.is_some()
+                    || intent.prompt != m.prompt.text.trim()),
         )
-        .on_press(|s: &mut Studio, t: &mut Tx| {
+        .on_press(move |s: &mut Studio, t: &mut Tx| {
+            if terminal {
+                update(s, |_| {});
+                t.focus("generation-prompt", false);
+                return;
+            }
             s.create_manual();
             t.scroll_to_bottom("generation-scroll");
         })
         .build(k)
-        .key("gen-create")
+        .key(if terminal { "gen-again" } else { "gen-create" })
         .w_full();
     Some(
         section(title, k).child(body).children(policy).child(

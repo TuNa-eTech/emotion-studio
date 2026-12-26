@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Operation {
+    #[serde(rename = "speech.generate.v1")]
+    Speech,
     #[serde(rename = "image.generate.v1")]
     Image,
     #[serde(rename = "image.edit.v1")]
@@ -22,6 +24,7 @@ impl Operation {
     }
     pub fn label(self) -> &'static str {
         match self {
+            Self::Speech => "Voiceover",
             Self::Image => "Create image",
             Self::EditImage => "Edit image",
             Self::Video => "Create video",
@@ -69,6 +72,8 @@ pub struct Intent {
     pub capability: Operation,
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quality: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aspect_ratio: Option<String>,
@@ -110,7 +115,27 @@ pub struct Catalog {
     pub items: Vec<Item>,
 }
 
+// The current speech contract exposes these three stable voice IDs.
+// Never read aliases, voice IDs or targets from a personal connection.
+pub const VOICES: [&str; 3] = ["alloy", "echo", "nova"];
+
 impl Catalog {
+    pub fn speech(&self) -> Option<&Item> {
+        let mut items = self
+            .items
+            .iter()
+            .filter(|i| i.op() == Some(Operation::Speech) && i.is_default);
+        let item = items.next()?;
+        (items.next().is_none()
+            && item.max_references == 0
+            && item.roles.is_empty()
+            && item.max_count == 1
+            && !item.allow_audio
+            && item.durations_ms.is_empty()
+            && item.aspect_ratios.is_empty()
+            && item.resolutions.is_empty())
+        .then_some(item)
+    }
     pub fn selected(&self, intent: &Intent) -> Option<&Item> {
         self.items.iter().find(|i| {
             i.op() == Some(intent.capability)
@@ -122,6 +147,27 @@ impl Catalog {
     }
     pub fn validate(&self, intent: &Intent, audio: bool) -> Answer<&Item> {
         let unsupported = "Choose a published quality and compatible options.";
+        if intent.capability == Operation::Speech {
+            let item = self.speech().ok_or(unsupported)?;
+            if intent.prompt.trim().is_empty() || intent.prompt.encode_utf16().count() > 4096 {
+                return Err("Enter 1–4,096 characters of narration.".into());
+            }
+            if audio
+                || intent.voice.as_deref().is_none_or(|v| !VOICES.contains(&v))
+                || intent.quality.is_some()
+                || intent.duration_ms.is_some()
+                || intent.resolution.is_some()
+                || intent.aspect_ratio.is_some()
+                || intent.count.is_some()
+                || !intent.references.is_empty()
+            {
+                return Err(unsupported.into());
+            }
+            return Ok(item);
+        }
+        if intent.voice.is_some() {
+            return Err(unsupported.into());
+        }
         let item = self.selected(intent).ok_or(unsupported)?;
         if intent.prompt.trim().is_empty() || intent.prompt.chars().count() > 16000 {
             return Err("Describe what to generate in 1–16,000 characters.".into());

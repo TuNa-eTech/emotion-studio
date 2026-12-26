@@ -28,8 +28,11 @@ impl Adapter for Simulator {
     }
     fn discover(&self, _: &str) -> Answer<Catalog> {
         Ok(Catalog {
-            offers: vec![Offer::new(Task::Sound, "effects", false, 0)],
-            voices: Default::default(),
+            offers: vec![
+                Offer::new(Task::Sound, "effects", false, 0),
+                Offer::new(Task::Speech, "effects", false, 1),
+            ],
+            voices: [("personal-voice".into(), "Local fixture".into())].into(),
         })
     }
     fn generate(&self, key: &str, request: &Request, audio: Option<Audio>) -> Answer<Output> {
@@ -115,6 +118,42 @@ fn dispatch(queue: &mut Queue, adapter: &Simulator, project: &str) {
         panic!("missing worker completion")
     };
     queue.change(|d| d.complete(id, result)).unwrap();
+}
+
+#[test]
+fn personal_speech_never_falls_back_or_submits_twice() {
+    for reply in [Reply::Sound, Reply::Timeout, Reply::Unauthorized] {
+        let temp = tempfile::tempdir().unwrap();
+        let (mut queue, adapter) = setup(temp.path(), reply, 1);
+        let (mut step, source) = request("Personal narration");
+        step.capability = Task::Speech;
+        step.input.voice = "personal-voice".into();
+        step.input.duration_ms = 0;
+        let mut invalid = step.clone();
+        invalid.target.provider = "emotion".into();
+        assert!(
+            queue
+                .change(|d| d.generate("p", vec![(invalid, String::new())]))
+                .is_err()
+        );
+        let id = queue
+            .change(|d| d.generate("p", vec![(step, source)]))
+            .unwrap();
+        dispatch(&mut queue, &adapter, "p");
+        assert_eq!(
+            queue.data().generation_ready("p", id),
+            Some(matches!(reply, Reply::Sound))
+        );
+        assert_eq!(adapter.calls.load(Ordering::SeqCst), 1);
+        assert!(queue.claim("p").unwrap().is_none());
+        assert!(
+            queue
+                .data()
+                .jobs
+                .iter()
+                .all(|j| j.request.target.connection == "test")
+        );
+    }
 }
 
 #[test]

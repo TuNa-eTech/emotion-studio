@@ -958,7 +958,7 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
         .px(12.)
         .gap(4.)
         .min_h(0.)
-        .max_h(99.)
+        .max_h(if managed.is_some() { 168. } else { 99. })
         .shrink()
         .scroll(ScrollSpec::default());
     if let Some(r) = managed {

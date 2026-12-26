@@ -8,6 +8,7 @@ fi
 IFS= read -r request
 case "$request" in
     *control_request*) echo '{"response":{"response":{"models":[]}}}'; exit ;;
+    *"Generate a video only"*) only=flight ;;
     *"Generate and insert at 12s"*) only=no ;;
     *"Generate an image only"*) only=yes ;;
     *) exit 1 ;;
@@ -21,7 +22,7 @@ if [ ! -f "$HOME/original" ]; then /bin/cp project.json "$HOME/original"; fi
 studio ai visual > "$HOME/options"
 tool=image
 intent='{"capability":"image.generate.v1","prompt":"Waves in the evening"}'
-if [ "$only" = no ]; then
+if [ "$only" != yes ]; then
     tool=video
     intent='{"capability":"video.generate.v1","prompt":"Waves in the evening","durationMs":5000}'
 fi
@@ -40,6 +41,12 @@ i=0
 while [ "$i" -lt 180 ]; do
     studio ai observe "$op" > "$HOME/result"
     case "$(field state "$HOME/result")" in
+        Queued|Running)
+            if [ "$only" = flight ]; then
+                echo '{"type":"result","is_error":false}'
+                exit
+            fi
+            ;;
         Imported) break ;;
         Failed|Review) exit 1 ;;
     esac
@@ -58,6 +65,16 @@ if [ "$only" = yes ]; then
     echo '{"type":"result","is_error":false}'
     exit
 fi
+# The temporary project belongs to this headless run. Refuse creation
+# of the CLI staging file, then retry the exact grant after restoring it.
+mode=$(/usr/bin/stat -f '%Lp' .)
+trap '/bin/chmod "$mode" .' EXIT
+/bin/chmod u-w .
+if studio tools place "$call" > /dev/null 2>"$HOME/write-failure"; then exit 1; fi
+/bin/chmod "$mode" .
+trap - EXIT
+/usr/bin/grep -q 'Could not save the edit' "$HOME/write-failure"
+/usr/bin/cmp project.json "$HOME/imported"
 studio tools place "$call" > "$HOME/placement"
 if studio tools place "$call" 2>/dev/null; then exit 1; fi
 /bin/cp project.json "$HOME/inserted"

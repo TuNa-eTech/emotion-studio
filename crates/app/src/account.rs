@@ -7,6 +7,8 @@
 //! The token never leaves this file and the encrypted store. It is not in preferences, logs or
 //! anything an agent is given.
 pub mod cloud;
+#[cfg(test)]
+mod joined;
 #[cfg(any(test, debug_assertions))]
 mod simulator;
 pub mod wallet;

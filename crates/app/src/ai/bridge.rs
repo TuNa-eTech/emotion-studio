@@ -226,12 +226,17 @@ impl Studio {
                         }));
                     }
                 }
-                Ok(json!({
+                let mut report=json!({
                     "available": items, "defaults": d.config.defaults,
                     "project_defaults": d.config.projects.get(&project),
                     "selection": "Honor explicit provider, voice and model. Otherwise prefer compatible project defaults, then account defaults, then available offers. Never substitute an explicit choice.",
                     "next": "studio ai describe TASK for inputs and submission. studio ai voices CONNECTION for exact voice IDs."
-                }))
+                });
+                if self.account.wallet.speech_enabled() && filter.is_none_or(|t|t==Task::Speech) {
+                    report["managed_speech"]=json!({"capability":Task::Speech,"source":"Emotion",
+                        "selection":"User only. Choose Emotion credits in Voiceover and confirm the quote in Studio. Never substitute a personal account or use a provider target."});
+                }
+                Ok(report)
             }
             ["usage"] => {
                 let mut counts = std::collections::BTreeMap::<&str, usize>::new();

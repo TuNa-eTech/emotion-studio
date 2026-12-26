@@ -39,6 +39,115 @@ pub(crate) struct Placement {
     preview: bool,
 }
 
+// A timestamp elsewhere in the prompt is scene direction. Recognize only
+// a complete edit clause ending in one unambiguous destination.
+fn insertion(words: &str, fps: u32, playhead: u32) -> Option<u32> {
+    let text = crate::chat_picker::normalized(words);
+    let terms: Vec<_> = text
+        .trim_end_matches(['.', '!', ' ', ','])
+        .split(|c: char| !c.is_alphanumeric() && !matches!(c, '.' | ':' | '-' | '−'))
+        .filter(|s| !s.is_empty())
+        .collect();
+    let verb = terms.iter().position(|s| {
+        matches!(
+            *s,
+            "insert" | "add" | "put" | "place" | "chen" | "them" | "dat"
+        )
+    })?;
+    if verb != 0
+        && !matches!(
+            terms[verb - 1],
+            "and" | "then" | "please" | "roi" | "va" | "hay" | "do" | "also" | "xin"
+        )
+    {
+        return None;
+    }
+    let mut rest = &terms[verb + 1..];
+    let object = match rest {
+        [
+            "the" | "this" | "that",
+            "generated",
+            "result" | "video" | "image" | "clip" | "audio",
+            tail @ ..,
+        ] => Some(tail),
+        [
+            "the" | "this" | "that",
+            "result" | "video" | "image" | "clip" | "audio",
+            tail @ ..,
+        ] => Some(tail),
+        [
+            "it" | "this" | "that" | "result" | "clip" | "video" | "image" | "audio" | "anh"
+            | "doan",
+            tail @ ..,
+        ] => Some(tail),
+        ["ket", "qua", tail @ ..] => Some(tail),
+        _ => None,
+    };
+    if let Some(tail) = object {
+        rest = tail
+    }
+    let timeline = match rest {
+        [
+            "to" | "on" | "in" | "onto" | "into",
+            "the" | "my",
+            "timeline",
+            tail @ ..,
+        ]
+        | [
+            "to" | "on" | "in" | "onto" | "into" | "vao" | "len",
+            "timeline",
+            tail @ ..,
+        ] => Some(tail),
+        _ => None,
+    };
+    if let Some(tail) = timeline {
+        rest = tail
+    }
+    if !matches!(terms[verb], "insert" | "chen") && object.is_none() && timeline.is_none() {
+        return None;
+    }
+    match rest {
+        []
+        | ["here"]
+        | ["vao", "day"]
+        | ["at", "the", "playhead"]
+        | ["at", "playhead"]
+        | ["tai" | "vao", "playhead"] => Some(playhead),
+        ["at", "frame", n] | ["frame", n] | ["tai" | "vao", "khung", n] => n.parse().ok(),
+        _ => {
+            let n = match rest {
+                ["at", n, "seconds" | "second" | "sec" | "s"]
+                | ["tai" | "vao", n, "giay"]
+                | ["tai" | "vao", "giay", n]
+                | ["giay", n] => *n,
+                ["at" | "vao" | "tai", n] => n
+                    .strip_suffix('s')
+                    .or_else(|| n.contains(':').then_some(*n))?,
+                _ => return None,
+            };
+            let parts: Vec<_> = n.split(':').collect();
+            if parts.len() > 3 {
+                return None;
+            }
+            let mut seconds = 0.;
+            for (i, x) in parts.iter().enumerate() {
+                if !x.chars().all(|c| c.is_ascii_digit() || c == '.')
+                    || (i + 1 < parts.len() && x.contains('.'))
+                {
+                    return None;
+                }
+                let v = x.parse::<f64>().ok()?;
+                if i > 0 && v >= 60. {
+                    return None;
+                }
+                seconds = seconds * 60. + v;
+            }
+            let frame = (seconds * f64::from(fps)).round();
+            (frame <= f64::from(u32::MAX)).then_some(frame as u32)
+        }
+    }
+}
+
 fn requested(words: &str, action: Action) -> bool {
     let normalized = crate::chat_picker::normalized(words);
     let terms: Vec<_> = normalized
@@ -54,7 +163,7 @@ fn requested(words: &str, action: Action) -> bool {
         || normalized.contains("don’t")
         || words
             .to_lowercase()
-            .split_whitespace()
+            .split(|c: char| !c.is_alphanumeric())
             .any(|word| matches!(word, "đừng" | "dung" | "đừng"))
     {
         return false;
@@ -76,37 +185,7 @@ fn requested(words: &str, action: Action) -> bool {
         })
     };
     match action {
-        Action::Insert => {
-            let at_time = terms.windows(2).any(|pair| {
-                matches!(pair[0], "at" | "frame" | "giay" | "tai")
-                    && pair[1].starts_with(|c: char| c.is_ascii_digit())
-            });
-            (on_timeline
-                && terms
-                    .iter()
-                    .any(|w| matches!(*w, "add" | "put" | "them" | "dat" | "insert" | "chen")))
-                || (at_time
-                    && terms
-                        .iter()
-                        .any(|w| matches!(*w, "insert" | "chen" | "dat" | "them" | "add")))
-                || (on_timeline
-                    && directed(
-                        &["place"],
-                        &["it", "result", "clip", "video", "image", "on", "in", "onto"],
-                    ))
-                || (at_time
-                    && directed(
-                        &["place", "put"],
-                        &["it", "result", "clip", "video", "image"],
-                    ))
-                || directed(
-                    &["insert", "chen"],
-                    &["it", "result", "clip", "here", "day", "vao"],
-                )
-                || terms
-                    .last()
-                    .is_some_and(|w| matches!(*w, "insert" | "chen"))
-        }
+        Action::Insert => insertion(words, 1, 0).is_some(),
         Action::Replace => {
             directed(
                 &["replace", "substitute"],
@@ -132,7 +211,8 @@ fn requested(words: &str, action: Action) -> bool {
                 .to_lowercase()
                 .split(|c: char| !c.is_alphanumeric())
                 .any(|w| w == "nối" || w == "noi");
-            terms.contains(&"append")
+            terms.ends_with(&["append"])
+                || directed(&["append"], &["it", "result", "clip", "video", "to"])
                 || normalized.contains("add to the end")
                 || (join
                     && (on_timeline
@@ -170,7 +250,10 @@ impl Call {
                 if self.clip.is_some() {
                     return Err(STALE.into());
                 }
-                let at = self.frame.unwrap_or(request.frame);
+                let at = insertion(&request.words, doc.fps, request.frame).ok_or(NOT_REQUESTED)?;
+                if self.frame.unwrap_or(request.frame) != at {
+                    return Err(NOT_REQUESTED.into());
+                }
                 at..at
             }
             Action::Replace | Action::Append => {
@@ -344,6 +427,25 @@ mod tests {
     #[test]
     fn a_subject_or_visual_edit_is_not_an_instruction_to_change_the_timeline() {
         for (action, words) in [
+            (
+                Action::Insert,
+                "Generate a video of a sunrise at 6 am and add birds.",
+            ),
+            (
+                Action::Insert,
+                "Generate a video and add lightning at 2 seconds",
+            ),
+            (Action::Insert, "Add a tree to the timeline background"),
+            (Action::Insert, "Generate and insert at 6 am"),
+            (Action::Insert, "Generate and insert at -12s"),
+            (Action::Insert, "Generate and insert at −12 seconds"),
+            (Action::Insert, "Tạo video thêm chim vào giây 12"),
+            (Action::Insert, "Tạo video chèn chữ vào giây 12"),
+            (
+                Action::Insert,
+                "Generate a video with a sign saying insert here",
+            ),
+            (Action::Append, "Append a word to the sign"),
             (Action::Insert, "Make a video of a quiet place"),
             (
                 Action::Insert,

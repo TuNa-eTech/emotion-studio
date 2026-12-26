@@ -67,6 +67,17 @@ pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         .children(asking)
         .children(unsent.filter(|_| !picking))
         .children(show_tools.then(|| super::chat_tools::belt(s, width, picking, k)))
+        .children((!picking && s.speech_choice()).then(|| {
+            Button::new("Use Emotion credits…")
+                .icon(&icons::SPEAKER)
+                .variant(ButtonVariant::Outline)
+                .control_size(ControlSize::Small)
+                .on_press(Studio::open_speech)
+                .build(k)
+                .key("speech-source")
+                .w_full()
+                .help("Review the voice, text and price before using Emotion credits")
+        }))
         .child(field(s, width, picking, k))
 }
 

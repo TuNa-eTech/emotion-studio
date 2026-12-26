@@ -1,7 +1,10 @@
 //! Agent calls reuse the editor's tool definitions and validation. Project writes
 //! happen in the agent's CLI process, under its normal workspace permissions.
 use crate::{
-    ai::bridge,
+    ai::{
+        bridge,
+        jobs::{PlacementGrant, Record},
+    },
     chat::Item,
     chat_local::Draft,
     local_tools::{self, Op},
@@ -142,6 +145,50 @@ fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer
     })
 }
 
+// Only the CLI persists the edit, under the agent's workspace permissions.
+// Its acknowledgement is a hint. The on-disk document proves the transaction.
+pub(crate) fn reconcile(record: &mut Record, disk: &Project) -> Answer<bool> {
+    let Some(grant) = record.pending_placement.as_ref() else {
+        return Ok(false);
+    };
+    let actual = revision(disk)?;
+    if actual == grant.after {
+        record.placed.push(grant.media.clone());
+        record.pending_placement = None;
+        return Ok(true);
+    }
+    if actual != grant.before {
+        return Err(
+            "The project changed during placement. Inspect the timeline before editing.".into(),
+        );
+    }
+    Ok(false)
+}
+pub(crate) fn reserve(
+    record: &mut Record,
+    media: &str,
+    before: &Project,
+    plan: local_tools::Plan,
+) -> Answer<()> {
+    let mut after = before.clone();
+    prepare_write(&mut after, &plan)?;
+    let grant = PlacementGrant {
+        media: media.to_owned(),
+        before: revision(before)?,
+        after: revision(&after)?,
+    };
+    if grant.before == grant.after
+        || record.placed.contains(&grant.media)
+        || record
+            .pending_placement
+            .as_ref()
+            .is_some_and(|p| p != &grant)
+    {
+        return Err("This output already has a different or completed placement.".into());
+    }
+    record.pending_placement = Some(grant);
+    Ok(())
+}
 impl Studio {
     fn place_generation(&mut self, body: &str) -> Answer<Value> {
         let call: local_tools::PlaceCall =
@@ -162,19 +209,40 @@ impl Studio {
             .row(&call.operation)
             .ok_or("Check the generation status first.")?
             .clone();
+        let disk = tools::load(&ctx.library.folder(&ctx.project))?;
+        if reconcile(&mut record, &disk)? {
+            record.save(&ctx)?;
+            self.ai.managed.remember(record.clone());
+        }
+        if *ctx.doc != disk {
+            return Err("Wait for Studio to reload the edited project.".into());
+        }
         let placement = call.authorize(request, &record, &ctx.project, &ctx.doc)?;
         if self.media.is_missing(&call.media) {
             return Err("Locate the file first.".into());
         }
-        placement.prepare(&ctx.doc)?;
-        let before = revision(&ctx.doc)?;
-        // One grant per output. Lost replies never trigger a second insertion.
-        record.placed.push(call.media);
+        reserve(&mut record, &call.media, &disk, placement.prepare(&disk)?)?;
+        let before = revision(&disk)?;
         record.save(&ctx)?;
         self.ai.managed.remember(record);
-        Ok(json!({"placement":placement,"before":before}))
+        Ok(json!({"placement":placement,"before":before,"operation":call.operation}))
     }
     pub(crate) fn agent_tools(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+        if let ["placed", key] = args {
+            let ctx = self.cloud_context()?;
+            let mut record = self
+                .ai
+                .managed
+                .row(key)
+                .ok_or("Missing placement.")?
+                .clone();
+            let disk = tools::load(&ctx.library.folder(&ctx.project))?;
+            if reconcile(&mut record, &disk)? {
+                record.save(&ctx)?;
+                self.ai.managed.remember(record);
+            }
+            return Ok(json!({"status":"checked"}));
+        }
         if args == ["place"] {
             return self.place_generation(body);
         }
@@ -239,11 +307,15 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     if let Some(generated) = result.get("placement") {
         let placement: local_tools::Placement =
             serde_json::from_value(generated.clone()).map_err(|_| "Invalid placement")?;
-        return write_plan(
+        let operation = result["operation"].as_str().ok_or("Missing operation")?;
+        let saved = write_plan(
             folder,
             result["before"].as_str().ok_or("Missing revision")?,
             |doc| placement.prepare(doc),
-        );
+        )?;
+        // A lost confirmation cannot turn an applied edit into a failed one.
+        let _ = bridge::command(&["tools", "placed", operation], folder);
+        return Ok(saved);
     }
     let Some(edit) = result.get("edit") else {
         return Ok(reply);
@@ -263,6 +335,20 @@ fn apply(folder: &Path, draft: &Draft, before: &str) -> Answer<String> {
         local_tools::prepare(doc, draft, |_| false)
     })
 }
+fn prepare_write(doc: &mut Project, plan: &local_tools::Plan) -> Answer<()> {
+    if plan.export || !plan.jobs.is_empty() || plan.edits.is_empty() {
+        return Err("Only reversible project edits can be applied directly.".into());
+    }
+    let initial = doc.clone();
+    for edit in &plan.edits {
+        doc.apply(edit.clone()).map_err(|e| e.to_string())?;
+    }
+    doc.settle();
+    if !doc.review(&initial).is_empty() {
+        return Err("The edit violates project constraints.".into());
+    }
+    Ok(())
+}
 fn write_plan(
     folder: &Path,
     before: &str,
@@ -274,17 +360,8 @@ fn write_plan(
         return Err(changed.into());
     }
     let plan = prepare(&doc)?;
-    if plan.export || !plan.jobs.is_empty() || plan.edits.is_empty() {
-        return Err("Only reversible project edits can be applied directly.".into());
-    }
     let initial = doc.clone();
-    for edit in plan.edits {
-        doc.apply(edit).map_err(|e| e.to_string())?;
-    }
-    doc.settle();
-    if !doc.review(&initial).is_empty() {
-        return Err("The edit violates project constraints.".into());
-    }
+    prepare_write(&mut doc, &plan)?;
     let io = "Could not save the edit in the project folder.";
     let mut tmp = tempfile::NamedTempFile::new_in(folder).map_err(|_| io)?;
     serde_json::to_writer_pretty(&mut tmp, &doc).map_err(|_| io)?;

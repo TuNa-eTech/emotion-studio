@@ -67,6 +67,11 @@ impl Form {
         intent
     }
 }
+enum Work {
+    Create(Box<(Intent, Vec<Input>, Option<Estimate>)>),
+    Check,
+    SendMissing,
+}
 enum Event {
     Progress(Record),
     Done(Record, Vec<Asset>),
@@ -128,28 +133,26 @@ impl Managed {
             self.rows.insert(0, row);
         }
     }
-    fn run(
-        &mut self,
-        ctx: Context,
-        mut row: Record,
-        submit: Option<(Intent, Vec<Input>, Option<Estimate>)>,
-    ) {
+    fn run(&mut self, ctx: Context, mut row: Record, work: Work) {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.active = Some(row.key.clone());
-        if submit.is_some() {
+        if !matches!(work, Work::Check) {
             self.focus = Some(row.key.clone());
         }
         self.error = None;
         self.remember(row.clone());
         std::thread::spawn(move || {
-            let result = if let Some((intent, inputs, terms)) = submit {
-                row.create(&ctx, &intent, &inputs, terms.as_ref(), |r| {
-                    let _ = tx.send(Event::Progress(r.clone()));
-                })
-                .map(|_| vec![])
-            } else {
-                row.check(&ctx)
+            let result = match work {
+                Work::Create(submit) => {
+                    let (intent, inputs, terms) = *submit;
+                    row.create(&ctx, &intent, &inputs, terms.as_ref(), |r| {
+                        let _ = tx.send(Event::Progress(r.clone()));
+                    })
+                    .map(|_| vec![])
+                }
+                Work::Check => row.check(&ctx),
+                Work::SendMissing => row.send_missing(&ctx).map(|_| vec![]),
             };
             let files = match result {
                 Ok(files) => files,
@@ -219,6 +222,31 @@ impl Studio {
             .validate(intent, inputs.iter().any(|v| v.sound && v.role.video()))?;
         Ok(ctx)
     }
+    pub fn speech_choice(&self) -> bool {
+        use crate::{
+            abilities::Ability,
+            local_tools::Op,
+            request::{AgentTool, Attachment},
+        };
+        let steps = &self.chat.chats.now().steps;
+        let pins = &self.chat.attachments;
+        self.account.wallet.speech_enabled()
+            && !self.chat.is_working()
+            && self.chat.asking.is_none()
+            && ((steps.is_empty()
+                && matches!(
+                    pins.as_slice(),
+                    [Attachment::Tool(AgentTool::Ability(Ability::Voiceover))]
+                ))
+                || (pins.is_empty()
+                    && matches!(steps.as_slice(),[s] if s.op==Op::Speak && s.voice.is_none())))
+    }
+
+    pub fn open_speech(&mut self, tx: &mut Tx) {
+        if self.speech_choice() {
+            self.generation_form(Operation::Speech, vec![], tx);
+        }
+    }
     pub fn open_generation(&mut self, video: bool, tx: &mut Tx) {
         if self.chat.is_working() || !self.chat.chats.now().steps.is_empty() {
             return self.local_error("Finish the current edit before opening generation.");
@@ -236,7 +264,7 @@ impl Studio {
             .items
             .iter()
             .filter_map(|i| i.op())
-            .filter(|op| op.video() == video)
+            .filter(|op| *op != Operation::Speech && op.video() == video)
             .min_by_key(|op| *op != preferred)
             .unwrap_or(preferred);
         if matches!(op, Operation::EditVideo | Operation::Extend)
@@ -262,6 +290,9 @@ impl Studio {
                 }
             }
         }
+        self.generation_form(op, inputs, tx)
+    }
+    fn generation_form(&mut self, op: Operation, inputs: Vec<Input>, tx: &mut Tx) {
         let prompt = self.chat.composer.text.trim().to_owned();
         let state = &mut self.ai.managed;
         state.prompt = TextEdit::new(prompt.clone());
@@ -269,6 +300,8 @@ impl Studio {
             intent: Intent {
                 capability: op,
                 prompt,
+                voice: (op == Operation::Speech)
+                    .then(|| emotion_ai_core::visual::VOICES[0].to_owned()),
                 quality: None,
                 aspect_ratio: None,
                 resolution: None,
@@ -286,6 +319,17 @@ impl Studio {
             recent: None,
         });
         tx.focus("generation-prompt", false);
+    }
+    pub fn confirm_missing(&mut self, key: &str) {
+        if self.ai.managed.busy() || self.chat.is_working() {
+            return;
+        }
+        if let Some(row) = self.ai.managed.row(key).filter(|r| r.missing).cloned()
+            && let Ok(ctx) = self.cloud_context()
+        {
+            self.ai.managed.next.remove(key);
+            self.ai.managed.run(ctx, row, Work::SendMissing);
+        }
     }
     pub fn create_manual(&mut self) {
         let answer = (|| -> Answer<()> {
@@ -317,7 +361,7 @@ impl Studio {
             let terms = f.estimate.take();
             self.ai
                 .managed
-                .run(ctx, record, Some((intent, inputs, terms)));
+                .run(ctx, record, Work::Create(Box::new((intent, inputs, terms))));
             Ok(())
         })();
         if let Err(e) = answer
@@ -381,6 +425,14 @@ impl Studio {
                 return false;
             }
             f.dirty = None;
+            if f.intent.capability.video() && f.intent.duration_ms.is_none() {
+                f.intent.duration_ms = self
+                    .account
+                    .wallet
+                    .catalog
+                    .selected(&f.intent)
+                    .and_then(|item| item.durations_ms.first().copied());
+            }
             let intent = f.request();
             let inputs = f.inputs.clone();
             let ready = self.ready(&intent, &inputs);
@@ -570,6 +622,7 @@ impl Studio {
                             now + if r.phase == Phase::Review { 30. } else { 2. },
                         );
                     } else if matches!(r.phase, Phase::Submitted | Phase::Queued | Phase::Running)
+                        && !r.missing
                         && r.error.as_deref() != Some(SIGN_IN)
                     {
                         // Only read status after an ambiguous send or temporary outage.
@@ -638,7 +691,7 @@ impl Studio {
             } else if let Some(r) = m.row(&key).cloned() {
                 m.next.remove(&key);
                 if let Ok(ctx) = self.cloud_context() {
-                    self.ai.managed.run(ctx, r, None);
+                    self.ai.managed.run(ctx, r, Work::Check);
                     wake(now + 0.1);
                 }
             }
@@ -656,7 +709,7 @@ impl Studio {
                     "reference":n+1,"name":v.name,"video":v.video,"preview":v.preview,"sound":v.sound,"role":v.role
                 })).collect::<Vec<_>>()})).collect::<Vec<_>>();
             return Ok(
-                json!({"items":self.account.wallet.catalog.items.iter().filter(|v|v.op().is_some()).collect::<Vec<_>>(),
+                json!({"items":self.account.wallet.catalog.items.iter().filter(|v|v.op().is_some_and(|op|op!=Operation::Speech)).collect::<Vec<_>>(),
                 "requests":refs,"run":"studio ai image REQUEST JSON or studio ai video REQUEST JSON. One creation per request. Use default quality unless requested.",
                 "example":{"capability":"video.generate.v1","prompt":"Move closer","references":[{"reference":1,"role":"first"}],"durationMs":5000},
                 "optional":["quality","aspectRatio","resolution","durationMs","count","references"],
@@ -685,7 +738,10 @@ impl Studio {
         let request = message.0.get(index).ok_or("Unknown request.")?;
         let intent: Intent = serde_json::from_str(body)
             .map_err(|_| "Invalid generation options. Use studio ai visual.")?;
-        if (*tool == "video") != intent.capability.video() {
+        if intent.capability == Operation::Speech
+            || intent.voice.is_some()
+            || (*tool == "video") != intent.capability.video()
+        {
             return Err("Use the matching image or video tool.".into());
         }
         let pins = inputs::available(self.history.project(), &request.attachments);
@@ -737,7 +793,7 @@ impl Studio {
         }
         self.ai
             .managed
-            .run(ctx, record, Some((intent, inputs, None)));
+            .run(ctx, record, Work::Create(Box::new((intent, inputs, None))));
         Ok(result)
     }
 }

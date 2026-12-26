@@ -247,34 +247,46 @@ impl Session {
         route: &str,
         body: &Value,
     ) -> Result<T, (bool, String)> {
-        let auth = self.auth().map_err(|e| (false, e))?;
+        let auth = self.auth().map_err(|e| (true, e))?;
         let reply = self
             .server
             .agent
             .post(self.url(route))
             .header("Authorization", auth.as_str())
             .send_json(body);
-        let refused = reply.as_ref().is_ok_and(|r| {
-            matches!(
-                r.status().as_u16(),
-                400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 429
-            )
-        });
-        decode(reply).map_err(|e| (!refused, e))
+        let mut refused = false;
+        decode_status(reply, |status, code| {
+            // A checkout reservation may already exist on a conflict. Only
+            // authenticated admission refusals can retire a pending key.
+            refused = if route == "billing/checkouts" {
+                matches!(
+                    (status, code),
+                    (403, "plan_required") | (422, "invalid_state") | (400, "bad_request")
+                )
+            } else {
+                matches!(status, 400 | 401 | 402 | 403 | 404 | 409 | 413 | 422 | 429)
+            };
+        })
+        .map_err(|e| (!refused, e))
     }
-    pub fn lookup(&self, request_key: &str, job: Option<&str>) -> Answer<Job> {
+    pub fn lookup(&self, request_key: &str, job: Option<&str>) -> Answer<Option<Job>> {
         let route = if let Some(id) = job {
             format!("ai/jobs/{}", checked(id)?)
         } else {
             format!("ai/jobs?requestKey={}", checked(request_key)?)
         };
-        self.get(&route).map_err(|e| {
-            if e == LEGACY {
-                "Job not found yet. Check again without creating another job.".into()
-            } else {
-                e
-            }
-        })
+        let mut absent = false;
+        let result = decode_status(
+            self.server
+                .agent
+                .get(self.url(&route))
+                .header("Authorization", self.auth()?.as_str())
+                .call(),
+            |status, code| {
+                absent = job.is_none() && status == 404 && code == "not_found";
+            },
+        );
+        if absent { Ok(None) } else { result.map(Some) }
     }
     pub fn upload(&self, path: &Path, mime: &str, size: u64) -> Answer<String> {
         let mut file = std::fs::File::open(path).map_err(|_| INVALID)?;
@@ -405,6 +417,12 @@ impl Session {
 }
 
 fn decode<T: DeserializeOwned>(reply: super::Reply) -> Answer<T> {
+    decode_status(reply, |_, _| {})
+}
+fn decode_status<T: DeserializeOwned>(
+    reply: super::Reply,
+    rejected: impl FnOnce(u16, &str),
+) -> Answer<T> {
     let mut reply = reply.map_err(|_| UNREACHABLE)?;
     let status = reply.status().as_u16();
     let data = reply
@@ -414,6 +432,8 @@ fn decode<T: DeserializeOwned>(reply: super::Reply) -> Answer<T> {
         .read_to_vec()
         .map_err(|_| UNEXPECTED)?;
     if !(200..300).contains(&status) {
+        let error = serde_json::from_slice::<Value>(&data).unwrap_or_default();
+        rejected(status, error["error"]["code"].as_str().unwrap_or_default());
         return Err(problem(status, &data));
     }
     serde_json::from_slice(&data).map_err(|_| UNEXPECTED.into())

@@ -1,5 +1,5 @@
-//! A persisted intent has a single submission boundary. Any process that
-//! opens it afterwards can only read status and collect its existing files.
+//! Recovery reads status and collects existing files. Only explicit consent
+//! after an authoritative missing-key response permits the original POST.
 use super::inputs::{Bundle, Input, Source};
 use crate::{
     account::{
@@ -8,6 +8,7 @@ use crate::{
     },
     importer,
     projects::trust_key,
+    services::vault::Submission,
 };
 use emotion_ai_core::{
     Answer, digest,
@@ -96,6 +97,13 @@ pub struct Delivery {
     pub extension_mode: Option<String>,
     pub source_duration_ms: Option<u32>,
 }
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct PlacementGrant {
+    pub media: String,
+    pub before: String,
+    pub after: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
     pub key: String,
@@ -108,6 +116,8 @@ pub struct Record {
     pub fingerprint: String,
     pub op: Operation,
     pub phase: Phase,
+    #[serde(default)]
+    pub missing: bool,
     pub terms: Option<Quote>,
     pub held: u64,
     pub charged: Option<u64>,
@@ -117,6 +127,8 @@ pub struct Record {
     staged: Vec<Asset>,
     pub preview: bool,
     pub placed: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_placement: Option<PlacementGrant>,
     /// Only the frozen timeline input that actually supplied the source can be extended.
     #[serde(default)]
     pub source: Option<String>,
@@ -138,6 +150,7 @@ impl Record {
             op: intent.capability,
             chat,
             phase: Phase::Preparing,
+            missing: false,
             terms: None,
             held: 0,
             charged: None,
@@ -146,6 +159,7 @@ impl Record {
             staged: vec![],
             preview: inputs.iter().any(|i| i.preview),
             placed: vec![],
+            pending_placement: None,
             source: inputs.iter().find_map(|i| match &i.source {
                 Source::Timeline(t) if i.role == Role::Source => {
                     Some(digest(&serde_json::to_vec(t).ok()?))
@@ -169,6 +183,9 @@ impl Record {
             "next":"Use studio tools place only for explicit timeline instructions. Never resubmit on timeout."})
     }
     pub fn message(&self) -> String {
+        if self.missing && self.error.is_none() {
+            return "No job found. Check again or send the original request once.".into();
+        }
         if let Some(e) = &self.error {
             return e.clone();
         }
@@ -214,10 +231,19 @@ impl Record {
             _ => return Err(BAD.into()),
         };
         self.job = Some(job.id.clone());
+        self.missing = false;
         self.held = job.held_credits;
         self.charged = job.charged_credits;
         self.error = None;
-        self.save(ctx)
+        self.save(ctx)?;
+        self.copy(ctx)?.discard();
+        Ok(())
+    }
+    fn copy(&self, ctx: &Context) -> Answer<Submission> {
+        self.path(ctx)?;
+        Ok(Submission::new(
+            ctx.root.join(format!("submission-{}", self.key)),
+        ))
     }
     /// Only the creator holding an unsubmitted record may call this method.
     pub fn create(
@@ -273,26 +299,73 @@ impl Record {
         if !ctx.valid() {
             return Err(WRONG.into());
         }
+        let copy = self.copy(ctx)?;
+        copy.save(&submit["request"].to_string())
+            .map_err(|_| STORAGE)?;
         self.terms = Some(quote);
         self.phase = Phase::Submitted;
         // This synced record, including server, user, project and intent hash,
-        // must precede the only POST, even if the process dies during send.
+        // must precede the first POST, even if the process dies during send.
         if let Err(e) = self.save(ctx) {
             self.phase = Phase::Preparing;
+            copy.discard();
             return Err(e);
         }
         progress(self);
-        match ctx.api.submit(&submit) {
+        self.send(ctx, &submit)
+    }
+    fn send(&mut self, ctx: &Context, submit: &Value) -> Answer<()> {
+        match ctx.api.submit(submit) {
             Ok(job) => self.update(ctx, &job),
             Err((false, e)) => {
                 self.phase = Phase::Failed;
+                self.error = Some(e.clone());
+                self.save(ctx)?;
+                self.copy(ctx)?.discard();
                 Err(e)
             }
             Err((true, _)) => Err(WAIT.into()),
         }
     }
+    // Available only from a user gesture. Repeat a fresh lookup immediately
+    // before quoting the original request. A late acceptance wins the race.
+    pub fn send_missing(&mut self, ctx: &Context) -> Answer<()> {
+        self.path(ctx)?;
+        if !self.missing || self.phase != Phase::Submitted || self.job.is_some() || !ctx.valid() {
+            return Err(WRONG.into());
+        }
+        self.missing = false;
+        self.error = None;
+        self.save(ctx)?;
+        if let Some(job) = ctx.api.lookup(&self.key, None)? {
+            return self.update(ctx, &job);
+        }
+        let request: Value = serde_json::from_str(&self.copy(ctx)?.read().map_err(|_| STORAGE)?)
+            .map_err(|_| STORAGE)?;
+        if request["capability"] != json!(self.op) {
+            return Err(BAD.into());
+        }
+        let quote = ctx
+            .api
+            .quote(&json!({"requestKey":self.key,"request":request}))?;
+        if !self.terms.as_ref().is_some_and(|q| q.same_terms(&quote)) {
+            self.phase = Phase::Failed;
+            self.error = Some(CHANGE.into());
+            self.save(ctx)?;
+            self.copy(ctx)?.discard();
+            return Err(CHANGE.into());
+        }
+        if !ctx.valid() {
+            return Err(WRONG.into());
+        }
+        let submit = json!({"request":request,"requestKey":self.key,"quoteId":quote.quote_id});
+        self.terms = Some(quote);
+        self.save(ctx)?;
+        self.send(ctx, &submit)
+    }
     pub fn check(&mut self, ctx: &Context) -> Answer<Vec<Asset>> {
         self.path(ctx)?;
+        self.missing = false;
         if !ctx.valid() || !self.phase.poll() {
             return Err(WRONG.into());
         }
@@ -317,7 +390,18 @@ impl Record {
             self.error = None;
             return Ok(self.staged.clone());
         }
-        let job = ctx.api.lookup(&self.key, self.job.as_deref())?;
+        let Some(job) = ctx.api.lookup(&self.key, self.job.as_deref())? else {
+            if self.phase == Phase::Submitted
+                && self.terms.is_some()
+                && self.copy(ctx)?.read().is_ok()
+            {
+                self.missing = true;
+                self.error = None;
+                self.save(ctx)?;
+                return Err(self.message());
+            }
+            return Err("Job not found. Check the original request again.".into());
+        };
         self.update(ctx, &job)?;
         if self.phase != Phase::Ready {
             return Ok(vec![]);
@@ -338,18 +422,16 @@ impl Record {
             {
                 return Err(BAD.into());
             }
-            let ext = match (self.op.video(), o.kind.as_str(), o.mime_type.as_str()) {
-                (true, "video", "video/mp4") => "mp4",
-                (false, "image", "image/png") => "png",
-                (false, "image", "image/jpeg") => "jpg",
+            let ext = match (self.op, o.kind.as_str(), o.mime_type.as_str()) {
+                (Operation::Speech, "audio", "audio/wav") if job.outputs.len() == 1 => "wav",
+                (op, "video", "video/mp4") if op.video() => "mp4",
+                (Operation::Image | Operation::EditImage, "image", "image/png") => "png",
+                (Operation::Image | Operation::EditImage, "image", "image/jpeg") => "jpg",
                 _ => return Err(BAD.into()),
             };
-            let path = dir.path().join(format!(
-                "Emotion {} {}.{}",
-                if self.op.video() { "video" } else { "image" },
-                i + 1,
-                ext
-            ));
+            let path = dir
+                .path()
+                .join(format!("Emotion {} {}.{}", o.kind, i + 1, ext));
             ctx.api.download(&job.id, o, &path)?;
             verify(&path, ext)?;
             if !ctx.valid() || ctx.files.assets.is_symlink() {
@@ -361,8 +443,10 @@ impl Record {
             if file.is_symlink()
                 || emotion_library::fingerprint(&file).map_err(|_| BAD)? != asset.id
                 || !matches!(
-                    (self.op.video(), asset.media),
-                    (true, Media::Video { .. }) | (false, Media::Image { .. })
+                    (ext, asset.media),
+                    ("mp4", Media::Video { .. })
+                        | ("jpg" | "png", Media::Image { .. })
+                        | ("wav", Media::Audio { .. })
                 )
             {
                 return Err(BAD.into());
@@ -388,6 +472,7 @@ fn verify(path: &Path, ext: &str) -> Answer<()> {
         .and_then(|mut f| f.read_exact(&mut head))
         .map_err(|_| BAD)?;
     if match ext {
+        "wav" => &head[..4] == b"RIFF" && &head[8..12] == b"WAVE",
         "mp4" => &head[4..8] == b"ftyp",
         "png" => head.starts_with(b"\x89PNG\r\n\x1a\n"),
         "jpg" => head.starts_with(b"\xff\xd8\xff"),
@@ -409,7 +494,10 @@ pub fn estimate(
     key: Option<&str>,
 ) -> Answer<Estimate> {
     let mut data = json!({"request":request(intent,vec![],bundle.files.iter().any(|f|f.has_audio)),
-        "preflight":true,"plannedAssets":bundle.files});
+        "preflight":true});
+    if intent.capability != Operation::Speech {
+        data["plannedAssets"] = json!(bundle.files);
+    }
     if let Some(key) = key {
         data["requestKey"] = key.into();
     }
@@ -417,6 +505,9 @@ pub fn estimate(
     Ok(Estimate { quote, bundle })
 }
 fn request(intent: &Intent, assets: Vec<Value>, audio: bool) -> Value {
+    if intent.capability == Operation::Speech {
+        return json!({"capability":intent.capability,"input":{"text":intent.prompt,"voice":intent.voice}});
+    }
     let mut input = json!(intent);
     let obj = input
         .as_object_mut()
