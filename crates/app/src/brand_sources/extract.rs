@@ -193,6 +193,9 @@ fn pdf(path: &Path, stop: &AtomicBool) -> Result<Vec<Item>> {
     if !meta.is_file() || meta.len() > 50_000_000 {
         return Err(error.into());
     }
+    if !cfg!(target_os = "macos") {
+        return Err("PDF color extraction currently requires macOS.".into());
+    }
     let mut cmd = Command::new("/usr/bin/osascript");
     cmd.args(["-l", "JavaScript", "-e", PDF_SCRIPT]).arg(path);
     let bytes = run(&mut cmd, stop, 4_000_000, error)?;
@@ -265,6 +268,13 @@ fn website(url: &str, stop: &AtomicBool) -> Result<Vec<Item>> {
             _ => None,
         })
         .ok_or(error)?;
+    #[cfg(windows)]
+    let mut cmd = Command::new(
+        PathBuf::from(std::env::var_os("SystemRoot").ok_or(error)?)
+            .join("System32")
+            .join("curl.exe"),
+    );
+    #[cfg(unix)]
     let mut cmd = Command::new("/usr/bin/curl");
     cmd.args([
         "-q",

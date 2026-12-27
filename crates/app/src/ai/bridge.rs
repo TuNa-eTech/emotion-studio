@@ -2,17 +2,14 @@
 //! There is deliberately no approval, raw HTTP, key or file-read operation.
 #[cfg(unix)]
 mod pipes;
-#[cfg(unix)]
-use std::os::unix::net::{UnixListener, UnixStream};
-#[cfg(windows)]
-use uds_windows::{UnixListener, UnixStream};
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    io::Read,
-    time::Duration,
-};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::{io::Read, time::Duration};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 const LIMIT: u64 = 128 * 1024;
 const CLOSED: &str = "Studio tools require the active Emotion Studio project and agent session.";

@@ -83,7 +83,10 @@ fn main() -> ExitCode {
     if let Some(done) = tools::run() {
         return done;
     }
-    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--version") {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--version")
+    {
         println!("emotion-studio {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }

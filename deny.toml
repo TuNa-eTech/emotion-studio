@@ -2,7 +2,7 @@
 # The main job is to keep GPL code (x264, x265 via fframes' h264/h265 features) out of the app.
 
 [graph]
-targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
 all-features = false
 
 [advisories]

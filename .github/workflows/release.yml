@@ -104,6 +104,12 @@ jobs:
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
           "$py" .github/release/plan.py --stamp "$VERSION"
           cargo build --locked --profile dist -p emotion-studio
+      - name: Test exported video and audio against the native FFmpeg build
+        if: runner.os != 'macOS'
+        shell: bash
+        run: |
+          cargo test --locked --profile dist -p emotion-render --lib media_tests::golden::golden_motion_and_sync -- --exact
+          if [[ "$RUNNER_OS" == Windows ]]; then cargo test --locked --profile dist -p emotion-agent --lib; fi
       - name: Package and smoke test
         shell: bash
         run: bash .github/release/package.sh

@@ -42,7 +42,7 @@ impl Section {
     }
     pub fn description(self) -> &'static str {
         match self {
-            General => "Personalize the workspace on this Mac.",
+            General => "Personalize the workspace on this device.",
             Billing if crate::account::polar_sandbox() => {
                 "Polar Sandbox is active. Use a test card only."
             }
@@ -52,9 +52,17 @@ impl Section {
             Storage => "Manage project locations and temporary files.",
             Shortcuts => "Search by action or key combination.",
             Agents => "Manage project trust and check your command-line agents.",
-            Models => "Run captions, edit suggestions and image cutouts on this Mac.",
+            Models if cfg!(target_os = "macos") => {
+                "Run captions, edit suggestions and image cutouts on this device."
+            }
+            Models => "Offline model tools currently require macOS.",
             Voice => "Connect ElevenLabs or Gemini to create audio in Chat.",
-            About => PLATFORM,
+            #[cfg(target_os = "macos")]
+            About => "Emotion Studio for macOS",
+            #[cfg(target_os = "linux")]
+            About => "Emotion Studio for Linux",
+            #[cfg(windows)]
+            About => "Emotion Studio for Windows",
         }
     }
     pub fn scope(self) -> String {
@@ -566,10 +574,3 @@ mod tests {
         assert!(results("impossible-result").is_empty());
     }
 }
-
-#[cfg(target_os = "macos")]
-pub const PLATFORM: &str = "Emotion Studio for macOS";
-#[cfg(windows)]
-pub const PLATFORM: &str = "Emotion Studio for Windows";
-#[cfg(target_os = "linux")]
-pub const PLATFORM: &str = "Emotion Studio for Linux";

@@ -370,6 +370,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_agent_is_found_in_a_directory_with_spaces() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("agent tools");
+        std::fs::create_dir(&bin).unwrap();
+        let exe = bin.join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&exe, "").unwrap();
+        let tools = Tools::at(std::env::join_paths([bin]).unwrap());
+        assert_eq!(tools.program(Agent::Codex), Some(exe));
+        assert_eq!(tools.program(Agent::Claude), None);
+    }
+
+    #[test]
     fn antigravity_lists_each_model_once() {
         let list = "Fetching available models...\n\
                     gemini-helium-high\tGemini Helium (High)\n\

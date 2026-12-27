@@ -1,5 +1,9 @@
 //! Bind approvals to the filesystem object and refuse to follow links when opening private files.
-use std::{fs::{File, Metadata, OpenOptions}, io, path::Path};
+use std::{
+    fs::{File, Metadata, OpenOptions},
+    io,
+    path::Path,
+};
 
 #[cfg(unix)]
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -29,9 +33,13 @@ pub fn open_file(path: &Path) -> io::Result<File> {
 
 pub fn linked(m: &Metadata) -> bool {
     #[cfg(unix)]
-    { m.is_symlink() }
+    {
+        m.is_symlink()
+    }
     #[cfg(windows)]
-    { m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 }
+    {
+        m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
 }
 
 #[cfg(windows)]
@@ -54,11 +62,17 @@ pub fn directory_id(path: &Path) -> io::Result<String> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     #[cfg(unix)]
-    { Ok(m.ino().to_string()) }
+    {
+        Ok(m.ino().to_string())
+    }
     #[cfg(windows)]
     {
         let info = information(path)?;
-        Ok(format!("{}-{}", info.volume_serial_number(), info.file_index()))
+        Ok(format!(
+            "{}-{}",
+            info.volume_serial_number(),
+            info.file_index()
+        ))
     }
 }
 
@@ -105,5 +119,44 @@ impl FileStamp {
                 bytes: info.file_size(),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn file_or_directory_replaced_under_the_same_name_loses_approval() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Phim");
+        fs::create_dir(&folder).unwrap();
+        let id = directory_id(&folder).unwrap();
+        let clip = folder.join("Tết.mp4");
+        fs::write(&clip, "first").unwrap();
+        let stamp = FileStamp::inspect(&clip).unwrap();
+        assert!(open_file(&clip).is_ok());
+        assert_eq!(directory_id(&folder).unwrap(), id);
+        fs::rename(&clip, folder.join("original")).unwrap();
+        fs::write(&clip, "first").unwrap();
+        assert_ne!(FileStamp::inspect(&clip).unwrap(), stamp);
+        fs::hard_link(&clip, folder.join("other")).unwrap();
+        assert!(FileStamp::inspect(&clip).is_err());
+        fs::rename(&folder, root.path().join("old")).unwrap();
+        fs::create_dir(&folder).unwrap();
+        assert_ne!(directory_id(&folder).unwrap(), id);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn no_follow_rejects_a_link_even_when_the_target_is_a_regular_file() {
+        let root = tempfile::tempdir().unwrap();
+        let original = root.path().join("audio.mp3");
+        let link = root.path().join("link.mp3");
+        fs::write(&original, b"original").unwrap();
+        std::os::unix::fs::symlink(&original, &link).unwrap();
+        assert!(open_file(&link).is_err());
+        assert!(FileStamp::inspect(&link).is_err());
     }
 }

@@ -1,8 +1,9 @@
 //! A preview is session-only. Replaying it never calls the provider again.
-use std::{
-    io::Write,
-    process::{Child, Command, Stdio},
-};
+#[cfg(not(target_os = "macos"))]
+use rune::{Player as Child, PlayerState};
+use std::io::Write;
+#[cfg(target_os = "macos")]
+use std::process::{Child, Command, Stdio};
 
 pub struct Audio {
     file: tempfile::NamedTempFile,
@@ -17,6 +18,29 @@ impl Audio {
     pub fn playing(&self) -> bool {
         self.child.is_some()
     }
+    #[cfg(not(target_os = "macos"))]
+    pub fn play(&mut self) -> Result<(), String> {
+        self.stop();
+        let player = Child::audio(self.file.path());
+        player.play();
+        self.child = Some(player);
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn poll(&mut self) -> Option<bool> {
+        let success = match self.child.as_ref()?.state() {
+            PlayerState::Ended => true,
+            PlayerState::Failed(_) => false,
+            _ => return None,
+        };
+        self.stop();
+        Some(success)
+    }
+    #[cfg(not(target_os = "macos"))]
+    pub fn stop(&mut self) {
+        self.child = None;
+    }
+    #[cfg(target_os = "macos")]
     pub fn play(&mut self) -> Result<(), String> {
         self.stop();
         self.child = Some(
@@ -30,6 +54,7 @@ impl Audio {
         );
         Ok(())
     }
+    #[cfg(target_os = "macos")]
     pub fn poll(&mut self) -> Option<bool> {
         match self.child.as_mut()?.try_wait() {
             Ok(None) => None,
@@ -43,6 +68,7 @@ impl Audio {
             }
         }
     }
+    #[cfg(target_os = "macos")]
     pub fn stop(&mut self) {
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();

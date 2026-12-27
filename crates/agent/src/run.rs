@@ -284,6 +284,31 @@ fn said(complaints: JoinHandle<Vec<u8>>) -> Failure {
     failure(&String::from_utf8_lossy(&kept))
 }
 
+#[cfg(all(test, windows))]
+#[test]
+fn closing_the_windows_job_stops_the_agent() {
+    let mut command = std::process::Command::new("ping.exe");
+    command
+        .args(["-n", "60", "127.0.0.1"])
+        .stdout(Stdio::null());
+    let (mut child, group) = launch_group(&mut command).unwrap();
+    let group = group.unwrap();
+    assert!(child.try_wait().unwrap().is_none());
+    kill(&group);
+    kill(&group);
+    let until = Instant::now() + PARTING;
+    while Instant::now() < until {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert!(!status.success());
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    panic!("the process outlived the job");
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;

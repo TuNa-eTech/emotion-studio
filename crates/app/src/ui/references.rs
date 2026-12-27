@@ -35,7 +35,7 @@ fn hint(section: Section) -> &'static str {
         Scenes => "Groups, titles & images",
         Inspirations => "Local Catalog",
         Captions => "Styles & subtitles",
-        Voices => "Voices on this Mac",
+        Voices => "Voices on this device",
         Projects => "Other projects",
         Timeline => "Clips, tracks & range",
         Preview => "Frames & markup",

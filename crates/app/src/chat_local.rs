@@ -42,6 +42,17 @@ impl Options {
     pub fn setup(&self, op: Op) -> Option<String> {
         match op {
             Op::Eleven => crate::services::validate(self).err(),
+            Op::Speak
+            | Op::Transcribe
+            | Op::Cutout
+            | Op::Clean
+            | Op::AudioFx
+            | Op::Sync
+            | Op::Prompt
+                if !cfg!(target_os = "macos") =>
+            {
+                Some("This offline tool currently requires macOS.".into())
+            }
             Op::Transcribe if self.whisper.is_none() => {
                 Some("Choose a local Whisper model for transcription.".into())
             }

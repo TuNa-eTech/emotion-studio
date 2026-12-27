@@ -141,7 +141,9 @@ fn read_file(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
 fn read_limited(path: &Path, limit: u64) -> io::Result<Zeroizing<Vec<u8>>> {
     private(path, false)?;
     let mut buf = Zeroizing::new(Vec::new());
-    crate::file_access::open_file(path)?.take(limit + 1).read_to_end(&mut buf)?;
+    crate::file_access::open_file(path)?
+        .take(limit + 1)
+        .read_to_end(&mut buf)?;
     if buf.len() as u64 > limit {
         return Err(io::ErrorKind::InvalidData.into());
     }

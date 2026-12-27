@@ -17,6 +17,9 @@ $dest = "$env:RUNNER_TEMP\ffmpeg"
 Expand-Archive $file $dest
 $root = (Get-ChildItem $dest -Directory -Filter 'ffmpeg-*' | Select-Object -First 1).FullName
 if (!(Test-Path "$root\lib\avcodec.lib")) { throw 'FFmpeg import libraries missing' }
+# Our software encoder does not use CUDA. ffmpeg-sys-fframes 9.0 detects
+# optional headers with __has_include, but its CUDA shim cannot parse 9.1.
+Rename-Item "$root\include\libavutil\hwcontext_cuda.h" hwcontext_cuda.h.disabled
 "FFMPEG_DIR=$root" >> $env:GITHUB_ENV
 "$root\bin" >> $env:GITHUB_PATH
 @('FFmpeg shared libraries (LGPL)', $asset.name, $asset.digest, $asset.updated_at,

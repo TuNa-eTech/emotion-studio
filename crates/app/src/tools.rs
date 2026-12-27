@@ -52,7 +52,42 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// project, as an agent may write there, and new for every turn, as some may write here too.
 pub fn install() -> std::io::Result<tempfile::TempDir> {
     let folder = command_dir()?;
-    std::fs::copy(std::env::current_exe()?, folder.path().join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX)))?;
+    let exe = std::env::current_exe()?;
+    std::fs::copy(
+        &exe,
+        folder
+            .path()
+            .join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX)),
+    )?;
+    #[cfg(windows)]
+    if let Some(bin) = exe.parent() {
+        // Studio's portable Windows package keeps shared FFmpeg libraries beside the
+        // executable. The helper cannot rely on them being installed on the PATH.
+        for entry in std::fs::read_dir(bin)? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let lower = name.to_string_lossy().to_ascii_lowercase();
+            if let Some((library, version)) =
+                lower.strip_suffix(".dll").and_then(|s| s.rsplit_once('-'))
+                && matches!(
+                    library,
+                    "avcodec"
+                        | "avdevice"
+                        | "avfilter"
+                        | "avformat"
+                        | "avutil"
+                        | "swresample"
+                        | "swscale"
+                        | "postproc"
+                )
+                && !version.is_empty()
+                && version.bytes().all(|b| b.is_ascii_digit())
+                && entry.file_type()?.is_file()
+            {
+                std::fs::copy(entry.path(), folder.path().join(name))?;
+            }
+        }
+    }
     Ok(folder)
 }
 

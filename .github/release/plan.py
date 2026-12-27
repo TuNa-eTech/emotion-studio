@@ -14,18 +14,18 @@ SEMVER = r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}"
 
 
 def stamp(version):
-    if not re.fullmatch(SEMVER, version):
+    if len(version) > 40 or not re.fullmatch(SEMVER, version):
         raise ValueError("Expected a stable x.y.z version")
     manifest = Path("Cargo.toml")
     lock = Path("Cargo.lock")
     contents, count = re.subn(r'(\[workspace\.package\]\s+version = ")[^"]+',
-                              rf"\g<1>{version}", manifest.read_text())
+                              rf"\g<1>{version}", manifest.read_text(encoding="utf8"))
     if count != 1:
         raise ValueError("Workspace version missing")
     packages = re.sub(r'(name = "(?:emotion-[\w-]+|xtask)"\nversion = ")[^"]+("(?=\ndependencies))',
-                      rf'\g<1>{version}"', lock.read_text())
-    manifest.write_text(contents)
-    lock.write_text(packages)
+                      rf'\g<1>{version}"', lock.read_text(encoding="utf8"))
+    manifest.write_text(contents, encoding="utf8")
+    lock.write_text(packages, encoding="utf8")
 
 
 def plan():
@@ -39,7 +39,7 @@ def plan():
         if not re.fullmatch("v" + SEMVER, tag):
             raise ValueError("Release tags must be vX.Y.Z")
         version = tag[1:]
-    if not platforms or not re.fullmatch(SEMVER, version):
+    if not platforms or len(version) > 40 or not re.fullmatch(SEMVER, version):
         raise ValueError("Invalid version or platform")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print("matrix=" + json.dumps({"include": platforms}), file=out)

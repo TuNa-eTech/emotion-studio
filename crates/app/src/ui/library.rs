@@ -74,7 +74,7 @@ pub fn projects(s: &Studio, width: f32, k: &Kit) -> El {
         .key("page-new");
     page(
         Page::Projects,
-        "Everything you made on this Mac.",
+        "Everything you made on this device.",
         vec![new],
         vec![tools, content],
         width,

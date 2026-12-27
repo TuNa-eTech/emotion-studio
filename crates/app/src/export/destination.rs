@@ -82,8 +82,7 @@ pub(super) fn publish(staged: &Path, file: &Path, replace: Option<Existing>) -> 
             path.disable_cleanup(true);
             path.persist_noclobber(file).map_err(|err| err.error)
         });
-        result
-            .map_err(|e| format!("Could not save the file. Choose another name or folder. {e}"))
+        result.map_err(|e| format!("Could not save the file. Choose another name or folder. {e}"))
     }
 }
 
@@ -205,7 +204,10 @@ mod tests {
             Ok(End::Cancelled)
         ));
         assert_eq!(fs::read(&request.file).unwrap(), b"original");
-        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2 + usize::from(cfg!(unix)));
+        assert_eq!(
+            fs::read_dir(tmp.path()).unwrap().count(),
+            2 + usize::from(cfg!(unix))
+        );
     }
 
     #[test]

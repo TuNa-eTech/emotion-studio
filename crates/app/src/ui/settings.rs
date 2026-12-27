@@ -177,7 +177,7 @@ fn nav(s: &Studio, wide: bool, short: bool, k: &Kit) -> El {
                 .h(32.)
                 .center_y()
                 .child(icon(&icons::COMPUTER, 17.).color(k.c.text_muted))
-                .child(small("On this Mac", k))
+                .child(small("On this device", k))
         }))
 }
 fn choice(s: &Studio, k: &Kit) -> El {
@@ -352,7 +352,7 @@ fn confirm(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         #[cfg(target_os = "macos")]
         Confirm::MoveKey => (
             "Move the ElevenLabs key?",
-            "Studio will check the key with ElevenLabs and encrypt it on this Mac. The Keychain entry will be deleted only after Studio verifies the local copy.".into(),
+            "Studio will check the key with ElevenLabs and encrypt it on this device. The Keychain entry will be deleted only after Studio verifies the local copy.".into(),
             "Move key",
         ),
         Confirm::RemoveKey => (
