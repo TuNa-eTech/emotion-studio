@@ -26,7 +26,7 @@ test('only stable tags select all four packages for publishing', () => {
   }
 });
 
-test('Intel top-up and cache warmup are main-only manual actions', () => {
+test('warming requires main and individual package selection never selects the other architecture', () => {
   const dir = mkdtempSync(join(tmpdir(), 'operation-'));
   try {
     const file = join(dir, 'out');
@@ -34,11 +34,11 @@ test('Intel top-up and cache warmup are main-only manual actions', () => {
       env: { ...process.env, TARGET: target, GITHUB_EVENT_NAME: event, GITHUB_REF: ref,
         GITHUB_REF_TYPE: 'branch', GITHUB_OUTPUT: file }
     });
-    for (const target of ['intel-v0.1.0', 'warm']) {
-      assert.notEqual(plan(target, 'refs/heads/other', 'workflow_dispatch').status, 0);
-      assert.notEqual(plan(target, 'refs/heads/main', 'push').status, 0);
-      assert.equal(plan(target, 'refs/heads/main', 'workflow_dispatch').status, 0);
-    }
+    assert.notEqual(plan('warm', 'refs/heads/other', 'workflow_dispatch').status, 0);
+    assert.notEqual(plan('warm', 'refs/heads/main', 'push').status, 0);
+    assert.notEqual(plan('intel-v0.1.0', 'refs/heads/main', 'workflow_dispatch').status, 0);
+    assert.equal(plan('macos-x64', 'refs/heads/other', 'workflow_dispatch').status, 0);
+    assert.equal(plan('warm', 'refs/heads/main', 'workflow_dispatch').status, 0);
     const entries = readFileSync(file, 'utf8').split('\n').filter(x => x.startsWith('matrix='))
       .map(x => JSON.parse(x.slice(7)).include.map(row => row.platform));
     assert.deepEqual(entries[0], ['macos-x64']);

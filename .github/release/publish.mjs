@@ -23,7 +23,7 @@ export function names(tag) {
   }));
 }
 
-export async function hash(stream) {
+async function hash(stream) {
   const digest = createHash('sha256');
   let size = 0;
   for await (const chunk of stream) {

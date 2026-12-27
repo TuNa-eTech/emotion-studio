@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build packages, warm main caches, or supplement v0.1.0 with Intel
+        description: Build packages, warm main caches, or retry all on a release tag
         type: choice
-        options: [all, native, warm, macos-arm64, macos-x64, windows-x64, linux-x64, intel-v0.1.0]
+        options: [all, native, warm, macos-arm64, macos-x64, windows-x64, linux-x64]
         default: all
 
 concurrency:
@@ -40,10 +40,6 @@ jobs:
         run: |
           if [[ $GITHUB_REF_TYPE == tag ]]; then
             git merge-base --is-ancestor HEAD origin/main
-          fi
-          if [[ $TARGET == intel-v0.1.0 ]]; then
-            test "$(git rev-parse 'v0.1.0^{commit}')" = 79c2f4f8f5111b2f930f8c38ebd05eddfd989bff
-            git diff --exit-code v0.1.0 HEAD -- . ':!.github' ':!docs' ':!README.md'
           fi
           python3 .github/release/plan.py
       - run: node --test .github/release/*.test.mjs
@@ -81,28 +77,41 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - if: runner.os == 'macOS'
+      - shell: bash
+        run: rustup toolchain install || rustup show
+      - id: identity
+        shell: bash
+        run: echo "key=dist-$PLATFORM-${{ hashFiles('Cargo.toml') }}-${{ runner.os == 'Windows' && hashFiles('.github/release/windows.ps1') || 'native' }}" >> "$GITHUB_OUTPUT"
+      # Skip large downloads and native SDK setup on warm runners with an exact match.
+      - if: inputs.target == 'warm'
+        id: probe
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ steps.identity.outputs.key }}
+          cache-bin: false
+          lookup-only: true
+          save-if: false
+      - if: runner.os == 'macOS' && steps.probe.outputs.cache-hit != 'true'
         run: brew install pkg-config nasm ninja
-      - if: runner.os == 'Linux'
+      - if: runner.os == 'Linux' && steps.probe.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y clang libclang-dev pkg-config nasm ninja-build libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev libx11-dev libx11-xcb-dev libxcb1-dev \
             libfontconfig1-dev libfreetype6-dev libssl-dev zlib1g-dev libgl1-mesa-dev libudev-dev libdbus-1-dev \
             libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev ffmpeg
-      - if: runner.os == 'Windows'
+      - if: runner.os == 'Windows' && steps.probe.outputs.cache-hit != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./.github/release/windows.ps1
-      - shell: bash
-        run: rustup toolchain install || rustup show
       # A tag can restore a main cache but cannot read a sibling tag's cache.
       # Restore before stamping versions. Never cache a workspace executable.
       - uses: Swatinem/rust-cache@v2
         id: rust
+        if: steps.probe.outputs.cache-hit != 'true'
         with:
-          shared-key: dist-${{ matrix.platform }}-${{ hashFiles('Cargo.toml') }}-${{ runner.os == 'Windows' && hashFiles('.github/release/windows.ps1') || 'native' }}
+          shared-key: ${{ steps.identity.outputs.key }}
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
       - if: runner.os == 'macOS'
@@ -122,16 +131,16 @@ jobs:
         id: report
         shell: bash
         env:
-          CACHE_HIT: ${{ steps.rust.outputs.cache-hit }}
+          CACHE_HIT: ${{ steps.probe.outputs.cache-hit == 'true' || steps.rust.outputs.cache-hit == 'true' }}
         run: |
           echo "### $PLATFORM" >> "$GITHUB_STEP_SUMMARY"
           echo "Rust dependency cache exact match: ${CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
           if [[ $CACHE_HIT != true ]]; then echo "$PLATFORM=cold" >> "$GITHUB_OUTPUT"; fi
       - name: Check Windows agent startup and process termination
-        if: runner.os == 'Windows' && (inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true')
+        if: runner.os == 'Windows' && steps.probe.outputs.cache-hit != 'true'
         run: cargo test --locked --profile dist -p emotion-agent --lib
       - name: Compile tagged version
-        if: inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true'
+        if: steps.probe.outputs.cache-hit != 'true'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
@@ -139,7 +148,7 @@ jobs:
           cargo build --locked --profile dist -p emotion-studio
           echo "Compile time: ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
       - name: Test exported video and audio against the native FFmpeg build
-        if: runner.os != 'macOS' && (inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true')
+        if: runner.os != 'macOS' && steps.probe.outputs.cache-hit != 'true'
         shell: bash
         run: cargo test --locked --profile dist -p emotion-render --lib media_tests::golden::golden_motion_and_sync -- --exact
       - name: Package and smoke test
@@ -175,26 +184,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/release/publish.mjs
-
-  supplement:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.target == 'intel-v0.1.0'
-    needs: [plan, package]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          name: package-macos-x64
-          path: packages
-      - name: Append the Intel DMG without altering existing assets
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node .github/release/supplement.mjs
 
   refresh:
     # Tag runs cannot write a cache visible to the next tag. Ask main to fill
