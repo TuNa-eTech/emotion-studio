@@ -1,8 +1,5 @@
 //! Draws an [`emotion_project::Project`] with fframes: live for the preview, to a file for export.
-//! Both go through [`Composition`] and the Skia Metal backend, so they show the same picture.
-
-#[cfg(not(target_os = "macos"))]
-compile_error!("emotion-render only has a Metal backend so far; see crates/render/Cargo.toml");
+//! Both go through [`Composition`] and the same Skia backend, so they show the same picture.
 
 mod composition;
 mod export;
@@ -18,6 +15,7 @@ mod probe;
 mod sound;
 mod sources;
 
+pub use backend::EXPORT_FORMAT;
 pub use composition::Composition;
 pub use export::{Export, Progress, Quality, export, export_range};
 pub use light::make_light;
@@ -26,17 +24,39 @@ pub use poster::{close_up, cover, poster, still};
 pub use preview::{ClipBox, FrameRender, Frames, PreviewEngine, PreviewFrame, PreviewStats, Shown};
 pub use probe::{Probe, is_picture, probe};
 
-use fframes_skia_renderer::metal::SkiaMetalCtx;
-
 pub type Error = fframes::FFramesRendererError;
 
 pub use sound::{OpenSpeaker, PEAKS, Speaker, peaks};
 pub use sources::{RATE, check_fonts};
 
-/// A GPU context for drawing at any size. Its own size only matters when it is the output's, and
-/// then saves a surface.
-pub(crate) fn gpu() -> Result<SkiaMetalCtx, Error> {
-    SkiaMetalCtx::new(16, 16)
+#[cfg(all(target_os = "macos", not(feature = "software-renderer")))]
+mod backend {
+    pub use fframes_skia_renderer::metal::SkiaMetalCtx as Context;
+
+    pub const ENCODER: &str = "h264_videotoolbox";
+    pub const EXPORT_FORMAT: &str = "MP4 · H.264";
+
+    pub fn context(width: usize, height: usize) -> Result<Context, super::Error> {
+        Context::new(width, height)
+    }
+}
+
+#[cfg(any(not(target_os = "macos"), feature = "software-renderer"))]
+mod backend {
+    pub use fframes_skia_renderer::SkiaCpuCtx as Context;
+
+    // FFmpeg's native MPEG-4 encoder works without x264 or a hardware encoder.
+    pub const ENCODER: &str = "mpeg4";
+    pub const EXPORT_FORMAT: &str = "MP4 · MPEG-4 Part 2";
+
+    pub fn context(width: usize, height: usize) -> Result<Context, super::Error> {
+        Ok(Context::new(width, height))
+    }
+}
+
+/// For previews Skia creates a surface at the requested size on the first draw.
+fn preview_context() -> Result<backend::Context, Error> {
+    backend::context(16, 16)
 }
 
 /// Has every Vietnamese letter, which many fonts do not.

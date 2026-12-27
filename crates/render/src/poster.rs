@@ -12,7 +12,7 @@ use image::{ExtendedColorType, ImageEncoder};
 
 use crate::composition::with_composition;
 use crate::sources::Sources;
-use crate::{Error, FrameRender, gpu};
+use crate::{Error, FrameRender, preview_context};
 
 /// Size of a poster against the composition: 192 x 108 pixels in 16:9.
 const SCALE: f64 = 0.1;
@@ -95,8 +95,8 @@ pub fn still(
         ..Default::default()
     };
     let frame = frame.min(project.duration.saturating_sub(1)) as usize;
-    let gpu = gpu()?;
-    let mut renderer = SkiaFrameRenderer::new(&gpu);
+    let context = preview_context()?;
+    let mut renderer = SkiaFrameRenderer::new(&context);
     with_composition!(project.clone(), &media, scale, video => Previewer::new(&video, &options)?
         .render(frame, &mut renderer)?
         .save_png(output))

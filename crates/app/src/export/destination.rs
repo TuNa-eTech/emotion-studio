@@ -1,22 +1,17 @@
 //! All filesystem checks, rendering and publication happen on the export worker.
 use std::fs;
 use std::io::ErrorKind;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use emotion_project::Files;
 use emotion_render::{Error, Progress};
+#[cfg(unix)]
 use rustix::fs::{CWD, RenameFlags, renameat_with, statvfs};
 
 use super::{End, Request, megabytes};
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Existing {
-    device: u64,
-    inode: u64,
-    changed: (i64, i64),
-}
+pub use crate::file_access::FileStamp as Existing;
 
 #[derive(Clone, Copy, Default)]
 pub enum Policy {
@@ -27,15 +22,11 @@ pub enum Policy {
 }
 
 pub(super) fn existing(file: &Path) -> Result<Option<Existing>, String> {
-    match fs::symlink_metadata(file) {
-        Ok(m) if !m.is_file() || m.nlink() != 1 => {
+    match Existing::inspect(file) {
+        Ok(stamp) => Ok(Some(stamp)),
+        Err(e) if e.kind() == ErrorKind::InvalidData => {
             Err("Choose a different name. The destination is a link or a directory.".into())
         }
-        Ok(m) => Ok(Some(Existing {
-            device: m.dev(),
-            inode: m.ino(),
-            changed: (m.ctime(), m.ctime_nsec()),
-        })),
         Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Cannot check the destination. {e}")),
     }
@@ -53,9 +44,14 @@ fn alternate(file: &Path) -> Result<PathBuf, String> {
 }
 
 pub(super) fn check_space(dir: &Path, target: u64) -> Result<(), String> {
+    #[cfg(unix)]
     let stats =
         statvfs(dir).map_err(|e| format!("Cannot check disk space in {}. {e}", dir.display()))?;
+    #[cfg(unix)]
     let free = stats.f_bavail.saturating_mul(stats.f_frsize);
+    #[cfg(windows)]
+    let free = fs2::available_space(dir)
+        .map_err(|e| format!("Cannot check disk space in {}. {e}", dir.display()))?;
     // Nominal bitrate is not a hard size limit. Only reject a nearly full volume.
     let reserve = target.clamp(1024 * 1024, 16 * 1024 * 1024);
     if free < reserve {
@@ -78,7 +74,15 @@ pub(super) fn publish(staged: &Path, file: &Path, replace: Option<Existing>) -> 
         fs::rename(staged, file).map_err(|e| format!("Could not replace the file. {e}"))
     } else {
         // A concurrent export must never overwrite a new, unconfirmed file.
-        renameat_with(CWD, staged, CWD, file, RenameFlags::NOREPLACE)
+        #[cfg(unix)]
+        let result = renameat_with(CWD, staged, CWD, file, RenameFlags::NOREPLACE);
+        #[cfg(windows)]
+        let result = tempfile::TempPath::try_from_path(staged).and_then(|mut path| {
+            // Uses MoveFileExW without MOVEFILE_REPLACE_EXISTING. Staging owns cleanup.
+            path.disable_cleanup(true);
+            path.persist_noclobber(file).map_err(|err| err.error)
+        });
+        result
             .map_err(|e| format!("Could not save the file. Choose another name or folder. {e}"))
     }
 }
@@ -170,7 +174,11 @@ mod tests {
         let root = tmp.path().join("project");
         let assets = root.join("assets");
         fs::create_dir_all(&assets).unwrap();
+        #[cfg(windows)]
+        let alias = assets.clone();
+        #[cfg(unix)]
         let alias = tmp.path().join("alias");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&assets, &alias).unwrap();
         let mut request = Request {
             doc: Arc::new(emotion_project::Project::demo()),
@@ -197,7 +205,7 @@ mod tests {
             Ok(End::Cancelled)
         ));
         assert_eq!(fs::read(&request.file).unwrap(), b"original");
-        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 3);
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2 + usize::from(cfg!(unix)));
     }
 
     #[test]
@@ -217,7 +225,10 @@ mod tests {
         publish(&tmp, &out, existing(&out).unwrap()).unwrap();
         assert_eq!(fs::read(&out).unwrap(), b"new");
         let link = d.path().join("alias");
+        #[cfg(unix)]
         std::os::unix::fs::symlink(&out, &link).unwrap();
+        #[cfg(windows)]
+        fs::hard_link(&out, &link).unwrap();
         assert!(existing(&link).is_err());
     }
 }

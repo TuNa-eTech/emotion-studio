@@ -265,15 +265,11 @@ impl Importer {
 /// Verify cached AI files on the import worker, never on the UI thread.
 fn verified_output(path: &Path, expected: &str) -> bool {
     use sha2::{Digest, Sha256};
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    use std::io::Read;
     if !path.is_file() {
         return false;
     }
-    let Ok(file) = std::fs::File::options()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-    else {
+    let Ok(file) = crate::file_access::open_file(path) else {
         return false;
     };
     let mut hash = Sha256::new();

@@ -12,12 +12,12 @@ use std::time::{Duration, Instant};
 use emotion_project::{Files, Project};
 use fframes::{Previewer, RenderOptions, usvgr};
 use fframes_skia_renderer::SkiaFrameRenderer;
-use fframes_skia_renderer::metal::SkiaMetalCtx;
 
+use crate::backend::Context;
 use crate::composition::{CLIP_ID, Lightened, with_composition};
 use crate::sound::{self, OpenSpeaker, Speaker};
 use crate::sources::{RATE, Sources};
-use crate::{Error, gpu};
+use crate::{Error, preview_context};
 
 /// How long the picture has to stand still before the videos in it are read from their own
 /// files, which takes longer than from the light copies.
@@ -540,14 +540,14 @@ fn wait(shared: &Shared, revision: u64, shown: Option<Last>) -> Next {
 /// The GPU context of the preview and the pictures it has decoded. They stay when the project
 /// changes.
 pub struct FrameRender {
-    gpu: SkiaMetalCtx,
+    context: Context,
     sources: Sources,
 }
 
 impl FrameRender {
     pub fn new() -> Result<Self, Error> {
         Ok(Self {
-            gpu: gpu()?,
+            context: preview_context()?,
             sources: Sources::default(),
         })
     }
@@ -571,7 +571,7 @@ impl FrameRender {
         with_composition!(project.clone(), &media, scale, video => f(&mut Drawing {
             video: &video,
             previewer: Previewer::new(&video, &options)?,
-            renderer: SkiaFrameRenderer::new(&self.gpu),
+            renderer: SkiaFrameRenderer::new(&self.context),
         }))
     }
 }
@@ -591,7 +591,7 @@ pub trait Frames {
 struct Drawing<'a, 'media, V: Lightened> {
     video: &'a V,
     previewer: Previewer<'a, 'media, V>,
-    renderer: SkiaFrameRenderer<'a, SkiaMetalCtx>,
+    renderer: SkiaFrameRenderer<'a, Context>,
 }
 
 impl<'a, 'media: 'a, V: Lightened> Frames for Drawing<'a, 'media, V> {

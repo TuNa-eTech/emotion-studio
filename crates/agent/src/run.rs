@@ -1,7 +1,6 @@
 //! An agent at work on one turn.
 
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +8,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
 use rustix::process::{Pid, Signal, kill_process_group};
 use serde_json::Value;
 
@@ -19,12 +19,57 @@ const PARTING: Duration = Duration::from_secs(3);
 /// How much of its complaints is kept.
 const COMPLAINTS: usize = 4000;
 
+#[cfg(unix)]
+type Group = Pid;
+#[cfg(windows)]
+type Group = Arc<Mutex<Option<win32job::Job>>>;
+
+#[cfg(unix)]
+fn launch_group(command: &mut std::process::Command) -> Result<(Child, Option<Group>), String> {
+    use std::os::unix::process::CommandExt;
+    let child = command
+        .process_group(0)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    let group = Pid::from_raw(child.id().cast_signed());
+    Ok((child, group))
+}
+
+#[cfg(windows)]
+fn launch_group(command: &mut std::process::Command) -> Result<(Child, Option<Group>), String> {
+    use std::os::windows::{io::AsRawHandle, process::CommandExt};
+    use win32job::{ExtendedLimitInfo, Job};
+
+    // Closing the sole job handle terminates descendants, even after the agent exits.
+    let mut limits = ExtendedLimitInfo::default();
+    limits.limit_kill_on_job_close();
+    let job = Job::create_with_limit_info(&limits).map_err(|e| e.to_string())?;
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let mut child = command
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    if let Err(e) = job.assign_process(child.as_raw_handle() as isize) {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(e.to_string());
+    }
+    Ok((child, Some(Arc::new(Mutex::new(Some(job))))))
+}
+
+fn kill(group: &Group) {
+    #[cfg(unix)]
+    let _ = kill_process_group(*group, Signal::KILL);
+    #[cfg(windows)]
+    group.lock().expect("job handle lock").take();
+}
+
 /// Dropping it stops the agent.
 pub struct Run {
     events: mpsc::Receiver<Event>,
     input: Arc<Mutex<Option<ChildStdin>>>,
     /// Started by the agent too: its commands.
-    group: Option<Pid>,
+    group: Option<Group>,
     stopped: Arc<AtomicBool>,
     /// Set once no process is left.
     gone: Arc<AtomicBool>,
@@ -73,12 +118,10 @@ impl Run {
                     .current_dir(folder)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .process_group(0)
-                    .spawn()
-                    .map_err(|e| e.to_string())
+                    .stderr(Stdio::piped());
+                launch_group(&mut command)
             });
-        let mut child = match spawned {
+        let (mut child, group) = match spawned {
             Ok(child) => child,
             Err(error) => {
                 run.gone.store(true, Ordering::Relaxed);
@@ -86,9 +129,9 @@ impl Run {
                 return run;
             }
         };
-        run.group = Pid::from_raw(child.id().cast_signed());
+        run.group = group.as_ref().cloned();
         let (input, stopped) = (run.input.clone(), run.stopped.clone());
-        let (gone, group) = (run.gone.clone(), run.group);
+        let gone = run.gone.clone();
         *input.lock().expect("no thread panics with the lock") = child.stdin.take();
         // The agent may not read before it has written, so writing does not hold up reading.
         std::thread::spawn({
@@ -129,7 +172,7 @@ impl Run {
             let success = part(&mut child);
             // A command that still runs could write to the project.
             if let Some(group) = group {
-                let _ = kill_process_group(group, Signal::KILL);
+                kill(&group);
             }
             gone.store(true, Ordering::Relaxed);
             let end = match end {
@@ -165,6 +208,16 @@ impl Run {
         if self.gone.load(Ordering::Relaxed) || self.stopped.swap(true, Ordering::Relaxed) {
             return;
         }
+        #[cfg(windows)]
+        if let Some(group) = &self.group {
+            kill(group);
+        }
+        #[cfg(unix)]
+        self.terminate();
+    }
+
+    #[cfg(unix)]
+    fn terminate(&self) {
         let Some(group) = self.group else { return };
         let _ = kill_process_group(group, Signal::TERM);
         let gone = self.gone.clone();
@@ -176,7 +229,7 @@ impl Run {
                 }
                 std::thread::sleep(Duration::from_millis(20));
             }
-            let _ = kill_process_group(group, Signal::KILL);
+            kill(&group);
         });
     }
 
@@ -231,7 +284,7 @@ fn said(complaints: JoinHandle<Vec<u8>>) -> Failure {
     failure(&String::from_utf8_lossy(&kept))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
     use std::path::Path;

@@ -127,6 +127,7 @@ fn scoped_history_does_not_leak_into_a_later_turn() {
 }
 
 #[test]
+#[cfg(unix)]
 fn fake_codex_proposes_without_writing_and_stop_cannot_replay() {
     use std::{
         os::unix::fs::PermissionsExt,

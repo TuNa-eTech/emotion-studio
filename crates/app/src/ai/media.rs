@@ -5,10 +5,7 @@ use crate::{
     media_actions::adding,
 };
 use emotion_project::{Edit, Files, Media, Project};
-use std::{
-    io::{Read, Write},
-    os::unix::fs::OpenOptionsExt,
-};
+use std::io::{Read, Write};
 const UPLOAD: u64 = 12_000_000;
 pub(super) fn source(
     p: &Project,
@@ -47,10 +44,7 @@ fn audio_input(p: &Project, files: &Files, job: &Job) -> Answer<Audio> {
     let id = &job.request.input.asset;
     let (path, name, mime) = source(p, files, id)?;
     let mut bytes = vec![];
-    fs::File::options()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
+    crate::file_access::open_file(&path)
         .and_then(|f| f.take(UPLOAD + 1).read_to_end(&mut bytes))
         .map_err(|_| "Cannot read recording")?;
     if bytes.len() as u64 > UPLOAD

@@ -54,7 +54,7 @@ impl Section {
             Agents => "Manage project trust and check your command-line agents.",
             Models => "Run captions, edit suggestions and image cutouts on this Mac.",
             Voice => "Connect ElevenLabs or Gemini to create audio in Chat.",
-            About => "Emotion Studio for macOS",
+            About => PLATFORM,
         }
     }
     pub fn scope(self) -> String {
@@ -566,3 +566,10 @@ mod tests {
         assert!(results("impossible-result").is_empty());
     }
 }
+
+#[cfg(target_os = "macos")]
+pub const PLATFORM: &str = "Emotion Studio for macOS";
+#[cfg(windows)]
+pub const PLATFORM: &str = "Emotion Studio for Windows";
+#[cfg(target_os = "linux")]
+pub const PLATFORM: &str = "Emotion Studio for Linux";

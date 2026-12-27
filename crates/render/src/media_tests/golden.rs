@@ -105,10 +105,8 @@ fn exercise(source: &str, fps: u32, range: Range<u32>, sync: bool) -> Value {
         .args([
             "-v",
             "error",
-            "-select_streams",
-            "v:0",
             "-show_entries",
-            "stream=width,height,avg_frame_rate,duration",
+            "stream=codec_type,codec_name,width,height,avg_frame_rate,duration",
             "-of",
             "json",
         ])
@@ -117,7 +115,18 @@ fn exercise(source: &str, fps: u32, range: Range<u32>, sync: bool) -> Value {
         .expect("install ffprobe");
     assert!(meta.status.success());
     let info: Value = serde_json::from_slice(&meta.stdout).unwrap();
-    let stream = &info["streams"][0];
+    let streams = info["streams"].as_array().unwrap();
+    let stream = streams.iter().find(|s| s["codec_type"] == "video").unwrap();
+    let codec = if cfg!(all(target_os = "macos", not(feature = "software-renderer"))) {
+        "h264"
+    } else {
+        "mpeg4"
+    };
+    assert_eq!(stream["codec_name"], codec);
+    if sync {
+        let audio = streams.iter().find(|s| s["codec_type"] == "audio").unwrap();
+        assert_eq!(audio["codec_name"], "aac");
+    }
     assert_eq!(stream["width"], WIDTH);
     assert_eq!(stream["height"], HEIGHT);
     assert_eq!(stream["avg_frame_rate"], format!("{fps}/1"));

@@ -22,8 +22,6 @@ unicode-normalization = "0.1"
 ureq = { version = "3.4", default-features = false, features = ["rustls", "json"] }
 tempfile.workspace = true
 uuid = { version = "1", features = ["v4"] }
-nix = { version = "0.31", default-features = false, features = ["fs"] }
-rustix = { workspace = true, features = ["fs"] }
 tiny-skia = "0.12"
 rune.workspace = true
 rune-kit.workspace = true
@@ -32,6 +30,20 @@ serde_json.workspace = true
 sha2.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", default-features = false, features = ["fs"] }
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+rune = { workspace = true, features = ["direct-dx12", "windows-media"] }
+fs2 = "0.4"
+uds_windows = "1.2"
+winapi-util = "0.1.11"
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rune = { workspace = true, features = ["direct-vulkan", "x11", "wayland-csd-title", "dbus"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-foundation.workspace = true

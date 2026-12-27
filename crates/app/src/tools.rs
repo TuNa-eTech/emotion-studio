@@ -51,12 +51,24 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// A copy, because the sandboxes of agents refuse links into the person's home. Outside the
 /// project, as an agent may write there, and new for every turn, as some may write here too.
 pub fn install() -> std::io::Result<tempfile::TempDir> {
-    let folder = tempfile::Builder::new()
-        .prefix("emotion-agent-")
-        .tempdir_in("/tmp")?;
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))?;
-    std::fs::copy(std::env::current_exe()?, folder.path().join(NAME))?;
+    let folder = command_dir()?;
+    std::fs::copy(std::env::current_exe()?, folder.path().join(format!("{NAME}{}", std::env::consts::EXE_SUFFIX)))?;
+    Ok(folder)
+}
+
+pub(crate) fn command_dir() -> std::io::Result<tempfile::TempDir> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix("emotion-agent-");
+    #[cfg(unix)]
+    let folder = {
+        // Keep AF_UNIX paths short even when TMPDIR is long on macOS.
+        use std::os::unix::fs::PermissionsExt;
+        let folder = builder.tempdir_in("/tmp")?;
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))?;
+        folder
+    };
+    #[cfg(windows)]
+    let folder = builder.tempdir()?;
     Ok(folder)
 }
 
@@ -64,7 +76,11 @@ pub fn install() -> std::io::Result<tempfile::TempDir> {
 pub fn run() -> Option<ExitCode> {
     let mut args = std::env::args();
     let name = PathBuf::from(args.next()?);
-    if name.file_name()? != NAME {
+    #[cfg(windows)]
+    let is_studio = name.file_stem()?.eq_ignore_ascii_case(NAME);
+    #[cfg(unix)]
+    let is_studio = name.file_name()? == NAME;
+    if !is_studio {
         return None;
     }
     let args: Vec<_> = args.collect();

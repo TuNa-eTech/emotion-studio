@@ -389,7 +389,7 @@ fn export(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
     }
     vec![
         group(
-            "MP4 · H.264",
+            emotion_render::EXPORT_FORMAT,
             vec![
                 resolution,
                 setting(
@@ -537,7 +537,8 @@ fn shortcuts(s: &Studio, k: &Kit) -> Vec<El> {
 }
 fn about(s: &Studio, k: &Kit) -> Vec<El> {
     let version = format!(
-        "Emotion Studio {} · macOS · {}",
+        "{} · {} · {}",
+        crate::settings::PLATFORM,
         env!("CARGO_PKG_VERSION"),
         std::env::consts::ARCH
     );
