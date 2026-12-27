@@ -9,16 +9,10 @@ case "$PLATFORM" in
     test "$(uname -m)" = "$arch"
     # Apple lipo consumes every argument after -verify_arch as an architecture.
     lipo target/dist/emotion-studio -verify_arch "$arch"
-    PATH="$GITHUB_WORKSPACE/.github/macos-bundle:$PATH" rune bundle \
+    rune bundle --format app \
       --manifest-path crates/app/Cargo.toml --bin-path target/dist/emotion-studio \
       --build-version "$GITHUB_RUN_NUMBER" --out-dir dist
-    hdiutil verify dist/*.dmg
-    unzip -p dist/*.app.zip '*/Contents/Resources/licenses/webpki-roots.txt' |
-      cmp - crates/app/assets/licenses/webpki-roots.txt
-    unzip -q dist/*.app.zip -d "$RUNNER_TEMP/check"
-    lipo "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio -verify_arch "$arch"
-    "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio --version | grep -Fx "emotion-studio $VERSION"
-    cp dist/*.dmg "packages/$name.dmg"
+    bash .github/release/macos/install-image.sh "packages/$name.dmg" "$arch"
     ;;
   windows-x64)
     mkdir "$name"
@@ -26,10 +20,9 @@ case "$PLATFORM" in
     cp -R crates/app/assets/licenses "$name/"
     cp "$ffmpeg"/bin/*.dll target/dist/emotion-studio.exe "$name/"
     cp "$ffmpeg"/{LICENSE*,FFmpeg-build.txt} "$name/licenses/"
-    # Only DLLs in the archive and on a normal Windows install may be resolved.
+    # Check the staged executable and then exercise the installed copy.
     PATH="/c/Windows/System32:/c/Windows" "./$name/emotion-studio.exe" --version | grep -F "$VERSION"
-    7z a -tzip "packages/$name.zip" "$name"
-    7z t "packages/$name.zip"
+    pwsh -NoProfile -File .github/release/windows/setup.ps1
     ;;
   linux-x64)
     mkdir "$name"

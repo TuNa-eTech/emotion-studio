@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const repo = 'TuNa-eTech/emotion-studio';
 const cms = 'https://api.emotionstudio.dev';
-const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.zip', 'linux-x64': '.tar.gz', 'macos-x64': '.dmg' };
+const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.exe', 'linux-x64': '.tar.gz', 'macos-x64': '.dmg' };
 const gh = (...args) => execFileSync('gh', [...args, '--repo', repo], { encoding: 'utf8' }).trim();
 
 function checkRef(tag) {

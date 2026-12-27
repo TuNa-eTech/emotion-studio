@@ -1,5 +1,11 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
+// Start from Explorer without opening an extra console. Agent commands use pipes.
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod abilities;
 mod account;
 mod actions;

@@ -61,15 +61,28 @@ pub fn install() -> std::io::Result<tempfile::TempDir> {
     )?;
     #[cfg(windows)]
     if let Some(bin) = exe.parent() {
-        // Studio's portable Windows package keeps shared FFmpeg libraries beside the
-        // executable. The helper cannot rely on them being installed on the PATH.
-        for entry in std::fs::read_dir(bin)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let lower = name.to_string_lossy().to_ascii_lowercase();
-            if let Some((library, version)) =
-                lower.strip_suffix(".dll").and_then(|s| s.rsplit_once('-'))
-                && matches!(
+        copy_windows_libraries(bin, folder.path())?;
+    }
+    Ok(folder)
+}
+
+/// The private helper runs outside the install folder. Bring its app-local
+/// dependencies without loading arbitrary DLLs found beside the editor.
+#[cfg(any(windows, test))]
+fn copy_windows_libraries(bin: &Path, destination: &Path) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(bin)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let lower = name.to_string_lossy().to_ascii_lowercase();
+        let runtime = matches!(
+            lower.as_str(),
+            "msvcp140.dll" | "vcruntime140.dll" | "vcruntime140_1.dll"
+        );
+        let ffmpeg = lower
+            .strip_suffix(".dll")
+            .and_then(|stem| stem.rsplit_once('-'))
+            .is_some_and(|(library, version)| {
+                matches!(
                     library,
                     "avcodec"
                         | "avdevice"
@@ -79,16 +92,14 @@ pub fn install() -> std::io::Result<tempfile::TempDir> {
                         | "swresample"
                         | "swscale"
                         | "postproc"
-                )
-                && !version.is_empty()
-                && version.bytes().all(|b| b.is_ascii_digit())
-                && entry.file_type()?.is_file()
-            {
-                std::fs::copy(entry.path(), folder.path().join(name))?;
-            }
+                ) && !version.is_empty()
+                    && version.bytes().all(|b| b.is_ascii_digit())
+            });
+        if (runtime || ffmpeg) && entry.file_type()?.is_file() {
+            std::fs::copy(entry.path(), destination.join(name))?;
         }
     }
-    Ok(folder)
+    Ok(())
 }
 
 pub(crate) fn command_dir() -> std::io::Result<tempfile::TempDir> {
@@ -383,6 +394,42 @@ mod tests {
     use emotion_library::Library;
 
     use super::*;
+
+    #[test]
+    fn studio_helper_carries_only_bundled_windows_runtimes() {
+        let app = tempfile::tempdir().unwrap();
+        let helper = tempfile::tempdir().unwrap();
+        let expected = [
+            "MSVCP140.dll",
+            "vcruntime140.DLL",
+            "VCRUNTIME140_1.dll",
+            "avcodec-63.dll",
+            "SWRESAMPLE-7.DLL",
+        ];
+        let ignored = [
+            "msvcp140d.dll",
+            "vcruntime140_12.dll",
+            "vcruntime140.dll.bak",
+            "avcodec-.dll",
+            "avcodec-fake.dll",
+            "plugin-3.dll",
+        ];
+        for name in expected.into_iter().chain(ignored) {
+            std::fs::write(app.path().join(name), name).unwrap();
+        }
+        std::fs::create_dir(app.path().join("avfilter-12.dll")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("plugin-3.dll", app.path().join("swscale-9.dll")).unwrap();
+
+        copy_windows_libraries(app.path(), helper.path()).unwrap();
+        for name in expected {
+            assert_eq!(
+                std::fs::read_to_string(helper.path().join(name)).unwrap(),
+                name
+            );
+        }
+        assert_eq!(helper.path().read_dir().unwrap().count(), expected.len());
+    }
 
     #[test]
     fn agent_can_discover_the_document_format_without_a_project() {
