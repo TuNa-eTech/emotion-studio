@@ -38,7 +38,17 @@ pub(crate) fn directory(path: &Path, create: bool) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn lock(root: &Path) -> Result<File, String> {
+pub(crate) struct Writer(File);
+
+impl Drop for Writer {
+    fn drop(&mut self) {
+        // A child between fork and exec can keep a duplicate handle alive
+        // during the next draft save. End ownership at the end of this write.
+        let _ = self.0.unlock();
+    }
+}
+
+pub(crate) fn lock(root: &Path) -> Result<Writer, String> {
     directory(root, true)?;
     let path = root.join(".lock");
     regular_or_absent(&path)?;
@@ -51,7 +61,7 @@ pub(crate) fn lock(root: &Path) -> Result<File, String> {
         .map_err(|e| e.to_string())?;
     file.try_lock()
         .map_err(|_| "Library is being edited in another window.")?;
-    Ok(file)
+    Ok(Writer(file))
 }
 
 pub(crate) fn regular_or_absent(path: &Path) -> Result<bool, String> {
@@ -92,4 +102,14 @@ pub(crate) fn write<T: Serialize>(path: &Path, value: &T) -> Result<(), String> 
         .map_err(|e| e.to_string())?;
     tmp.persist(path).map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[test]
+fn restart_save_can_reacquire_while_a_child_still_has_the_handle() {
+    let dir = tempfile::tempdir().unwrap();
+    let writer = lock(dir.path()).unwrap();
+    let _child = writer.0.try_clone().unwrap();
+    assert!(lock(dir.path()).is_err());
+    drop(writer);
+    assert!(lock(dir.path()).is_ok());
 }

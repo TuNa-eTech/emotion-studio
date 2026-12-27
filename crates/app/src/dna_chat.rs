@@ -178,9 +178,9 @@ impl Chat {
         }
     }
 
-    fn save(&mut self, store: &Store) {
+    pub(crate) fn save(&mut self, store: &Store) -> bool {
         if self.id.is_empty() || self.read_failed {
-            return;
+            return true;
         }
         let file = File {
             id: self.id.clone(),
@@ -191,7 +191,9 @@ impl Chat {
         };
         if let Err(e) = store.write_chat(&self.id, &file) {
             self.message = format!("Could not save this conversation. {e}");
+            return false;
         }
+        true
     }
 
     pub fn blocked(&self) -> bool {

@@ -197,3 +197,13 @@ fn trial_uses_the_same_rule_filter_and_refuses_edits() {
         assert!(chat.history.is_empty());
     }
 }
+
+#[test]
+fn restart_can_detect_when_a_conversation_could_not_be_saved() {
+    let (mut chat, mut profile) = setup();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(root.path());
+    assert!(!chat.save(&store));
+    store.publish(&mut profile).unwrap();
+    assert!(chat.save(&store));
+}

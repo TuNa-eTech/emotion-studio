@@ -66,7 +66,27 @@ try {
 # Neither a reinstall nor an uninstall may delete files outside the install manifest.
 $marker = "$app\local-user-file.txt"
 Set-Content $marker 'keep'
-Invoke-SilentSetup $Installer
+# Simulate the old Studio process remaining open while it finishes saving.
+# Keep the runner's temporary projects and preferences separate from the installation.
+$session = [IO.Directory]::CreateTempSubdirectory("studio-update-").FullName
+$log = Join-Path $session "setup.log"
+$parent = Start-Process "$env:SystemRoot\System32\ping.exe" -ArgumentList '127.0.0.1','-n','10' -WindowStyle Hidden -PassThru
+try {
+    $update = Start-Process $Installer -ArgumentList '/SP-', '/SILENT', '/NORESTART', '/NOCLOSEAPPLICATIONS',
+        '/SUPPRESSMSGBOXES', "/STUDIOUPDATE=$($parent.Id)", "/LOG=`"$log`"" -Environment @{
+            EMOTION_STUDIO_LIBRARY = "$session\projects"
+            RUNE_PREFS_DIR = "$session\prefs"
+        } -PassThru
+    if (!$update.WaitForExit(90000)) { $update.Kill($true); throw 'Update timed out' }
+    if (!$parent.HasExited -or $update.ExitCode -ne 0) { throw 'Update failed or ignored the running parent' }
+    if (!(Select-String -Path $log -Pattern 'Launching updated Emotion Studio' -Quiet)) { throw 'No relaunch requested' }
+    if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$Payload\emotion-studio.exe").Hash) { throw 'Update payload differs' }
+} finally {
+    if (!$parent.HasExited) { $parent.Kill() }
+    # The new GUI may already have exited on a runner without a graphics adapter.
+    Get-Process -Name emotion-studio -ErrorAction SilentlyContinue | Where-Object Path -eq $exe |
+        ForEach-Object { $_.Kill($true); $_.WaitForExit() }
+}
 Invoke-SilentSetup "$app\unins000.exe"
 if ((Test-Path $link) -or (Test-Path $registration) -or (Get-Content $marker) -ne 'keep' -or
     (Get-ChildItem $app -Recurse -File | Where-Object FullName -ne $marker)) { throw 'Unexpected uninstall result' }

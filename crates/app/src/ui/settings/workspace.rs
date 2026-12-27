@@ -536,26 +536,31 @@ fn shortcuts(s: &Studio, k: &Kit) -> Vec<El> {
     .collect()
 }
 fn about(s: &Studio, k: &Kit) -> Vec<El> {
+    let (platform, chip) = match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => ("Mac", "Apple silicon"),
+        ("macos", "x86_64") => ("Mac", "Intel"),
+        ("windows", "x86_64") => ("Windows", "x64"),
+        ("linux", "x86_64") => ("Linux", "x64"),
+        other => other,
+    };
     let version = format!(
-        "Emotion Studio {} · {} · {}",
-        env!("CARGO_PKG_VERSION"),
-        match std::env::consts::OS {
-            "macos" => "macOS",
-            "windows" => "Windows",
-            "linux" => "Linux",
-            other => other,
-        },
-        std::env::consts::ARCH
+        "Emotion Studio {} for {platform} ({chip})",
+        env!("CARGO_PKG_VERSION")
     );
     vec![
-        row().w_full().center().child(crate::ui::logo(84.)),
+        updates::panel(s, k),
         group(
             "Emotion Studio",
             vec![
                 setting(
                     s,
                     "Version",
-                    label(version.clone(), k),
+                    row()
+                        .w_full()
+                        .center_y()
+                        .gap(8.)
+                        .child(crate::ui::logo(26.))
+                        .child(label(version.clone(), k).grow(1.).min_w(0.)),
                     CopyButton::new(version)
                         .help("Copy version")
                         .copied_help("Copied")

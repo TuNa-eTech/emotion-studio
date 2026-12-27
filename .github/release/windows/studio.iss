@@ -51,3 +51,44 @@ Name: "{userprograms}\Emotion Studio"; Filename: "{app}\emotion-studio.exe"; Wor
 
 [Run]
 Filename: "{app}\emotion-studio.exe"; WorkingDir: "{app}"; Description: "&Open Emotion Studio"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\emotion-studio.exe"; WorkingDir: "{app}"; Flags: nowait skipifnotsilent; Check: IsStudioUpdate; BeforeInstall: LogUpdateLaunch
+
+[Code]
+function OpenProcess(Access: LongWord; Inherit: Boolean; ProcessId: LongWord): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(Process: THandle; Milliseconds: LongWord): LongWord;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(Process: THandle): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+function IsStudioUpdate: Boolean;
+begin
+  Result := StrToIntDef(ExpandConstant('{param:STUDIOUPDATE|0}'), 0) > 0;
+end;
+
+procedure LogUpdateLaunch;
+begin
+  Log('Launching updated Emotion Studio');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Parent: THandle;
+begin
+  Result := '';
+  if not IsStudioUpdate then Exit;
+  { SYNCHRONIZE only. Never terminate a running process or force a reboot. }
+  Parent := OpenProcess($00100000, False, StrToInt(ExpandConstant('{param:STUDIOUPDATE}')));
+  if Parent = 0 then begin
+    { ERROR_INVALID_PARAMETER means the parent already exited. }
+    if DLLGetLastError <> 87 then
+      Result := 'Close Emotion Studio and try the update again.';
+    Exit;
+  end;
+  try
+    if WaitForSingleObject(Parent, 60000) <> 0 then
+      Result := 'Close Emotion Studio and try the update again.';
+  finally
+    CloseHandle(Parent);
+  end;
+end;

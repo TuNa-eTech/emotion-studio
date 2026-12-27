@@ -16,6 +16,22 @@ const CASES: &[(&str, &[&str])] = &[
     ("home", &["home"]),
     ("search", &["search"]),
     ("settings", &["settings"]),
+    ("update-ready", &["update-notice"]),
+    (
+        "update-sketch",
+        &[
+            "timeline-comment",
+            "type:Keep this draft",
+            "update-notice",
+            "update-install",
+        ],
+    ),
+    (
+        "update-downloading",
+        &["settings", "input", "type:updates", "key:Enter", "key:Tab"],
+    ),
+    ("update-failed", &["settings", "nav-About"]),
+    ("update-current", &["settings", "nav-About"]),
     ("billing-signed-out", &["plans-credits"]),
     ("billing-free", &["plans-credits"]),
     ("billing-sandbox", &["plans-credits"]),
@@ -1077,6 +1093,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "video-tab"
             | "chat-reply"
             | "chat-retry"
+            | "update-ready"
+            | "update-sketch"
+            | "update-downloading"
+            | "update-failed"
+            | "update-current"
             | "billing-signed-out"
             | "billing-free"
             | "billing-sandbox"
@@ -1120,6 +1141,12 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
     command.env_remove("EMOTION_STUDIO_POLAR_SANDBOX");
+    command.env_remove("EMOTION_TEST_UPDATE");
+    if matches!(name, "brand-form" | "update-sketch") {
+        command.env("EMOTION_TEST_UPDATE", "ready");
+    } else if let Some(phase) = name.strip_prefix("update-") {
+        command.env("EMOTION_TEST_UPDATE", phase);
+    }
     // The real checkout remains blocked in headless mode. Exercise the controls with
     // the same authenticated, loopback-only snapshots as generation scenarios.
     match name {
@@ -1310,6 +1337,37 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
                 );
             }
             ensure!(find("gen-sound-0").is_none());
+        }
+        "update-sketch" => {
+            rect("update-install")?;
+            rect("update-notice-message")?;
+        }
+        "update-ready" => {
+            for key in [
+                "settings-About",
+                "update-install",
+                "update-notes",
+                "update-automatic",
+            ] {
+                rect(key)?;
+            }
+            ensure!(gone("export"));
+        }
+        "update-downloading" => {
+            rect("update-cancel")?;
+            rect("update-progress")?;
+            ensure!(find("update-cancel").is_some_and(|node| node["focused"] == true));
+            ensure!(gone("update-install"));
+        }
+        "update-failed" => {
+            rect("update-check")?;
+            rect("update-error")?;
+            ensure!(gone("update-install"));
+        }
+        "update-current" => {
+            rect("update-check")?;
+            rect("update-automatic")?;
+            ensure!(gone("update-install"));
         }
         "billing-signed-out" => {
             rect("settings-Billing")?;
@@ -1592,6 +1650,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             ensure!(load("v1.json")?["kit"]["items"][0]["id"] == "sunset");
         }
         "brand-form" => {
+            ensure!(gone("update-notice"));
             rect("brand-save")?;
             ensure!(focused("Protected spelling", "BrandName"));
             for group in [&[0, 1, 2][..], &[3, 4, 5, 6], &[7, 8], &[10]] {
