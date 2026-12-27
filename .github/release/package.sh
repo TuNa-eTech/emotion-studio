@@ -7,7 +7,8 @@ case "$PLATFORM" in
     arch=arm64
     if [[ "$PLATFORM" == macos-x64 ]]; then arch=x86_64; fi
     test "$(uname -m)" = "$arch"
-    lipo -verify_arch "$arch" target/dist/emotion-studio
+    # Apple lipo consumes every argument after -verify_arch as an architecture.
+    lipo target/dist/emotion-studio -verify_arch "$arch"
     PATH="$GITHUB_WORKSPACE/.github/macos-bundle:$PATH" rune bundle \
       --manifest-path crates/app/Cargo.toml --bin-path target/dist/emotion-studio \
       --build-version "$GITHUB_RUN_NUMBER" --out-dir dist
@@ -15,7 +16,7 @@ case "$PLATFORM" in
     unzip -p dist/*.app.zip '*/Contents/Resources/licenses/webpki-roots.txt' |
       cmp - crates/app/assets/licenses/webpki-roots.txt
     unzip -q dist/*.app.zip -d "$RUNNER_TEMP/check"
-    lipo -verify_arch "$arch" "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio
+    lipo "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio -verify_arch "$arch"
     "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio --version | grep -Fx "emotion-studio $VERSION"
     cp dist/*.dmg "packages/$name.dmg"
     ;;
