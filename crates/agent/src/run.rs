@@ -336,6 +336,10 @@ mod tests {
 
     /// Runs a shell script in place of an agent.
     fn run(script: &str, folder: &Path) -> Run {
+        // A process started meanwhile by another test holds the script open for writing, and
+        // Linux does not run such a file.
+        static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
         let program = folder.join("codex");
         std::fs::write(&program, format!("#!/bin/sh\n{script}")).unwrap();
         std::fs::set_permissions(&program, PermissionsExt::from_mode(0o755)).unwrap();
