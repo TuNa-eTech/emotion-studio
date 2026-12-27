@@ -1,0 +1,9 @@
+{
+  "fps": 30,
+  "duration": 30,
+  "clips": [
+    { "start": 0, "duration": 10, "content": { "Scene": { "name": "bars" } } },
+    { "start": 10, "duration": 10, "content": { "Scene": { "name": "panics" } } },
+    { "start": 20, "duration": 10, "content": { "Scene": { "name": "hangs" } } }
+  ]
+}

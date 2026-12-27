@@ -1,0 +1,16 @@
+# Not part of the app's workspace: nothing here ships. See README.md.
+[workspace]
+resolver = "3"
+members = ["engine", "runner"]
+# `film` stands for a user's project. The runner compiles it with rustc alone.
+exclude = ["film"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+# The versions the app uses.
+fframes = { version = "=1.5.1-rc.2", features = ["compile-time-svgtree"] }
+fframes_skia_renderer = "=1.5.1-rc.2"

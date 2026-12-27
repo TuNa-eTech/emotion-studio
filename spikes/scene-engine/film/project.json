@@ -1,0 +1,9 @@
+{
+  "fps": 30,
+  "duration": 180,
+  "clips": [
+    { "start": 60, "duration": 120, "content": { "Scene": { "name": "plasma" } } },
+    { "start": 0, "duration": 180, "content": { "Scene": { "name": "bars", "props": { "color": "#fde68a" } } } },
+    { "start": 15, "duration": 165, "content": { "Text": { "x": 960, "y": 575, "size": 90, "fill": "#ffffff", "text": "Xin chào" } } }
+  ]
+}

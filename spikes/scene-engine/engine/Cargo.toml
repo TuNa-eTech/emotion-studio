@@ -1,0 +1,26 @@
+[package]
+name = "studio-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+doctest = false
+
+[dependencies]
+fframes.workspace = true
+fframes_skia_renderer.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+fframes = { workspace = true, features = ["videotoolbox"] }
+fframes_skia_renderer = { workspace = true, features = ["metal"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fframes = { workspace = true, features = ["build-portable"] }
+
+# rust-skia has a prebuilt archive for this set of features, see crates/render/Cargo.toml.
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+skia-safe = { version = "0.153.3", features = ["vulkan"] }
