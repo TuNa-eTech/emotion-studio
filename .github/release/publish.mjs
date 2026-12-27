@@ -23,6 +23,22 @@ export function names(tag) {
   }));
 }
 
+// Downloaded by the app when a project has Rust scenes. The app has the hash of its own engine,
+// so neither SHA256SUMS nor the CMS lists them.
+export function engines(tag) {
+  names(tag);
+  return ['macos-arm64', 'macos-x64'].map(platform => 'Emotion-Studio-Engine-' + tag.slice(1) + '-' + platform + '.tar.xz');
+}
+
+export function checkEngines(tag, release, packed) {
+  for (const filename of engines(tag)) {
+    const asset = release.assets.find(a => a.name === filename);
+    assert.equal(asset?.state, 'uploaded', filename);
+    // A rerun after publication rebuilt them. The public ones belong to the public apps.
+    if (packed) assert.equal(asset.digest, 'sha256:' + packed[filename], filename);
+  }
+}
+
 async function hash(stream) {
   const digest = createHash('sha256');
   let size = 0;
@@ -81,15 +97,23 @@ async function publish(tag) {
       const file = createReadStream('packages/' + item.filename);
       assets.push({ ...item, ...await hash(file) });
     }
+    const packed = {};
+    for (const filename of engines(tag)) {
+      packed[filename] = (await hash(createReadStream('packages/' + filename))).sha256;
+    }
     writeFileSync('packages/SHA256SUMS', sums(assets));
     assert.equal(metadata().draft, true, 'Draft published outside the workflow');
-    gh('release', 'upload', tag, '--clobber', ...assets.map(a => 'packages/' + a.filename), 'packages/SHA256SUMS');
-    assert.deepEqual(manifest(tag, metadata()).assets, assets);
+    gh('release', 'upload', tag, '--clobber', ...assets.map(a => 'packages/' + a.filename),
+      ...engines(tag).map(name => 'packages/' + name), 'packages/SHA256SUMS');
+    const uploaded = metadata();
+    assert.deepEqual(manifest(tag, uploaded).assets, assets);
+    checkEngines(tag, uploaded, packed);
     checkRef(tag);
     gh('release', 'edit', tag, '--draft=false');
   }
   const publicRelease = metadata();
   assert.equal(publicRelease.draft, false);
+  checkEngines(tag, publicRelease);
   console.log(publicRelease.html_url);
   return manifest(tag, publicRelease);
 }

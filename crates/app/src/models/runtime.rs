@@ -102,7 +102,7 @@ pub fn binary(roots: &[Option<PathBuf>; 2], name: &str) -> Option<PathBuf> {
     Some(roots[index].as_ref()?.join(relative))
 }
 
-fn run(cmd: &mut Command, dir: &Path, stage: &str) -> io::Result<()> {
+pub(super) fn run(cmd: &mut Command, dir: &Path, stage: &str) -> io::Result<()> {
     let mut child = cmd
         .current_dir(dir)
         .env_clear()
@@ -228,12 +228,17 @@ pub(super) fn install(
     report("Testing offline…".into());
     check(&payload, index, dir)?;
     super::check_cancel(stop)?;
-    let previous = dir.join("previous");
+    replace(temp, &payload, &dest)
+}
+
+/// Puts the unpacked `payload` in the place of `dest`. What was there stays if that fails.
+pub(super) fn replace(temp: tempfile::TempDir, payload: &Path, dest: &Path) -> io::Result<()> {
+    let previous = temp.path().join("previous");
     if dest.exists() {
-        fs::rename(&dest, &previous)?;
+        fs::rename(dest, &previous)?;
     }
-    if let Err(e) = fs::rename(payload, &dest) {
-        if previous.exists() && fs::rename(&previous, &dest).is_err() {
+    if let Err(e) = fs::rename(payload, dest) {
+        if previous.exists() && fs::rename(&previous, dest).is_err() {
             let backup = temp.keep();
             return Err(io::Error::other(format!(
                 "Previous installation saved in {}",

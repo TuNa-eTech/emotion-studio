@@ -37,6 +37,13 @@ pub enum Linker {
     System,
 }
 
+static INSTALLED: OnceLock<PathBuf> = OnceLock::new();
+
+/// Tells where the app keeps the engine it downloads, now or later.
+pub fn installed_at(folder: PathBuf) {
+    let _ = INSTALLED.set(folder);
+}
+
 impl Engine {
     pub fn at(root: &Path) -> Option<Self> {
         let root = root.canonicalize().ok()?;
@@ -48,7 +55,8 @@ impl Engine {
         Some(Self { root, id, host })
     }
 
-    /// The engine of this app. In a bundle it is among the resources, in development in `target`.
+    /// The engine of this app: beside the program, as in development, or where the app keeps the
+    /// one it downloaded.
     pub fn find() -> Option<&'static Self> {
         static FOUND: OnceLock<Engine> = OnceLock::new();
         if let Some(engine) = FOUND.get() {
@@ -64,7 +72,8 @@ impl Engine {
                     let names = ["Resources/engine", "engine"];
                     names.iter().find_map(|name| Self::at(&folder.join(name)))
                 };
-                folders.into_iter().find_map(near)
+                let near = folders.into_iter().find_map(near);
+                near.or_else(|| Self::at(INSTALLED.get()?))
             }
         }?;
         Some(FOUND.get_or_init(|| engine))

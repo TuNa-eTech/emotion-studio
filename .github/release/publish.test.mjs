@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { manifest, names, sync, verifyDownloads } from './publish.mjs';
+import { checkEngines, engines, manifest, names, sync, verifyDownloads } from './publish.mjs';
 
 const tag = 'v0.1.1';
 const sha = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
@@ -20,6 +20,21 @@ test('only the complete, checksummed release can reach the CMS', () => {
   const changed = structuredClone(github);
   changed.assets[1].digest = sha('different');
   assert.throws(() => manifest(tag, changed));
+});
+
+test('a release has the engine each Mac app accepts, and the CMS does not hear of it', () => {
+  const packed = Object.fromEntries(engines(tag).map(name => [name, sha(name).slice(7)]));
+  assert.deepEqual(Object.keys(packed), [
+    'Emotion-Studio-Engine-0.1.1-macos-arm64.tar.xz', 'Emotion-Studio-Engine-0.1.1-macos-x64.tar.xz']);
+  const files = Object.keys(packed).map(name => ({ name, state: 'uploaded', size: 1, digest: sha(name) }));
+  const release = { ...github, assets: [...github.assets, ...files] };
+  checkEngines(tag, release, packed);
+  checkEngines(tag, release);
+  assert.deepEqual(manifest(tag, release), manifest(tag, github));
+  assert.throws(() => checkEngines(tag, github));
+  const changed = structuredClone(release);
+  changed.assets.at(-1).digest = sha('rebuilt');
+  assert.throws(() => checkEngines(tag, changed, packed));
 });
 
 test('publish the Windows installer and reject the old portable ZIP in its place', () => {

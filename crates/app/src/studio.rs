@@ -100,7 +100,7 @@ pub struct Studio {
     pub bench: Option<Bench>,
     rendered: mpsc::Receiver<Rendered>,
     /// Wakes the window when a frame the user can point at is ready.
-    waker: Arc<OnceLock<Waker>>,
+    pub waker: Arc<OnceLock<Waker>>,
 }
 
 /// What the preview thread tells after a frame, if somebody needs to know.
@@ -127,6 +127,12 @@ impl Studio {
         } else {
             Prefs::open(APP_ID)
         };
+        let models = prefs.path().and_then(|p| p.parent());
+        let models = models.map(|dir| dir.join("models"));
+        let models = models.or_else(crate::models::engine::fixture_folder);
+        if let Some(models) = &models {
+            crate::models::engine::use_from(models);
+        }
         let shelf = prefs.get(SHELF).unwrap_or_else(|| {
             let mut shelf = Shelf::default();
             shelf.pinned = prefs.get(PINNED).unwrap_or_default();
@@ -246,6 +252,9 @@ impl Studio {
         studio.chat.show(studio.read_chats());
         studio.prepare_skills(studio.chat.choice.agent);
         studio.load_review_draft();
+        if let Some(models) = models {
+            studio.downloads.keep_in(models);
+        }
         studio.scenes.saves(&studio.history.project().scenes);
         studio.want_scenes();
         studio
@@ -291,6 +300,10 @@ impl Studio {
                 dir.join("models"),
                 waker.clone(),
             );
+        }
+        // Without a waker there was no telling when a download is done.
+        if self.scenes.needs_engine {
+            self.want_scenes();
         }
         if self.bench.is_none() {
             self.restore_account(waker.clone());

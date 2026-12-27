@@ -46,9 +46,9 @@ fn code(scene: &str) -> Option<&'static str> {
         .map(|(_, code)| *code)
 }
 
-/// The presets this app can show: scenes need the engine that compiles them.
+/// The presets this app can show: scenes need an engine that compiles them, there or to download.
 pub fn presets() -> impl Iterator<Item = &'static CatalogPreset> {
-    let engine = emotion_scenes::Engine::find().is_some();
+    let engine = crate::models::engine::is_available();
     PRESETS.iter().filter(move |p| engine || !p.is_scene())
 }
 
@@ -130,6 +130,19 @@ impl Variant {
             self.preset.title,
             if self.warm { "Coral" } else { "Mint" }
         )
+    }
+    /// The picture of a scene for as long as there is no engine to draw it.
+    pub fn poster(self) -> Option<&'static [u8]> {
+        macro_rules! posters {
+            ($($id:literal)*) => {
+                match (self.preset.id, self.warm) {
+                    $(($id, false) => Some(include_bytes!(concat!("../assets/scenes/", $id, "-cool.png"))),
+                    ($id, true) => Some(include_bytes!(concat!("../assets/scenes/", $id, "-warm.png"))),)*
+                    _ => None,
+                }
+            };
+        }
+        posters!("plasma" "burst" "count_up")
     }
     pub fn background(self) -> bool {
         self.preset.group == GROUPS[3]
@@ -487,6 +500,7 @@ mod playback_tests {
     use super::*;
     use emotion_project::{Asset, Files, Media};
     use emotion_render::{Export, FrameRender, Quality};
+    use std::path::Path;
     use std::sync::Arc;
 
     // One short reel per aspect ratio. Decode the exported MP4 through the same path as
@@ -500,6 +514,44 @@ mod playback_tests {
     #[ignore = "needs the engine"]
     fn scenes_match_their_decoded_export_with_the_engine() {
         matches_decoded_export(CatalogPreset::is_scene);
+    }
+
+    /// They stand for a scene until it can be drawn, so they must not show an older one.
+    #[test]
+    #[ignore = "needs the engine"]
+    fn posters_are_of_the_scenes_with_the_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Arc::new(Files {
+            assets: tmp.path().into(),
+            cache: tmp.path().join("cache"),
+        });
+        let new = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/posters");
+        std::fs::create_dir_all(&new).unwrap();
+        let mut unlike = Vec::new();
+        for preset in PRESETS.into_iter().filter(CatalogPreset::is_scene) {
+            for warm in [false, true] {
+                let v = Variant { preset, warm };
+                let monitor = Arc::new(v.preview(Size::Landscape, 30));
+                let name = format!("{}-{}.png", preset.id, if warm { "warm" } else { "cool" });
+                let file = new.join(&name);
+                emotion_render::still(monitor.clone(), &files, monitor.duration / 3, 0.15, &file)
+                    .unwrap();
+                let read = |png: &[u8]| tiny_skia::Pixmap::decode_png(png).unwrap();
+                let (now, kept) = (
+                    read(&std::fs::read(&file).unwrap()),
+                    read(v.poster().unwrap()),
+                );
+                let pairs = now.data().iter().zip(kept.data());
+                let sum: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+                if now.data().len() != kept.data().len() || sum > 3 * now.data().len() as u64 {
+                    unlike.push(name);
+                }
+            }
+        }
+        assert!(
+            unlike.is_empty(),
+            "copy {unlike:?} from target/posters to crates/app/assets/scenes"
+        );
     }
 
     fn matches_decoded_export(wanted: fn(&CatalogPreset) -> bool) {

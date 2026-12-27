@@ -29,6 +29,10 @@ pub fn view(s: &Studio, (w, h): (f32, f32), k: &Kit, over: &mut Vec<El>) {
                 .native_surface(&v.surface, SurfaceFit::Fit),
         )
     };
+    let screen = screen.children(
+        v.needs_engine
+            .then(|| super::scenes::get_engine(s, width, k)),
+    );
     let head = row()
         .w_full()
         .h(40.)

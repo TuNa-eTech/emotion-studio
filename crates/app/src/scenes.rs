@@ -19,6 +19,8 @@ pub struct Builder {
     /// The last one asked for.
     wanted: Option<Job>,
     pub working: bool,
+    /// The project has scenes and there is no engine to compile them.
+    pub needs_engine: bool,
     /// What is wrong with the code. The preview goes on with the code from before.
     pub error: Option<String>,
     /// The files as they were last seen or saved, to tell what another program changed.
@@ -56,6 +58,7 @@ impl Builder {
             waker,
             wanted: None,
             working: false,
+            needs_engine: false,
             error: None,
             on_disk: Scenes::new(),
         }
@@ -72,7 +75,8 @@ impl Builder {
 
     /// Compiles the scenes of a project, unless that is done.
     fn want(&mut self, project: &Project, files: &Files) {
-        if project.scenes.is_empty() {
+        self.needs_engine = !project.scenes.is_empty() && emotion_scenes::Engine::find().is_none();
+        if project.scenes.is_empty() || self.needs_engine {
             (self.wanted, self.working, self.error) = (None, false, None);
             return;
         }
@@ -105,10 +109,28 @@ impl Studio {
     pub fn want_scenes(&mut self) {
         let project = self.history.project().clone();
         self.scenes.want(&project, &self.media.files);
+        if self.scenes.needs_engine
+            && let Some(waker) = self.waker.get()
+        {
+            self.downloads.want_engine(waker.clone());
+        }
         // A snapshot shows the scenes as they are.
         while rune::is_headless() && self.scenes.working {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_scenes();
+        }
+    }
+
+    /// Goes on with what waited for the engine.
+    pub fn engine_is_here(&mut self) {
+        if self.scenes.needs_engine {
+            self.want_scenes();
+        }
+        if let Some(viewer) = &self.media.viewer
+            && viewer.needs_engine
+        {
+            let id = viewer.id.clone();
+            self.open_viewer(&id);
         }
     }
 

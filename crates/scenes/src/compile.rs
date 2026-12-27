@@ -41,7 +41,7 @@ impl fmt::Display for Mistake {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("The engine for Rust scenes is missing. In development, run cargo xtask engine.")]
+    #[error("Rust scenes need the scene engine, which is not installed.")]
     NoEngine,
     #[error("{}", first(.0))]
     Code(Vec<Mistake>),

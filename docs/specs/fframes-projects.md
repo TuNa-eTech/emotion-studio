@@ -66,6 +66,8 @@ App vẽ mọi clip khác, đặt lớp ảnh của cảnh vào đúng chỗ r�
 
 **Chạy ngoài app.** `cargo run --release -- render film.mp4` và `cargo run --release -- still 60 khung.png` vẽ đúng dự án đó. Bản phát hành trỏ tới engine theo tag `v…` của repo này, bản phát triển trỏ tới thư mục mã nguồn. Người biết Rust có thể sửa `Cargo.toml` để thêm crate: xóa dòng đầu của tệp thì app không ghi đè nữa. App không dùng các crate thêm đó.
 
+**Engine tới máy người dùng thế nào.** Bản cài không kèm engine. Khi dự án có cảnh Rust, app tải gói của đúng phiên bản đó từ GitHub Releases vào thư mục `models`, có tiến độ và nút **Cancel**. Gói Linux nặng 243 MB, mở ra khoảng 1 GB. Mỗi bản app được build kèm SHA-256 của gói ([`engine.sh`](../../.github/release/engine.sh)), nên tệp khác bị từ chối. Trong lúc chờ, phần còn lại của app dùng bình thường và cảnh hiện "Getting ready…". Lên phiên bản mới thì tải lại khi cần, engine cũ được xóa. Xem trước mẫu trong Catalog không tự tải.
+
 **Props.** Clip đưa số, chữ và cờ cho cảnh. Kéo thanh chỉnh hay đổi màu không biên dịch lại và là một bước hoàn tác. Dòng `//! speed: 0..4` ở đầu tệp cho số `speed` một thanh chỉnh, prop `color` có bảng màu.
 
 **Ai viết cảnh.** Có ba cách: chọn mẫu trong Catalog, nhờ agent, hoặc sửa tệp bằng một trình soạn thảo khác. App nhận tệp sửa bên ngoài trong khoảng 2 giây và ghi thành một bước hoàn tác. Bản bị thay được giữ trong `.cache/old-scenes`.
@@ -152,12 +154,11 @@ Trong bốn câu, chỉ MAC-1 đến MAC-3 có thể đổi kiến trúc. Bộ t
 | 2 | Định dạng mới: mẫu crate, clip `Scene`, props, mẫu trong Catalog, thanh chỉnh | Xong. Giao diện đã xem trên Linux ở 1280 × 720 và 860 × 560, chưa qua `cargo xtask verify --ui` trên Mac |
 | 3 | Agent viết cảnh, xem khung, nhận lỗi, hoàn tác cùng timeline | Xong phần app. Chưa thử với CLI thật |
 | 4 | Chạy [bộ thử](../../spikes/scene-engine/README.md) và các phép thử cảnh trên Mac | Chưa làm |
-| 5 | Đưa engine và `rustc` tới máy người dùng | Chưa làm. Bản đóng gói hiện **không có engine**, nên ẩn mẫu cảnh |
+| 5 | Đưa engine và `rustc` tới máy người dùng | Đã viết: tải khi dự án đầu tiên cần. Đã thử trọn luồng trên Linux với gói tạo bằng cùng lệnh. **Chưa thử với một bản phát hành thật** |
 | Sau này | Developer ID, notarize, MAC-4 | Dời lại |
 
 ## 8. Quyết định còn chờ
 
-- **Tải khi cần hay đóng sẵn trong app?** Đề xuất tải khi tạo cảnh Rust đầu tiên. Ước tính gói nén 170–180 MB, và Studio đã có sẵn cách tải runtime ghim SHA-256 vào thư mục `models`. Đóng sẵn thì dùng được ngay khi không có mạng nhưng mọi người đều phải tải.
 - **Bản fframes.** Engine ghim `1.5.1-rc.2` như app. Chỉ nâng cùng bản app, sau khi so lại các dự án mẫu.
 
 **Chưa thử:** 3D, Lottie, âm thanh tạo trong cảnh, video 4K trong cảnh và Mac dùng chip Intel. Mốc 1 cần một ca thử cho từng mục trước khi hứa trong giao diện.

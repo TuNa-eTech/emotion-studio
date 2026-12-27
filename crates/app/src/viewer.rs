@@ -20,6 +20,8 @@ pub struct Viewer {
     pub still: bool,
     /// Ends when the scenes it shows are compiled.
     building: Option<mpsc::Receiver<()>>,
+    /// It shows scenes and there is no engine to compile them.
+    pub needs_engine: bool,
 }
 struct Scene {
     project: Arc<Project>,
@@ -101,7 +103,9 @@ impl Studio {
         if let Some(w) = self.media.posters.waker.get() {
             surface.set_waker(w.clone());
         }
-        let building = (!doc.scenes.is_empty()).then(|| {
+        let has_scenes = !doc.scenes.is_empty();
+        let needs_engine = has_scenes && emotion_scenes::Engine::find().is_none();
+        let building = (has_scenes && !needs_engine).then(|| {
             let (done, building) = mpsc::channel();
             let (scenes, cache) = (doc.scenes.clone(), scene.files.cache.clone());
             std::thread::spawn(move || {
@@ -137,6 +141,7 @@ impl Studio {
             audio,
             still,
             building,
+            needs_engine,
         });
     }
     pub fn poll_viewer(&mut self) {
@@ -222,6 +227,14 @@ impl Studio {
         if self.media.posters.cache.contains_key(&key) {
             return;
         }
+        if source == MediaSource::Catalog
+            && emotion_scenes::Engine::find().is_none()
+            && let Some(poster) = self.media.browser.variant(id).and_then(|v| v.poster())
+            && let Some(pixels) = decode(poster)
+        {
+            self.media.posters.keep(key, pixels);
+            return;
+        }
         if let Some(scene) = self.scene(id, source) {
             self.media.posters.enqueue(key, scene);
         }
@@ -294,6 +307,12 @@ impl Posters {
         }
         changed
     }
+}
+fn decode(png: &[u8]) -> Option<Pixels> {
+    // Posters have no holes, so premultiplied colors are the plain ones.
+    let picture = tiny_skia::Pixmap::decode_png(png).ok()?;
+    let (width, height) = (picture.width(), picture.height());
+    Some(Pixels::from_rgba(width, height, picture.take()))
 }
 fn draw(scene: Scene) -> Option<Pixels> {
     let p = &scene.project;

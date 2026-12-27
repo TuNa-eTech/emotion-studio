@@ -12,7 +12,7 @@ mod reel;
 pub mod wire;
 
 pub use compile::{Error, Mistake, Program, build, latest, ready};
-pub use engine::{Engine, LIBRARY, Linker};
+pub use engine::{Engine, LIBRARY, Linker, installed_at};
 pub use host::Hosts;
 pub use reel::{Layer, Reel, canvas};
 

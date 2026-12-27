@@ -358,8 +358,13 @@ fn check_code(project: &Project, folder: &Path) -> Result<String, String> {
         Err(error @ emotion_scenes::Error::Code(_)) => return Err(wrong(error.to_string())),
         Err(_) => {}
     }
-    match ask_app(&files.cache.join(format!("{CODE}.txt")), COMPILES) {
-        Ok(()) => Ok("\nThe scenes compile.".into()),
+    let answer = files.cache.join(format!("{CODE}.txt"));
+    match ask_app(&answer, COMPILES) {
+        // The app says so when it had no engine to try them.
+        Ok(()) => match std::fs::read_to_string(&answer) {
+            Ok(why) if !why.is_empty() => Ok(format!("\nThe scenes were not compiled. {why}")),
+            _ => Ok("\nThe scenes compile.".into()),
+        },
         Err(Some(why)) => Err(wrong(why)),
         Err(None) => Ok("\nThe scenes were not compiled, as Emotion Studio did not answer.".into()),
     }
@@ -406,11 +411,18 @@ pub fn draw_wanted(folder: &Path) {
             let drawn = match parse_name(name) {
                 Some((frame, around)) => draw(&Arc::new(project), &files, frame, around, &path),
                 None if name == COVER => draw_cover(&project, &files, &path),
-                None if name == CODE => emotion_scenes::build(&project.scenes, &files.cache)
-                    .map_err(|error| error.to_string())
-                    .and_then(|_| {
-                        std::fs::write(wanted.with_extension("txt"), "").map_err(|e| e.to_string())
-                    }),
+                None if name == CODE => {
+                    let missing = emotion_scenes::Error::NoEngine;
+                    let answer = match emotion_scenes::build(&project.scenes, &files.cache) {
+                        Ok(_) => Ok(String::new()),
+                        Err(emotion_scenes::Error::NoEngine) => Ok(missing.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    };
+                    answer.and_then(|answer| {
+                        std::fs::write(wanted.with_extension("txt"), answer)
+                            .map_err(|e| e.to_string())
+                    })
+                }
                 None => Ok(()),
             };
             if let Err(error) = drawn {

@@ -140,7 +140,7 @@ struct Drawn {
     picture: Arc<PreloadedImageData>,
 }
 
-/// No mistake: the app compiles it in the background.
+/// No mistake: the app compiles it in the background, or downloads what does.
 const WAITING: &str = "it is not compiled yet";
 
 /// More would hold much memory: a picture in the size of the video has 8 MB.
@@ -249,7 +249,9 @@ impl Scenes {
             (Err(why), Mode::Exact) => {
                 std::panic::resume_unwind(Box::new(format!("scene {scene}: {why}")))
             }
-            (Err(why), Mode::Live) if why == WAITING => stand_in(scene, "Compiling…", rect, QUIET),
+            (Err(why), Mode::Live) if why == WAITING => {
+                stand_in(scene, "Getting ready…", rect, QUIET)
+            }
             (Err(why), Mode::Live) => {
                 fframes::log::warn!("scene {scene}: {why}");
                 stand_in(scene, &why, rect, WRONG)

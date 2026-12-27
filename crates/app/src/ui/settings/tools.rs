@@ -2,7 +2,7 @@ use super::super::chat::mono;
 use super::*;
 use crate::{
     chat::Found,
-    models::{MODELS, State, runtime::RUNTIMES},
+    models::{ENGINE, MODELS, State, engine, runtime::RUNTIMES},
 };
 use emotion_agent::{Agent, Missing};
 use rune_kit::CopyButton;
@@ -136,13 +136,16 @@ pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {
     let access = &s.chat.choice.access;
     let mut weights = Vec::new();
     let mut runtimes = Vec::new();
-    for (i, artifact) in MODELS.into_iter().chain(RUNTIMES).enumerate() {
+    let engine = emotion_scenes::Engine::find().map(|engine| engine.root.clone());
+    let artifacts = MODELS.into_iter().chain(RUNTIMES).chain(engine::package());
+    for (i, artifact) in artifacts.enumerate() {
         let name = artifact.name;
         let weight = i < MODELS.len();
         let path = match i {
             0 => &access.whisper,
             1 => &access.llm,
             2 => &access.mask,
+            ENGINE => &engine,
             _ => &access.runtimes[i - MODELS.len()],
         };
         let custom = weight && path.as_ref().is_some_and(|p| !s.downloads.managed(i, p));
@@ -161,6 +164,8 @@ pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {
                     "Reinstall"
                 }),
             ),
+            // It is only downloaded once a project needs it, so it can be there from before.
+            State::Idle if i == ENGINE && path.is_some() => ("Ready".into(), Some("Reinstall")),
             State::Failed(e) => (
                 if path.is_some() {
                     format!("{e} · Previous version kept")
@@ -201,6 +206,8 @@ pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {
         ));
         if weight {
             info = info.child(label(hint, k))
+        } else if i == ENGINE {
+            info = info.child(label("Scenes written in Rust", k))
         }
         if let Some(p) = path {
             info = info.child(label(p.display().to_string(), k))
