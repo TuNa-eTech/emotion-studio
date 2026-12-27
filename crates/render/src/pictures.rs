@@ -23,7 +23,8 @@ pub fn look(clip: &Clip, size: Size, background: &str) -> String {
     if clip.content.volume().is_some() {
         content.set_from(clip.content.from() + clip.duration / 2);
     }
-    format!("{size:?} {background} {middle:?} {content:?}")
+    let duration = clip.content.scene().map(|_| clip.duration);
+    format!("{size:?} {background} {middle:?} {content:?} {duration:?}")
 }
 
 /// Draws each clip alone on `background`, as it is in its middle and without its fades. `height`

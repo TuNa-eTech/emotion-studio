@@ -21,7 +21,7 @@ For a cover, a thumbnail or the title and description of a post, use [social-pos
 | Read a marked frame | `studio annotation ID` returns the marked image path for the exact 32-character hex ID. Compare with a current still. Never copy marks or pins unless requested. |
 | Look at the cover | `studio cover` draws `cover` from `project.json` and prints the path of the PNG. |
 | Edit beyond available tools | Read `studio schema` first. Make minimal edits to `project.json`. Preserve IDs, groups, formatting and asset metadata. Never change version, fps, folders or assets. |
-| Shaders, charts, generative or complex motion | Write a scene in `src/scenes/NAME.rs` and show it with a `Scene` clip. Read the part about scenes in `studio schema` first, and `studio skill fframes-video api` for drawing. Hand over colors, words and numbers as `props`, so that the person can change them. Edit no other files. |
+| Shaders, charts, generative or complex motion | Write a scene in `src/scenes/NAME.rs` and show it with a `Scene` clip. Read the part about scenes in `studio schema` first, and `studio skill fframes-video api` for drawing. Keep each file within 1 MiB. Preserve Scene.source_duration on cuts so progress stays continuous. Hand over colors, words and numbers as `props`, so that the person can change them. Edit no other files. |
 | Create or edit images and videos, or extend a video | Use Emotion Image Gen or Emotion Video Gen via `studio ai visual`. Follow the generation workflow below. |
 | Generate or process audio with ElevenLabs or Gemini | Use the audio workflow below. Never read credentials, contact providers directly or write media files. |
 

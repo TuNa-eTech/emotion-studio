@@ -66,11 +66,15 @@ impl Watcher {
         self.seen.try_iter().last()
     }
 
-    /// Reads the document one last time. Call it once nobody writes any more.
-    pub fn finish(mut self) -> Read {
+    pub fn finished(&self) -> bool {
+        self.worker.is_none()
+    }
+
+    /// A turn waiting for a compile has already taken its final document.
+    pub fn finish(&mut self) -> Option<Read> {
         self.leaving.store(true, Ordering::Relaxed);
-        let worker = self.worker.take().expect("finish takes the watcher");
-        worker.join().expect("the watcher does not panic")
+        let worker = self.worker.take()?;
+        Some(worker.join().expect("the watcher does not panic"))
     }
 }
 

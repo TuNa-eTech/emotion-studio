@@ -15,6 +15,8 @@ unpacked="${RUNNER_TEMP:?}/scene engine"
 mkdir "$unpacked"
 /usr/bin/tar -xJf "packages/$engine" -C "$unpacked"
 export EMOTION_STUDIO_ENGINE="$unpacked"
-cargo test --locked --profile dist -p emotion-render --test scenes -- --ignored
+# Use the engine profile. Dist's thin LTO drops the compiler runtime needed by
+# VideoToolbox in this integration test (the app links that runtime in build.rs).
+cargo test --locked --release -p emotion-render --test scenes -- --ignored
 unset EMOTION_STUDIO_ENGINE
 echo "Scene engine: $((EMOTION_STUDIO_ENGINE_BYTES / 1000000)) MB" >> "$GITHUB_STEP_SUMMARY"

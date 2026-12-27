@@ -90,6 +90,7 @@ impl Film {
                 y,
                 width,
                 height,
+                source_duration: None,
                 from: 0,
                 props,
             },
@@ -132,6 +133,19 @@ fn at(picture: &PreviewFrame, x: f32, y: f32) -> [u8; 3] {
 
 fn near(found: [u8; 3], wanted: [u8; 3]) -> bool {
     found.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 3)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "needs the engine"]
+fn compiler_cannot_read_an_unrelated_fixture() {
+    let dir = tempfile::tempdir().unwrap();
+    let unrelated = dir.path().join("unrelated.txt");
+    std::fs::write(&unrelated, "fixture").unwrap();
+    let body = format!("    let _ = (scene,ctx,include_str!({unrelated:?})); svgr!(<g></g>)\n}}");
+    let film = Film::new(&[("sandbox", &body)]);
+    let error = emotion_scenes::build(&film.project.scenes, &film.files().cache).unwrap_err();
+    assert!(error.to_string().contains("unrelated.txt"), "{error}");
 }
 
 #[test]
@@ -218,12 +232,17 @@ fn a_cut_scene_goes_on_and_the_timeline_shows_its_middle() {
     let pixel = |x: u32| &middle.rgba[((36 * middle.width + x) * 4) as usize..][..3];
     assert_eq!((pixel(60), pixel(68)), (&[0, 255, 0][..], &[0, 0, 255][..]));
 
+    let before = film.frame(&mut render, 39).unwrap();
     let split = Edit::Split {
         clip: clip.id,
         at: 40,
         second: "second".into(),
     };
     film.project.apply(split).unwrap();
+    assert_eq!(
+        at(&film.frame(&mut render, 39).unwrap(), 0.6, 0.5),
+        at(&before, 0.6, 0.5)
+    );
     let later = film.frame(&mut render, 80).unwrap();
     assert_eq!(at(&later, 0.78, 0.5), [0, 255, 0]);
     assert_eq!(at(&later, 0.82, 0.5), [0, 0, 255]);
@@ -277,6 +296,22 @@ fn a_mistake_is_told_and_the_preview_goes_on_with_the_code_from_before() {
     let good = film.frame(&mut live, 0).unwrap();
     assert!(near(at(&good, 0.25, 0.5), [128, 0, 128]));
 
+    // Undo returns to the red program from cache. The last compile was green.
+    set(
+        &mut film.project,
+        "half",
+        &HALF.replace("#ff0000", "#00ff00"),
+    );
+    emotion_scenes::build(&film.project.scenes, &cache).unwrap();
+    assert!(near(
+        at(&film.frame(&mut live, 0).unwrap(), 0.25, 0.5),
+        [0, 128, 128]
+    ));
+    set(&mut film.project, "half", HALF);
+    assert!(near(
+        at(&film.frame(&mut live, 0).unwrap(), 0.25, 0.5),
+        [128, 0, 128]
+    ));
     set(&mut film.project, "half", "\n    scene.nothing()\n}");
     let error = emotion_scenes::build(&film.project.scenes, &cache).unwrap_err();
     let text = error.to_string();
@@ -292,6 +327,11 @@ fn a_mistake_is_told_and_the_preview_goes_on_with_the_code_from_before() {
         .err()
         .unwrap();
     assert!(refused.contains("src/scenes/half.rs:5"), "{refused}");
+    film.project.scenes.clear();
+    assert!(near(
+        at(&film.frame(&mut live, 0).unwrap(), 0.25, 0.9),
+        [0x45, 0x0a, 0x0a]
+    ));
 }
 
 #[test]

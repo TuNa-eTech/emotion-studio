@@ -24,13 +24,13 @@ pub fn make(root: &Path) -> Result<()> {
     fs::create_dir_all(new.join("sdk"))?;
     let version = said(Command::new("rustc").arg("-vV").current_dir(root))?;
     let host = version.lines().find_map(|line| line.strip_prefix("host: "));
-    fs::write(
-        new.join("host"),
-        host.context("rustc does not say its host")?,
-    )?;
-    // Written again below. `Engine` is not there without one.
-    fs::write(new.join("id"), "new")?;
-    let engine = Engine::at(&new).context("the new folder is gone")?;
+    let host = host.context("rustc does not say its host")?;
+    fs::write(new.join("host"), host)?;
+    let engine = Engine {
+        root: new.canonicalize()?,
+        host: host.into(),
+        id: String::new(),
+    };
 
     copy_engine(root, &engine)?;
     if MAC {
@@ -41,6 +41,8 @@ pub fn make(root: &Path) -> Result<()> {
         write_stubs(&engine)?;
     }
     fs::write(new.join("id"), id(&engine, &version)?)?;
+
+    ensure!(Engine::at(&new).is_some(), "incomplete scene engine");
 
     // A running app keeps the files it has open.
     if done.exists() {

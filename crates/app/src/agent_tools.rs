@@ -363,17 +363,10 @@ fn write_plan(
     let initial = doc.clone();
     prepare_write(&mut doc, &plan)?;
     let io = "Could not save the edit in the project folder.";
-    let mut tmp = tempfile::NamedTempFile::new_in(folder).map_err(|_| io)?;
-    serde_json::to_writer_pretty(&mut tmp, &doc).map_err(|_| io)?;
-    tmp.as_file().sync_all().map_err(|_| io)?;
-    let path = folder.join("project.json");
-    if path.is_symlink() || tools::load(folder)? != initial {
+    if folder.join("project.json").is_symlink() || tools::load(folder)? != initial {
         return Err(changed.into());
     }
-    if doc.scenes != initial.scenes {
-        emotion_library::write_scenes(folder, &doc.scenes).map_err(|_| io)?;
-    }
-    tmp.persist(path).map_err(|_| io)?;
+    emotion_library::save_project(folder, &doc).map_err(|_| io)?;
     Ok(
         json!({"status":"applied","details":plan.lines,"selection":plan.selection,
         "frames_to_render_with_studio_still":plan.frames})
@@ -538,7 +531,7 @@ mod generated_turn {
         let old = revision(live).unwrap();
         apply(&folder, &d, &old).unwrap();
         assert!(apply(&folder, &d, &old).is_err());
-        let after = watcher.finish().unwrap();
+        let after = watcher.finish().expect("first final read").unwrap();
         assert!(after.uses(&asset.id).any(|c| c.start == at));
         history.take("Agent", Author::Agent, &before, after);
         assert!(history.undo());

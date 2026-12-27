@@ -108,14 +108,33 @@ pub fn ready(scenes: &Scenes, cache: &Path) -> Option<Program> {
     program(engine, cache, key(engine, scenes))
 }
 
-/// Like [`ready`], or else the last program that compiled. While somebody types, most of the code
-/// does not.
+/// Remember the program actually selected for preview, including a cached Undo.
+/// Background compilations (including stale agent drafts) never select a program.
+pub fn select(scenes: &Scenes, cache: &Path) -> Option<Program> {
+    let current = ready(scenes, cache)?;
+    let dir = home(cache);
+    // Only the editor updates the pointer. Workers may still be drawing older jobs.
+    if let Ok(temp) = tempfile::NamedTempFile::new_in(&dir)
+        && fs::write(temp.path(), &current.key).is_ok()
+    {
+        let _ = temp.persist(dir.join("last"));
+    }
+    Some(current)
+}
+
+/// Read the current program or the editor's last good selection.
 pub fn latest(scenes: &Scenes, cache: &Path) -> Option<Program> {
-    ready(scenes, cache).or_else(|| {
-        let key = fs::read_to_string(home(cache).join("last")).ok()?;
-        let plain = key.bytes().all(|byte| byte.is_ascii_hexdigit());
-        program(Engine::find()?, cache, key).filter(|_| plain)
-    })
+    if scenes.is_empty() {
+        return None;
+    }
+    if let Some(current) = ready(scenes, cache) {
+        return Some(current);
+    }
+    let key = fs::read_to_string(home(cache).join("last")).ok()?;
+    if key.len() != 24 || !key.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    program(Engine::find()?, cache, key)
 }
 
 /// Compiles the scenes, unless that has been done.
@@ -148,7 +167,6 @@ pub(crate) fn build_with(engine: &Engine, scenes: &Scenes, cache: &Path) -> Resu
     let folder = home.join(&key);
     fs::create_dir_all(&folder)?;
     fs::rename(&new, folder.join("film"))?;
-    fs::write(home.join("last"), &key)?;
     prune(&home);
     program(engine, cache, key).ok_or_else(|| Error::Failed("the program is gone".into()))
 }

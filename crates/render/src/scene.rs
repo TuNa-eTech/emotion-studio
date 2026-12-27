@@ -26,7 +26,7 @@ pub struct Scene<'a> {
     /// video: a scene over the whole picture has the size of the video.
     pub width: f32,
     pub height: f32,
-    /// Frames from the start of the scene to the end of its clip.
+    /// Time base in frames, shared by both halves after a cut.
     pub duration: u32,
     pub(crate) light: bool,
 }
@@ -128,6 +128,7 @@ pub(crate) struct Scenes {
     mode: Mode,
     /// `None` when this program draws them, or when there is no other one.
     reel: Option<Reel>,
+    missing: std::collections::BTreeSet<String>,
     /// The last pictures: the boxes of a frame are asked for after the frame, and each clip of a
     /// still picture is drawn again when another one changes.
     drawn: Mutex<VecDeque<Drawn>>,
@@ -161,10 +162,18 @@ impl Scenes {
         scale: f64,
         before: Option<&Arc<Self>>,
     ) -> Result<Arc<Self>, Error> {
+        let missing: std::collections::BTreeSet<_> = project
+            .clips
+            .iter()
+            .filter_map(|c| c.content.scene())
+            .filter(|(name, _)| !project.scenes.contains_key(*name))
+            .map(|(name, _)| name.to_owned())
+            .collect();
         let none = |reel| {
             Arc::new(Self {
                 mode,
                 reel,
+                missing: missing.clone(),
                 drawn: Mutex::default(),
             })
         };
@@ -177,7 +186,13 @@ impl Scenes {
                 let built = emotion_scenes::build(&project.scenes, &files.cache);
                 Some(built.map_err(|error| Error::Custom(error.to_string()))?)
             }
-            Mode::Live => emotion_scenes::latest(&project.scenes, &files.cache),
+            Mode::Live if project.scenes.is_empty() => None,
+            Mode::Live => emotion_scenes::ready(&project.scenes, &files.cache)
+                .or_else(|| {
+                    let last = before?.reel.as_ref()?.hosts().program.clone();
+                    last.path.is_file().then_some(last)
+                })
+                .or_else(|| emotion_scenes::latest(&project.scenes, &files.cache)),
         };
         let Some(program) = program else {
             return Ok(none(None));
@@ -186,6 +201,7 @@ impl Scenes {
         let same = before.filter(|(_, reel)| reel.hosts().program == program);
         if let Some((scenes, reel)) = same
             && scenes.mode == mode
+            && scenes.missing == missing
             && reel.is_of(project, scale)
         {
             return Ok(scenes.clone());
@@ -213,6 +229,7 @@ impl Scenes {
             width,
             height,
             from,
+            source_duration,
             props,
         } = &clip.content
         else {
@@ -231,7 +248,7 @@ impl Scenes {
                     props,
                     width: w,
                     height: h,
-                    duration: from.saturating_add(clip.duration),
+                    duration: source_duration.unwrap_or_else(|| from.saturating_add(clip.duration)),
                     light,
                 },
                 ctx,
@@ -239,6 +256,8 @@ impl Scenes {
             drawn
                 .map(|picture| boxed(picture, [w, h], rect))
                 .ok_or_else(|| "it is not in src/scenes".to_owned())
+        } else if self.missing.contains(scene) {
+            Err("it is not in src/scenes".to_owned())
         } else {
             self.picture(&clip.id, at, light, [w / size[0], h / size[1]])
                 .map(|picture| placed(picture, rect, 0))

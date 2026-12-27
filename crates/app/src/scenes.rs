@@ -85,11 +85,19 @@ impl Builder {
             return;
         }
         self.wanted = Some(job.clone());
-        if emotion_scenes::ready(&job.0, &job.1).is_some() {
+        if emotion_scenes::select(&job.0, &job.1).is_some() {
             (self.working, self.error) = (false, None);
             return;
         }
+        self.enqueue(job);
+    }
+
+    fn enqueue(&mut self, job: Job) {
+        self.error = None;
         self.working = self.jobs.send(job).is_ok();
+        if !self.working {
+            self.error = Some("The scene compiler stopped.".into());
+        }
     }
 
     /// Takes in what is done. Returns whether it is what was asked for last.
@@ -135,6 +143,7 @@ impl Studio {
             return false;
         }
         if self.scenes.error.is_none() {
+            emotion_scenes::select(&self.history.project().scenes, &self.media.files.cache);
             self.engine.reload();
             self.pictures
                 .want(self.history.project(), &self.media.files);
@@ -218,6 +227,38 @@ mod tests {
         let list = list.iter();
         list.map(|(name, code)| ((*name).into(), (*code).into()))
             .collect()
+    }
+
+    #[test]
+    fn a_turn_waits_for_its_own_compile() {
+        let mut builder = Builder::spawn();
+        let (submit, pending) = mpsc::channel();
+        let (finish, done) = mpsc::channel();
+        builder.jobs = submit;
+        builder.done = done;
+        for (previous, result) in [
+            (Some("old".to_string()), Ok(())),
+            (None, Err("new".to_string())),
+        ] {
+            builder.error = previous;
+            let job = (scenes(&[("a", "final")]), PathBuf::from("cache"));
+            builder.wanted = Some(job.clone());
+            builder.enqueue(job);
+            finish
+                .send((
+                    (scenes(&[("a", "draft")]), PathBuf::from("cache")),
+                    Err("stale".into()),
+                ))
+                .unwrap();
+            assert!(!builder.poll());
+            assert!(builder.working && builder.error.is_none());
+            finish
+                .send((pending.recv().unwrap(), result.clone()))
+                .unwrap();
+            assert!(builder.poll());
+            assert!(!builder.working);
+            assert_eq!(builder.error, result.err());
+        }
     }
 
     #[test]

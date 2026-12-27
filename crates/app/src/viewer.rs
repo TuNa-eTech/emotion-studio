@@ -27,6 +27,14 @@ struct Scene {
     project: Arc<Project>,
     files: Arc<Files>,
 }
+/// The sandbox requires an existing absolute assets directory even for a template without media.
+pub(crate) fn catalog_files(root: &std::path::Path) -> std::io::Result<Files> {
+    let cache = root.join(".catalog");
+    let assets = cache.join("assets");
+    std::fs::create_dir_all(&assets)?;
+    Ok(Files { assets, cache })
+}
+
 impl Studio {
     fn scene(&self, id: &str, source: MediaSource) -> Option<Scene> {
         let p = self.history.project();
@@ -35,10 +43,7 @@ impl Studio {
             return Some(Scene {
                 project: b.variant(id)?.preview(p.size, p.fps).into(),
                 // Every project shares the compiled scenes of the catalog.
-                files: Arc::new(Files {
-                    assets: Default::default(),
-                    cache: self.projects.library().root().join(".catalog"),
-                }),
+                files: Arc::new(catalog_files(self.projects.library().root()).ok()?),
             });
         }
         let (files, fps) = if source == MediaSource::Library {

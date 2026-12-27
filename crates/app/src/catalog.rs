@@ -210,6 +210,7 @@ impl Variant {
                 y: rect[1],
                 width: rect[2],
                 height: rect[3],
+                source_duration: None,
                 from: 0,
                 props,
             }
@@ -521,10 +522,8 @@ mod playback_tests {
     #[ignore = "needs the engine"]
     fn posters_are_of_the_scenes_with_the_engine() {
         let tmp = tempfile::tempdir().unwrap();
-        let files = Arc::new(Files {
-            assets: tmp.path().into(),
-            cache: tmp.path().join("cache"),
-        });
+        let files = Arc::new(crate::viewer::catalog_files(tmp.path()).unwrap());
+        assert!(files.assets.is_dir());
         let new = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/posters");
         std::fs::create_dir_all(&new).unwrap();
         let mut unlike = Vec::new();

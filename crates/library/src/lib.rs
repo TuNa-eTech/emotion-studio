@@ -31,7 +31,7 @@ mod source;
 pub use index::{LibraryIndex, LibraryItem};
 
 pub use review::{Problem, keep_before, review};
-pub use source::{read_scenes as scenes, write_scenes};
+pub use source::{read_scenes as scenes, save_project};
 
 const DOCUMENT: &str = "project.json";
 const ASSETS: &str = "assets";
@@ -179,20 +179,14 @@ impl Library {
     }
 
     pub fn load(&self, id: &str) -> Result<Project> {
-        read(&self.folder(id).join(DOCUMENT))
+        let folder = self.folder(id);
+        source::recover(&folder)?;
+        read(&folder.join(DOCUMENT))
     }
 
     /// Replaces the document. A crash leaves the old one or the new one, never half of it.
     pub fn save(&self, id: &str, project: &Project) -> Result<()> {
-        let folder = self.folder(id);
-        let path = folder.join(DOCUMENT);
-        let json = serde_json::to_vec_pretty(project).map_err(|source| Error::Json {
-            path: path.clone(),
-            source,
-        })?;
-        // First, as the document tells which scenes there are to show.
-        source::write_scenes(&folder, &project.scenes)?;
-        replace(&path, &json)
+        save_project(&self.folder(id), project)
     }
 
     /// Copies a project with its media and returns the copy's id.
@@ -352,14 +346,12 @@ fn at(path: &Path) -> impl Fn(io::Error) -> Error {
 
 /// Replaces a file. A crash leaves the old one or the new one, never half of it.
 fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(".new");
-    let new = path.with_file_name(name);
     let write = || {
-        let mut file = File::create(&new)?;
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap_or(Path::new(".")))?;
         file.write_all(bytes)?;
-        file.sync_all()?;
-        fs::rename(&new, path)
+        file.as_file().sync_all()?;
+        file.persist(path).map_err(|e| e.error)?;
+        Ok(())
     };
     write().map_err(at(path))
 }

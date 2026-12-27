@@ -132,6 +132,7 @@ mod tests {
             y: 0.0,
             width: 1920.0,
             height: 1080.0,
+            source_duration: None,
             from: 0,
             props,
         }
@@ -224,6 +225,38 @@ mod tests {
     }
 
     #[test]
+    fn version_six_scenes_gain_a_time_base_only_on_split() {
+        let mut doc = serde_json::to_value(film()).unwrap();
+        doc["version"] = 6.into();
+        assert!(
+            doc["clips"][0]["content"]["Scene"]
+                .get("source_duration")
+                .is_none()
+        );
+        let mut project: Project = serde_json::from_value(doc).unwrap();
+        project.check().unwrap();
+        project.version = crate::VERSION;
+        for (clip, at, second) in [("clip-1", 40, "clip-2"), ("clip-2", 70, "clip-3")] {
+            project
+                .apply(Edit::Split {
+                    clip: clip.into(),
+                    at,
+                    second: second.into(),
+                })
+                .unwrap();
+        }
+        let saved = serde_json::to_vec(&project).unwrap();
+        let restored: Project = serde_json::from_slice(&saved).unwrap();
+        assert!(restored.clips.iter().all(|c| matches!(
+            c.content,
+            Content::Scene {
+                source_duration: Some(100),
+                ..
+            }
+        )));
+    }
+
+    #[test]
     fn a_scene_keeps_the_media_it_names() {
         let mut project = film();
         project.assets.push(crate::Asset {
@@ -241,6 +274,30 @@ mod tests {
         project.clips[0].content = scene(props.into());
         assert_eq!(project.uses("sea").count(), 1);
         assert_eq!(project.used_assets().collect::<Vec<_>>(), ["sea"]);
+    }
+
+    #[test]
+    fn every_locked_track_keeps_shared_code() {
+        let mut p = film();
+        p.tracks[0].locked = true;
+        p.tracks.push(crate::Track {
+            id: "other".into(),
+            ..p.tracks[0].clone()
+        });
+        p.clips.push(Clip {
+            id: "second".into(),
+            track: "other".into(),
+            ..p.clips[0].clone()
+        });
+        for first in [0, 1] {
+            let mut changed = p.clone();
+            changed.tracks[first].locked = false;
+            changed.scenes.insert("bars".into(), "// changed".into());
+            assert_eq!(
+                changed.review(&p),
+                [crate::ReviewError::Locked(p.tracks[1 - first].id.clone())]
+            );
+        }
     }
 
     #[test]

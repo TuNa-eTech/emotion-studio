@@ -172,10 +172,31 @@ mod tests {
     use super::*;
     use sha2::{Digest, Sha256};
 
-    fn package(folder: &Path, files: &[&str]) -> Artifact {
+    fn package(folder: &Path, complete: bool) -> Artifact {
         let content = tempfile::tempdir().unwrap();
-        for file in files {
-            fs::write(content.path().join(file), file).unwrap();
+        let host = format!("{}-apple-darwin", std::env::consts::ARCH);
+        fs::write(content.path().join("id"), "id").unwrap();
+        fs::write(content.path().join("host"), &host).unwrap();
+        if complete {
+            let ext = emotion_scenes::LIBRARY;
+            for file in [
+                "toolchain/bin/rustc".to_string(),
+                format!("toolchain/lib/librustc_driver-test.{ext}"),
+                format!("toolchain/lib/rustlib/{host}/bin/rust-lld"),
+                format!("toolchain/lib/rustlib/{host}/lib/libstd-test.{ext}"),
+                format!("sdk/libemotion_engine.{ext}"),
+                "sdk/libfframes-test.rmeta".into(),
+                "stubs/usr/lib/libSystem.tbd".into(),
+            ] {
+                let path = content.path().join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, "test").unwrap();
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+            }
         }
         let archive = folder.join("engine.tar.xz");
         let tar = Command::new("/usr/bin/tar")
@@ -211,7 +232,7 @@ mod tests {
         let (from, models) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let root = models.path();
         let go = AtomicBool::default();
-        let good = package(from.path(), &["id", "host"]);
+        let good = package(from.path(), true);
 
         // Another file than the one this app was made with.
         let other = Artifact { sha: "00", ..good };
@@ -234,7 +255,12 @@ mod tests {
         };
         install(gone, root, false, &go, |_| panic!("it is there")).unwrap();
         assert!(install(gone, root, true, &go, |_| {}).is_err());
-        let empty = package(from.path(), &["host"]);
+        let compiler = root.join(good.file).join("toolchain/bin/rustc");
+        fs::remove_file(&compiler).unwrap();
+        assert!(Engine::at(&root.join(good.file)).is_none());
+        install(good, root, false, &go, |_| {}).unwrap();
+        assert!(compiler.is_file());
+        let empty = package(from.path(), false);
         assert!(install(empty, root, true, &go, |_| {}).is_err());
         assert_eq!(names(root), [good.file]);
         assert!(Engine::at(&root.join(good.file)).is_some());

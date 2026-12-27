@@ -322,6 +322,14 @@ impl Clip {
     /// Shortens this clip to end before `at` and returns the rest. The picture stays the same,
     /// except that a fade the cut goes through loses its second part.
     fn cut(&mut self, at: u32, id: String) -> Clip {
+        if let Content::Scene {
+            source_duration,
+            from,
+            ..
+        } = &mut self.content
+        {
+            source_duration.get_or_insert_with(|| from.saturating_add(self.duration));
+        }
         let length = at - self.start;
         let mut second = Clip {
             id,

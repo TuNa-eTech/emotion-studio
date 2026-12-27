@@ -588,7 +588,9 @@ impl Studio {
             assets,
         )?;
         let waker = self.chat.waker();
-        if let Some(w) = &mut self.chat.working {
+        if let Some(w) = &mut self.chat.working
+            && !w.watcher.finished()
+        {
             w.watcher = Watcher::spawn(ctx.library.folder(&ctx.project), w.before.clone(), waker);
         }
         for a in assets {

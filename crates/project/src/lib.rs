@@ -28,8 +28,8 @@ pub use scene::{OURS, Prop, Props, Scenes, crate_files, is_scene_name};
 
 /// The document version this code writes. Raise it when older code would misread the file.
 /// 2 added assets, 3 added logical media folders, 4 added project-local text fonts, 5 adds the
-/// cover and the post, 6 adds scenes written in Rust.
-pub const VERSION: u32 = 6;
+/// cover and the post, 6 adds scenes written in Rust, 7 preserves their timing through cuts.
+pub const VERSION: u32 = 7;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -170,6 +170,9 @@ pub enum Content {
         /// Frames of the scene before the first one shown.
         #[serde(default)]
         from: u32,
+        /// Original time base of a split scene. Absent on unsplit and version 6 clips.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_duration: Option<u32>,
         /// What the scene asks for: colours, numbers, words and ids of assets.
         #[serde(default)]
         props: Props,

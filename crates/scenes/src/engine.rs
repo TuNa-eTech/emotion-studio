@@ -52,7 +52,50 @@ impl Engine {
             Some(text.trim().to_owned()).filter(|text| !text.is_empty())
         };
         let (id, host) = (read("id")?, read("host")?);
-        Some(Self { root, id, host })
+        if !host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            || (MAC && host != format!("{}-apple-darwin", std::env::consts::ARCH))
+        {
+            return None;
+        }
+        let engine = Self { root, id, host };
+        let file = |path: &Path| path.metadata().is_ok_and(|m| m.is_file() && m.len() > 0);
+        let executable = |path: &Path| {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if !path
+                    .metadata()
+                    .is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+                {
+                    return false;
+                }
+            }
+            file(path)
+        };
+        let contains = |dir: PathBuf, prefix: &str, suffix: &str| {
+            fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|entry| {
+                    entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|s| s.starts_with(prefix) && s.ends_with(suffix))
+                        && file(&entry.path())
+                })
+        };
+        let complete = executable(&engine.toolchain().join("bin/rustc"))
+            && file(&engine.library())
+            && contains(engine.sdk(), "libfframes-", ".rmeta")
+            && contains(engine.standard_library(), "libstd-", LIBRARY)
+            && contains(engine.toolchain().join("lib"), "librustc_driver-", LIBRARY)
+            && (!MAC
+                || (executable(&engine.own_linker())
+                    && file(&engine.stubs().join("usr/lib/libSystem.tbd"))));
+        complete.then_some(engine)
     }
 
     /// The engine of this app: beside the program, as in development, or where the app keeps the

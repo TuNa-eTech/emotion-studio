@@ -15,7 +15,7 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 
 ```json
 {
-  "version": 6,
+  "version": 7,
   "title": "Name of the project",
   "size": "16:9",
   "fps": 30,
@@ -74,7 +74,7 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 - `Video`: the fields of `Image`, `from` (frames of the file skipped before the first one shown) and `volume` (1 is the file's own, 0 to 2).
 - `Audio`: `asset`, `from`, `volume`.
 
-- `Scene`: runs code from `src/scenes`. `scene` (the file's name without `.rs`), `x`, `y` (top left corner), `width`, `height`, `from` (frames of the scene skipped before the first one shown, 0 if left out) and `props` (what the code gets: numbers, words, `true` or `false`). See [Scenes](#scenes).
+- `Scene`: runs code from `src/scenes`. `scene` (the file's name without `.rs`), `x`, `y` (top left corner), `width`, `height`, `from` (frames of the scene skipped before the first one shown, 0 if left out) `source_duration` (optional original time base in frames, preserve on both halves of a split, defaults to `from + duration`) and `props` (what the code gets: numbers, words, `true` or `false`). See [Scenes](#scenes).
 
 For `Video` and `Audio`, `from` + the clip's `duration` must not go past the `frames` of the asset. To cut a clip in two, the second part gets the first one's `from` plus the first one's `duration`.
 

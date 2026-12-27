@@ -171,6 +171,7 @@ mod tests {
                     y: 0.0,
                     width: 960.0,
                     height: 270.0,
+                    source_duration: None,
                     from: 3,
                     props: Default::default(),
                 },

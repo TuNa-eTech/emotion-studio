@@ -1,6 +1,6 @@
 //! What a document written by an agent must keep, on top of what every document must.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 
 use crate::{Clip, Content, DocumentError, Layer, Media, Project};
@@ -116,19 +116,13 @@ impl Project {
         for track in before.tracks.iter().filter(|t| t.locked) {
             let gone = !self.tracks.iter().any(|t| t.id == track.id);
             let clips = |p: &Self| p.on_track(&track.id).cloned().collect::<Vec<_>>();
-            if gone || (locked(self, &track.id) && clips(self) != clips(before)) {
+            let code_changed = before.on_track(&track.id).any(|clip| {
+                clip.content
+                    .scene()
+                    .is_some_and(|(name, _)| before.scenes.get(name) != self.scenes.get(name))
+            });
+            if gone || (locked(self, &track.id) && (clips(self) != clips(before) || code_changed)) {
                 wrong.push(ReviewError::Locked(track.id.clone()));
-            }
-        }
-        // Other code for a scene changes its clips as well.
-        let names = before.scenes.keys().chain(self.scenes.keys());
-        for name in names.collect::<BTreeSet<_>>() {
-            if before.scenes.get(name) != self.scenes.get(name)
-                && let Some(track) = before.locks_scene(name)
-                && locked(self, track)
-                && !wrong.contains(&ReviewError::Locked(track.into()))
-            {
-                wrong.push(ReviewError::Locked(track.into()));
             }
         }
         let mut color = |place: String, color: &str| {
