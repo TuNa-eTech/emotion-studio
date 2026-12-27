@@ -287,19 +287,36 @@ fn said(complaints: JoinHandle<Vec<u8>>) -> Failure {
 #[cfg(all(test, windows))]
 #[test]
 fn closing_the_windows_job_stops_the_agent() {
-    let mut command = std::process::Command::new("ping.exe");
+    const CHILD: &str = "EMOTION_AGENT_TEST_JOB_CHILD";
+    if let Some(marker) = std::env::var_os(CHILD) {
+        std::fs::write(&marker, "ready").unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+        std::fs::write(marker, "finished").unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("state");
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
-        .args(["-n", "60", "127.0.0.1"])
+        .args(["--exact", "run::closing_the_windows_job_stops_the_agent"])
+        .env(CHILD, &marker)
         .stdout(Stdio::null());
     let (mut child, group) = launch_group(&mut command).unwrap();
     let group = group.unwrap();
+    let ready = Instant::now() + Duration::from_secs(10);
+    while std::fs::read_to_string(&marker).as_deref().ok() != Some("ready") {
+        assert!(Instant::now() < ready && child.try_wait().unwrap().is_none());
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert!(child.try_wait().unwrap().is_none());
     kill(&group);
     kill(&group);
     let until = Instant::now() + PARTING;
     while Instant::now() < until {
-        if let Some(status) = child.try_wait().unwrap() {
-            assert!(!status.success());
+        // Windows may report exit code zero when the final job handle closes.
+        // The child must be gone well before its natural 60-second completion.
+        if child.try_wait().unwrap().is_some() {
+            assert_eq!(std::fs::read_to_string(&marker).unwrap(), "ready");
             return;
         }
         std::thread::sleep(Duration::from_millis(10));
