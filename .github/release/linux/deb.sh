@@ -57,7 +57,7 @@ Depends: libc6 (>= 2.39), libgcc-s1, libstdc++6, libfontconfig1, libfreetype6,
  libvulkan1, libasound2t64, libpulse0, libdbus-1-3, xdg-utils,
  libgstreamer1.0-0, libgstreamer-plugins-base1.0-0, gstreamer1.0-plugins-base,
  gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav
-Recommends: mesa-vulkan-drivers | vulkan-icd
+Recommends: mesa-vulkan-drivers | vulkan-icd, ffmpeg
 Description: Desktop video editor for Ubuntu
  Edit clips on a timeline, mix audio and export MP4 video.
 EOF
