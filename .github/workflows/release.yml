@@ -99,7 +99,7 @@ jobs:
           sudo apt-get install -y clang libclang-dev pkg-config nasm ninja-build libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libvulkan-dev mesa-vulkan-drivers libasound2-dev libx11-dev libx11-xcb-dev libxcb1-dev \
             libfontconfig1-dev libfreetype6-dev libssl-dev zlib1g-dev libgl1-mesa-dev libudev-dev libdbus-1-dev \
-            libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev ffmpeg
+            libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev ffmpeg desktop-file-utils
       - if: runner.os == 'Windows' && steps.probe.outputs.cache-hit != 'true'
         shell: pwsh
         env:
@@ -151,10 +151,21 @@ jobs:
         if: runner.os != 'macOS' && steps.probe.outputs.cache-hit != 'true'
         shell: bash
         run: cargo test --locked --profile dist -p emotion-render --lib media_tests::golden::golden_motion_and_sync -- --exact
+      - uses: actions/setup-python@v6
+        if: runner.os == 'macOS' && inputs.target != 'warm'
+        with:
+          python-version: '3.12'
       - name: Package and smoke test
         if: inputs.target != 'warm'
         shell: bash
         run: bash .github/release/package.sh
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Windows' && inputs.target != 'warm' && always()
+        with:
+          name: windows-setup-preview
+          path: ${{ runner.temp }}/setup-preview.png
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v7
         if: inputs.target != 'warm'
         with:

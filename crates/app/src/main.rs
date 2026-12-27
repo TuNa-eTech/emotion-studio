@@ -1,5 +1,11 @@
 //! Emotion Studio prototype: five zones around an fframes preview, in one Rune window.
 
+// Start from Explorer without opening an extra console. Agent commands use pipes.
+#![cfg_attr(
+    all(windows, not(debug_assertions), not(test)),
+    windows_subsystem = "windows"
+)]
+
 mod abilities;
 mod account;
 mod actions;
@@ -113,6 +119,7 @@ fn main() -> ExitCode {
         scenes: &[("middle", |s| s.seek(75))],
         ..AppSpec::new("Emotion Studio", layout::WINDOW, Studio::new, ui::view)
     })
+    .app_id(studio::APP_ID)
     .titlebar(Titlebar::new(layout::HEADER))
     .on_quit_request(Studio::confirm_export_quit)
     .on_close(Studio::close)

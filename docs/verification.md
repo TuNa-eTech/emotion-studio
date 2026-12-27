@@ -69,8 +69,8 @@ appropriate authorization and a separate environment.
 | --- | --- | --- |
 | Branch push, PR to main, merge to main, or manual CI | Linux portable checks only | None |
 | Manual Verify | Full macOS workspace, golden render and Rune tests | None |
-| Manual Release | Linux CI and Verify in parallel | macOS ZIP, DMG and SHA-256 checksums in Actions |
-| Push a `v*` tag | Same as manual Release | Also stage a GitHub Release draft for review |
+| Manual Release, `all` on a branch | Linux CI and Verify in parallel | Two Mac DMGs, Windows installer and Ubuntu DEB as Actions artifacts |
+| Push a `v*` tag | Same as manual Release | Publish verified packages and SHA-256 checksums on GitHub and import all four into the CMS |
 
 CI uses Linux to check formatting, architecture, Rune pins, licenses, advisories,
 Clippy and portable tests. It compiles tools and test targets without building the
@@ -79,9 +79,11 @@ Unknown or empty diffs retain the portable checks. When an open PR to main cover
 a branch SHA, the duplicate push exits after scope detection. A lookup error
 keeps the Linux checks enabled.
 
-Use Verify on the desired ref for native evidence. Release calls both checks
-before packaging. Only the draft job receives write access. See the
-[platform roadmap](cross-platform.md) for native release requirements.
+Use Verify on the desired ref for native evidence. Release builds packages in
+parallel with checks. Publication waits for both checks and all package smoke
+tests, including a copy from each DMG and an install and uninstall on Windows and Ubuntu.
+Only the publishing job can write release files. See the
+[release guide](cross-platform.md) for platform requirements and reruns.
 
 ## Review and completion
 
@@ -91,7 +93,7 @@ review. Give the reviewer the original goal, diff including new files, test outp
 and evidence. Reproduce findings, fix confirmed issues and rerun affected suites.
 Report each acceptance outcome, skipped scenarios, residual risks and recovery.
 Update a fixture only after reviewing the differences. CI uploads reports even on
-failure and waits for both verification jobs before packaging. Pin and dependency
+failure and waits for both verification jobs before publishing. Pin and dependency
 policy checks stay in the Linux job. Branch protection is managed separately.
 
 ## Measuring quality
