@@ -303,6 +303,10 @@ pub(super) fn move_from_keychain() -> Result<super::eleven::Catalog, String> {
     use crate::studio::OLD_APP_ID;
     use security_framework::passwords::{delete_generic_password, get_generic_password};
     const ACCOUNT: &str = "ElevenLabs";
+    // macOS Keychain is shared even with a separate sandbox HOME.
+    if crate::account::polar_sandbox() {
+        return Err("Keychain migration is unavailable in Polar Sandbox.".into());
+    }
     let bytes = Zeroizing::new(
         get_generic_password(OLD_APP_ID, ACCOUNT)
             .map_err(|_| "No readable ElevenLabs key in Keychain.")?,

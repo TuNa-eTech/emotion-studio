@@ -30,6 +30,18 @@ use crate::{
 const SERVER: &str = "https://api.emotionstudio.dev";
 /// Another server to sign in to, for development. Plain HTTP is only for this computer.
 const SERVER_VAR: &str = "EMOTION_STUDIO_API";
+pub(crate) fn polar_sandbox() -> bool {
+    std::env::var("EMOTION_STUDIO_POLAR_SANDBOX").as_deref() == Ok("1")
+}
+
+fn device_page_allowed(origin: &str, page: &str, sandbox: bool) -> bool {
+    if sandbox {
+        return origin == "http://localhost:9087"
+            && page.starts_with("http://localhost:4621/device?")
+            && !page.contains(['\\', '\r', '\n']);
+    }
+    page.starts_with("https://") || (is_here(origin) && is_here(page))
+}
 /// Known to the server and to the page that approves the sign-in.
 const CLIENT_ID: &str = "emotion-studio";
 /// What the page opens when it is done. The scheme is declared in `Cargo.toml`.
@@ -487,6 +499,9 @@ struct Server {
 
 impl Server {
     fn chosen() -> Self {
+        if polar_sandbox() {
+            return Self::new("http://localhost:9087");
+        }
         let named = std::env::var(SERVER_VAR).ok();
         Self::new(named.as_deref().unwrap_or(SERVER))
     }
@@ -514,7 +529,7 @@ impl Server {
             .ok_or(UNEXPECTED)?;
         // It is about to be opened, so it must be a web page.
         let page = &grant.verification_uri_complete;
-        match page.starts_with("https://") || (is_here(&self.origin) && is_here(page)) {
+        match device_page_allowed(&self.origin, page, polar_sandbox()) {
             true => Ok(grant),
             false => Err(UNEXPECTED),
         }
@@ -636,6 +651,21 @@ mod tests {
     use super::*;
 
     const SOON: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn sandbox_sign_in_stays_on_its_local_device_page() {
+        let api = "http://localhost:9087";
+        let page = "http://localhost:4621/device?user_code=code";
+        assert!(device_page_allowed(api, page, true));
+        assert!(!device_page_allowed(SERVER, page, true));
+        for bad in [
+            "https://emotionstudio.dev/device?user_code=code",
+            "http://localhost:4321/device?user_code=code",
+            "http://localhost:4621@other.example/device?user_code=code",
+        ] {
+            assert!(!device_page_allowed(api, bad, true));
+        }
+    }
 
     fn later() -> Instant {
         Instant::now() + Duration::from_secs(60)

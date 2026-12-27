@@ -246,6 +246,23 @@ Khi chỉ sửa logic, không cần mở app: `bacon` chạy lại clippy mỗi 
 | `⌘A` `⌘D` | Chọn hết, nhân bản |
 | `⌘Z` và `⇧⌘Z` | Hoàn tác và làm lại |
 
+## Thử thanh toán Polar trên macOS
+
+Đặt repo `emotion-studio-service` cạnh repo desktop hoặc đặt `EMOTION_STUDIO_SERVICE_DIR` trỏ đến repo đó. Cài phụ thuộc bằng `pnpm install --frozen-lockfile` trong repo service. Cần phiên Polar CLI đăng nhập Sandbox và token Sandbox của Worker theo hướng dẫn trong `docs/architecture.md` của service.
+
+Trong repo desktop, chạy một trong hai lệnh sau.
+
+```sh
+cargo xtask dev-sandbox         # Mở app, API, CMS, trang đăng nhập và listener webhook
+cargo xtask dev-sandbox --check # Kiểm tra với D1 tạm, rồi thoát mà không mở app hoặc đặt đơn
+```
+
+1. Mở **Plans & credits** trong cửa sổ có nhãn **Polar Sandbox**. Đăng nhập bằng email thử bạn quản lý, nhập mã local `000000` rồi bấm **Approve** trên trình duyệt. Dùng email có tên miền thật để Polar chấp nhận.
+2. Chọn **Upgrade to Pro**. Chỉ dùng thẻ thử trên Polar Sandbox. Quay lại app và bấm **Refresh** khi cần. Khi Pro đã hoạt động, dùng **Buy credits** để thử nạp thêm.
+3. Đối chiếu đơn và số dư ở [CMS local](http://localhost:5473/apps/emotion-studio/billing). Thoát app hoặc nhấn `Ctrl+C` để dừng các dịch vụ. Phiên đăng nhập và D1 được giữ riêng tại `~/Library/Application Support/Emotion Studio Polar Sandbox/` cho lần chạy tiếp theo.
+
+Chế độ này chạy bản debug trực tiếp, không có hot reload. Dùng `cargo xtask dev` để phát triển như thường lệ. Nếu cấu hình Sandbox thiếu hoặc cổng đang bận, lệnh sẽ dừng.
+
 ## Giới hạn cache Rust trên máy
 
 Khi phát triển, dùng `cargo xtask build -p emotion-studio`, `cargo xtask test` hoặc `cargo xtask check` để kiểm tra dung lượng trước và sau tác vụ. `cargo xtask dev` kiểm tra khi mở và thoát bình thường, không dọn giữa các lần vá nóng. `cargo xtask verify`, `cargo xtask lint`, `cargo xtask ci`, `cargo lint`, `cargo snap` và các tác vụ Bacon cũng dùng cơ chế này. Lệnh Cargo gốc như `cargo build` hoặc `cargo test` chỉ dùng cấu hình biên dịch tiết kiệm dung lượng. Chạy `cargo xtask cache optimize` sau các lệnh đó nếu cần.

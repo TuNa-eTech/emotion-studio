@@ -30,6 +30,8 @@ Tasks:
   setup             brew libraries for fframes, rune CLI at the pinned rev, dev tools
   setup-hot         Dioxus CLI 0.7.10, which turns `dev` into live hot-patching
   dev [args]        rune dev in crates/app: patch or restart the app on save
+  dev-sandbox       run Polar Sandbox, a private local backend and a separate editor
+                    --check verifies the sandbox without starting the editor
   lint              fmt --check, clippy -D warnings, rune pins check, cargo deny
   ci                lint, then every test (what CI runs on macOS)
   bundle            dist build + rune bundle -> dist/*.dmg, dist/*.zip
@@ -75,8 +77,8 @@ fn run() -> Result<()> {
     match task {
         Some("verify") if rest.iter().any(|a| a == "--plan") => execute(),
         Some(
-            "build" | "test" | "check" | "clippy" | "nextest" | "run" | "dev" | "lint" | "ci"
-            | "verify",
+            "build" | "test" | "check" | "clippy" | "nextest" | "run" | "dev" | "dev-sandbox"
+            | "lint" | "ci" | "verify",
         ) => cache::managed(task == Some("build"), &rest, execute),
         _ => execute(),
     }
@@ -106,6 +108,7 @@ fn dispatch(task: Option<&str>, rest: &[String]) -> Result<()> {
             let _dir = sh.push_dir("crates/app");
             cmd!(sh, "rune dev {rest...}").run()?;
         }
+        Some("dev-sandbox") => sandbox(&sh, rest)?,
         Some("lint") => lint(&sh)?,
         Some("ci") => {
             lint(&sh)?;
@@ -200,6 +203,42 @@ fn toolchain_channel(toml: &str) -> Option<&str> {
     })
 }
 
+/// Run the local billing stack and its isolated desktop session together.
+fn sandbox(sh: &Shell, args: &[String]) -> Result<()> {
+    match args {
+        [arg] if matches!(arg.as_str(), "--help" | "-h") => {
+            println!(
+                "cargo xtask dev-sandbox [--check]\nUses the adjacent emotion-studio-service checkout or EMOTION_STUDIO_SERVICE_DIR.\n--check starts and verifies the isolated local stack, then shuts it down without an editor or purchase."
+            );
+            return Ok(());
+        }
+        [] => {}
+        [arg] if arg == "--check" => {}
+        _ => bail!("usage: cargo xtask dev-sandbox [--check]"),
+    }
+    require("pnpm", "corepack enable")?;
+    let workspace = workspace_root();
+    let service = env::var_os("EMOTION_STUDIO_SERVICE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| workspace.with_file_name("emotion-studio-service"));
+    if !service.join("scripts/dev-sandbox.ts").is_file() {
+        bail!(
+            "Missing scripts/dev-sandbox.ts in {}. Update emotion-studio-service or set EMOTION_STUDIO_SERVICE_DIR to that checkout.",
+            service.display()
+        );
+    }
+    let _dir = sh.push_dir(&service);
+    let app = workspace.join("crates/app");
+    // A single supervisor owns the local servers, listener and editor lifetime.
+    // Never fall back to the ordinary 'dev' command if preparation fails.
+    if args.is_empty() {
+        cmd!(sh, "pnpm exec node scripts/dev-sandbox.ts --desktop {app}").run()?;
+    } else {
+        cmd!(sh, "pnpm exec node scripts/dev-sandbox.ts --check").run()?;
+    }
+    Ok(())
+}
+
 /// Fails with an install hint when `program` is not on PATH.
 fn require(program: &str, install: &str) -> Result<()> {
     let found = env::var_os("PATH")
@@ -220,6 +259,14 @@ fn workspace_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_never_forwards_arbitrary_options() {
+        let sh = Shell::new().unwrap();
+        for arg in ["--mode", "--production", "--check --desktop", "--port"] {
+            assert!(sandbox(&sh, &[arg.into()]).is_err());
+        }
+    }
 
     #[test]
     fn reads_the_toolchain_channel() {

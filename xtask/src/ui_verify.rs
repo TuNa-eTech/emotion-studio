@@ -18,6 +18,7 @@ const CASES: &[(&str, &[&str])] = &[
     ("settings", &["settings"]),
     ("billing-signed-out", &["plans-credits"]),
     ("billing-free", &["plans-credits"]),
+    ("billing-sandbox", &["plans-credits"]),
     (
         "billing-keyboard",
         &["key:cmd+k", "type:credits", "key:Enter"],
@@ -1078,6 +1079,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             | "chat-retry"
             | "billing-signed-out"
             | "billing-free"
+            | "billing-sandbox"
             | "billing-keyboard"
             | "billing-custom"
             | "billing-invalid"
@@ -1117,6 +1119,7 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let snap = dir.join("actual.png");
     let diff = dir.join("diff.png");
     let mut command = Command::new(exe);
+    command.env_remove("EMOTION_STUDIO_POLAR_SANDBOX");
     // The real checkout remains blocked in headless mode. Exercise the controls with
     // the same authenticated, loopback-only snapshots as generation scenarios.
     match name {
@@ -1124,6 +1127,11 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             command
                 .env_remove("EMOTION_STUDIO_AI_FIXTURE")
                 .env_remove("EMOTION_STUDIO_API");
+        }
+        "billing-sandbox" => {
+            command
+                .env("EMOTION_STUDIO_POLAR_SANDBOX", "1")
+                .env("EMOTION_STUDIO_AI_FIXTURE", "billing_free");
         }
         "billing-free" | "billing-keyboard" => {
             command.env("EMOTION_STUDIO_AI_FIXTURE", "billing_free");
@@ -1314,7 +1322,16 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             }
             ensure!(gone("wallet-checkout") && gone("top-up-usd") && gone("wallet-history"));
         }
-        "billing-free" | "billing-keyboard" => {
+        "billing-free" | "billing-keyboard" | "billing-sandbox" => {
+            let sandbox = nodes.iter().any(|n| {
+                n["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("Polar Sandbox"))
+            });
+            ensure!(
+                sandbox == (name == "billing-sandbox"),
+                "Incorrect billing environment indicator"
+            );
             rect("settings-Billing")?;
             rect("wallet-checkout")?;
             ensure!(

@@ -198,10 +198,15 @@ pub fn storage(session: &Session) -> Answer<PathBuf> {
         .join(&session.scope))
 }
 pub(super) fn browser(url: String) -> Answer<String> {
+    validate_browser(url, super::polar_sandbox())
+}
+
+fn validate_browser(url: String, sandbox: bool) -> Answer<String> {
     let uri = url.parse::<ureq::http::Uri>().map_err(|_| UNEXPECTED)?;
     let host = uri.host().unwrap_or_default();
     if uri.scheme_str() != Some("https")
         || !(host == "polar.sh" || host.ends_with(".polar.sh"))
+        || (sandbox && !(host == "sandbox.polar.sh" || host.ends_with(".sandbox.polar.sh")))
         || uri.authority().is_none_or(|a| a.as_str() != host)
         || url.contains(['\\', '\r', '\n'])
     {
@@ -603,6 +608,22 @@ impl Studio {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_browser_rejects_production_checkout_and_portal() {
+        for host in ["sandbox.polar.sh", "checkout.sandbox.polar.sh"] {
+            assert!(validate_browser(format!("https://{host}/test"), true).is_ok());
+        }
+        for host in [
+            "polar.sh",
+            "checkout.polar.sh",
+            "sandbox.polar.sh@polar.sh",
+            "notsandbox.polar.sh",
+        ] {
+            assert!(validate_browser(format!("https://{host}/test"), true).is_err());
+        }
+        assert!(validate_browser("https://polar.sh/test".into(), false).is_ok());
+    }
 
     fn offer() -> Offers {
         serde_json::from_value(json!({
