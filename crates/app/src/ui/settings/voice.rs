@@ -120,7 +120,7 @@ pub(super) fn connection(s: &Studio, k: &Kit) -> El {
         );
     }
     #[cfg(target_os = "macos")]
-    if !saved {
+    if !saved && !crate::account::polar_sandbox() {
         head = head.child(
             btn("move-key", "Move from Keychain…", k, |s, _| {
                 s.settings.confirm = Some(Confirm::MoveKey)

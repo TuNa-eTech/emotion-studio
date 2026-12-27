@@ -43,6 +43,9 @@ impl Section {
     pub fn description(self) -> &'static str {
         match self {
             General => "Personalize the workspace on this Mac.",
+            Billing if crate::account::polar_sandbox() => {
+                "Polar Sandbox is active. Use a test card only."
+            }
             Billing => "Manage your plan and the credits you use for Emotion AI.",
             Editing => "Adjust the preview and timeline across projects.",
             Export => "Choose starting values for your next export.",
