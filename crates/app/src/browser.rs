@@ -1,5 +1,5 @@
 //! Sorting and selection never change the document.
-use crate::catalog::{GROUPS, PRESETS, Variant};
+use crate::catalog::{GROUPS, PRESETS, Variant, presets};
 use crate::media::Filter;
 use crate::studio::Studio;
 use emotion_library::{Library as Workspace, LibraryIndex};
@@ -170,8 +170,7 @@ impl Browser {
         let q = self.query();
         let term = q.search.text.trim().to_lowercase();
         if self.source == Catalog {
-            let mut presets: Vec<_> = PRESETS
-                .iter()
+            let mut presets: Vec<_> = presets()
                 .filter(|item| {
                     (q.group == 0 || item.group == GROUPS[q.group])
                         && format!("{} {} {}", item.title, item.tags, item.group)

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ai-core", "crates/ai-runtime", "crates/project", "crates/library", "crates/render", "crates/agent", "crates/app", "xtask"]
+members = ["crates/ai-core", "crates/ai-runtime", "crates/project", "crates/library", "crates/scenes", "crates/render", "crates/engine", "crates/agent", "crates/app", "xtask"]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +13,7 @@ emotion-ai-runtime = { path = "crates/ai-runtime" }
 emotion-agent = { path = "crates/agent" }
 emotion-project = { path = "crates/project" }
 emotion-library = { path = "crates/library" }
+emotion-scenes = { path = "crates/scenes" }
 emotion-render = { path = "crates/render" }
 
 fframes = { version = "=1.5.1-rc.2", features = ["compile-time-svgtree"] }
@@ -68,6 +69,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # Tests: snapshots of documents and UI trees, and generated inputs for edit invariants.
 insta = { version = "1", features = ["json"] }
 proptest = "1"
+
+# Folders that go away again: for tests, exports and what a scene writes.
 tempfile = "3"
 
 [workspace.lints.rust]

@@ -11,15 +11,26 @@ const CORE: &str = "emotion-ai-core";
 const RUNTIME: &str = "emotion-ai-runtime";
 const AGENT: &str = "emotion-agent";
 const LIB: &str = "emotion-library";
-const PORTABLE: &[&str] = &[CORE, RUNTIME, AGENT, PROJECT, LIB, "xtask"];
+const SCENES: &str = "emotion-scenes";
+const ENGINE: &str = "emotion-engine";
+const PORTABLE: &[&str] = &[CORE, RUNTIME, AGENT, PROJECT, LIB, SCENES, "xtask"];
+/// Tests that compile scenes. They need the folder that `cargo xtask engine` makes.
+const SCENE_TESTS: [&str; 2] = [
+    "test --locked -p emotion-render --test scenes -- --ignored",
+    "test --locked -p emotion-studio with_the_engine -- --ignored",
+];
 
 // Allowed direct workspace dependencies, including dev/build dependencies.
 fn allowed(name: &str) -> Result<&'static [&'static str]> {
     Ok(match name {
-        APP => &[AGENT, CORE, RUNTIME, LIB, PROJECT, RENDER],
-        RENDER | LIB => &[PROJECT],
+        APP => &[AGENT, CORE, RUNTIME, LIB, PROJECT, RENDER, SCENES],
+        // The library is only for its tests.
+        RENDER => &[PROJECT, SCENES, LIB],
+        LIB | SCENES => &[PROJECT],
+        ENGINE => &[PROJECT, SCENES, RENDER],
+        "xtask" => &[PROJECT, SCENES],
         RUNTIME => &[CORE],
-        AGENT | CORE | PROJECT | "xtask" => &[],
+        AGENT | CORE | PROJECT => &[],
         _ => bail!("Classify new workspace member {name} in xtask/src/verify.rs"),
     })
 }
@@ -86,6 +97,7 @@ struct Impact {
     risk: u8,
     packages: BTreeSet<&'static str>,
     ui: bool,
+    scenes: bool,
     full: bool,
 }
 
@@ -94,6 +106,7 @@ impl Impact {
         let (risk, packages): (u8, &[&'static str]) =
             if path.starts_with("crates/library/project-template/") {
                 self.ui = true;
+                self.scenes = true;
                 (4, &[LIB, AGENT, APP])
             } else if path.starts_with("docs/") || (!path.contains('/') && path.ends_with(".md")) {
                 (0, &[])
@@ -105,14 +118,20 @@ impl Impact {
                 (4, &[CORE, RUNTIME, AGENT, APP])
             } else if path.starts_with("crates/project/") {
                 self.ui = true;
+                self.scenes = true;
                 (4, &[PROJECT, LIB, RENDER, APP])
+            } else if path.starts_with("crates/scenes/") || path.starts_with("crates/engine/") {
+                self.scenes = true;
+                (4, &[SCENES, ENGINE, RENDER, APP])
             } else if path.starts_with("crates/render/") {
-                (3, &[RENDER, APP])
+                self.scenes = true;
+                (3, &[RENDER, ENGINE, APP])
             } else if path.starts_with("crates/library/") {
                 self.ui = true;
                 (3, &[LIB, APP])
             } else if path.starts_with("crates/app/") {
                 self.ui = true;
+                self.scenes |= path.contains("scenes") || path.ends_with("catalog.rs");
                 let render = ["timeline", "export", "preview", "audio", "playback"]
                     .iter()
                     .any(|s| path.contains(s));
@@ -170,7 +189,7 @@ fn plan(mode: &str, impact: &Impact) -> Vec<String> {
     let packages = match mode {
         "--portable" | "--quick" => PORTABLE.to_vec(),
         "--ai" => vec![CORE, RUNTIME, AGENT, APP],
-        "--render" => vec![PROJECT, RENDER],
+        "--render" => vec![PROJECT, RENDER, SCENES, ENGINE],
         "--ui" => vec![APP],
         _ => impact.packages.iter().copied().collect(),
     };
@@ -196,6 +215,10 @@ fn plan(mode: &str, impact: &Impact) -> Vec<String> {
         };
         checks.push(format!("test --locked {scope}{output}"));
     }
+    if full || mode == "--render" || (mode == "auto" && impact.scenes) {
+        checks.push("engine".into());
+        checks.extend(SCENE_TESTS.map(String::from));
+    }
     if full || mode == "--ui" || (mode == "auto" && impact.ui) {
         checks.push("ui".into());
     }
@@ -209,6 +232,7 @@ fn execute(check: &str) -> Result<()> {
             &["metadata", "--locked", "--no-deps", "--format-version", "1"],
         )?)?),
         "ui" => crate::ui_verify::run(),
+        "engine" => crate::engine::make(&std::env::current_dir()?),
         _ => {
             let status = Command::new("cargo")
                 .args(check.split_ascii_whitespace())
@@ -361,6 +385,20 @@ mod tests {
             assert_eq!(i.risk, 4);
             assert!(i.packages.contains(RUNTIME));
         }
+    }
+
+    #[test]
+    fn what_draws_scenes_is_checked_with_the_engine() {
+        for path in ["crates/engine/src/lib.rs", "crates/render/src/scene.rs"] {
+            let mut i = Impact::default();
+            i.add(path);
+            let checks = plan("auto", &i);
+            assert!(checks.iter().any(|check| check == "engine"), "{path}");
+            for test in SCENE_TESTS {
+                assert!(checks.iter().any(|check| check == test), "{path}");
+            }
+        }
+        assert!(!plan("--portable", &Impact::default()).contains(&"engine".into()));
     }
 
     #[test]

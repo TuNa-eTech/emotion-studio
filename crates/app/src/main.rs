@@ -54,6 +54,7 @@ mod request;
 mod review;
 mod review_actions;
 mod saver;
+mod scenes;
 mod services;
 mod settings;
 mod shelf;

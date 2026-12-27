@@ -158,7 +158,14 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
                     failed_projects.insert(id.clone());
                 }
                 tell(Done::Saved(saved.map_err(|e| e.to_string())));
-                undrawn.insert(id);
+                // The window compiles the scenes and asks for the thumbnail then. Compiling them
+                // here would hold up the next save.
+                let cache = library.files(&id).cache;
+                if project.scenes.is_empty()
+                    || emotion_scenes::ready(&project.scenes, &cache).is_some()
+                {
+                    undrawn.insert(id);
+                }
             }
             Some(Job::Thumbnail(id)) => {
                 undrawn.insert(id);

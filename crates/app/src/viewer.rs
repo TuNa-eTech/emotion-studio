@@ -18,11 +18,23 @@ pub struct Viewer {
     pub fps: u32,
     pub audio: bool,
     pub still: bool,
+    /// Ends when the scenes it shows are compiled.
+    building: Option<mpsc::Receiver<()>>,
+    /// It shows scenes and there is no engine to compile them.
+    pub needs_engine: bool,
 }
 struct Scene {
     project: Arc<Project>,
     files: Arc<Files>,
 }
+/// The sandbox requires an existing absolute assets directory even for a template without media.
+pub(crate) fn catalog_files(root: &std::path::Path) -> std::io::Result<Files> {
+    let cache = root.join(".catalog");
+    let assets = cache.join("assets");
+    std::fs::create_dir_all(&assets)?;
+    Ok(Files { assets, cache })
+}
+
 impl Studio {
     fn scene(&self, id: &str, source: MediaSource) -> Option<Scene> {
         let p = self.history.project();
@@ -30,7 +42,8 @@ impl Studio {
         if source == MediaSource::Catalog {
             return Some(Scene {
                 project: b.variant(id)?.preview(p.size, p.fps).into(),
-                files: Arc::default(),
+                // Every project shares the compiled scenes of the catalog.
+                files: Arc::new(catalog_files(self.projects.library().root()).ok()?),
             });
         }
         let (files, fps) = if source == MediaSource::Library {
@@ -95,6 +108,19 @@ impl Studio {
         if let Some(w) = self.media.posters.waker.get() {
             surface.set_waker(w.clone());
         }
+        let has_scenes = !doc.scenes.is_empty();
+        let needs_engine = has_scenes && emotion_scenes::Engine::find().is_none();
+        let building = (has_scenes && !needs_engine).then(|| {
+            let (done, building) = mpsc::channel();
+            let (scenes, cache) = (doc.scenes.clone(), scene.files.cache.clone());
+            std::thread::spawn(move || {
+                if let Err(error) = emotion_scenes::build(&scenes, &cache) {
+                    tracing::warn!(%error, "a template does not compile");
+                }
+                let _ = done.send(());
+            });
+            building
+        });
         let picture = surface.clone();
         let mut serial = 0;
         let engine = PreviewEngine::spawn(
@@ -119,7 +145,22 @@ impl Studio {
             fps: doc.fps,
             audio,
             still,
+            building,
+            needs_engine,
         });
+    }
+    pub fn poll_viewer(&mut self) {
+        let Some(viewer) = &mut self.media.viewer else {
+            return;
+        };
+        if viewer
+            .building
+            .as_ref()
+            .is_some_and(|b| b.try_recv().is_ok())
+        {
+            viewer.building = None;
+            viewer.engine.reload();
+        }
     }
     pub fn next_viewer(&mut self, step: isize) {
         let Some(v) = &self.media.viewer else { return };
@@ -189,6 +230,14 @@ impl Studio {
             return;
         }
         if self.media.posters.cache.contains_key(&key) {
+            return;
+        }
+        if source == MediaSource::Catalog
+            && emotion_scenes::Engine::find().is_none()
+            && let Some(poster) = self.media.browser.variant(id).and_then(|v| v.poster())
+            && let Some(pixels) = decode(poster)
+        {
+            self.media.posters.keep(key, pixels);
             return;
         }
         if let Some(scene) = self.scene(id, source) {
@@ -263,6 +312,12 @@ impl Posters {
         }
         changed
     }
+}
+fn decode(png: &[u8]) -> Option<Pixels> {
+    // Posters have no holes, so premultiplied colors are the plain ones.
+    let picture = tiny_skia::Pixmap::decode_png(png).ok()?;
+    let (width, height) = (picture.width(), picture.height());
+    Some(Pixels::from_rgba(width, height, picture.take()))
 }
 fn draw(scene: Scene) -> Option<Pixels> {
     let p = &scene.project;

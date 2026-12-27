@@ -116,7 +116,12 @@ impl Project {
         for track in before.tracks.iter().filter(|t| t.locked) {
             let gone = !self.tracks.iter().any(|t| t.id == track.id);
             let clips = |p: &Self| p.on_track(&track.id).cloned().collect::<Vec<_>>();
-            if gone || (locked(self, &track.id) && clips(self) != clips(before)) {
+            let code_changed = before.on_track(&track.id).any(|clip| {
+                clip.content
+                    .scene()
+                    .is_some_and(|(name, _)| before.scenes.get(name) != self.scenes.get(name))
+            });
+            if gone || (locked(self, &track.id) && (clips(self) != clips(before) || code_changed)) {
                 wrong.push(ReviewError::Locked(track.id.clone()));
             }
         }
@@ -280,6 +285,13 @@ fn measures(content: &Content) -> (Vec<f32>, Vec<f32>) {
             ..
         }
         | Content::Video {
+            x,
+            y,
+            width,
+            height,
+            ..
+        }
+        | Content::Scene {
             x,
             y,
             width,

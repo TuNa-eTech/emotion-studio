@@ -20,6 +20,7 @@ fn glyph(kind: Kind) -> &'static Icon {
         Kind::Image => &icons::MEDIA,
         Kind::Video => &icons::DEMO,
         Kind::Audio => &icons::MUSIC,
+        Kind::Scene => &icons::CODE,
     }
 }
 

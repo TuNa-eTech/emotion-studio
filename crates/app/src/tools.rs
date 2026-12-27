@@ -31,7 +31,7 @@ studio skill social-post     reads how to make a cover and write a post
 studio skill fframes-video   reads the bundled fframes guide
 studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
 studio annotation ID   shows the path of a marked frame from chat\n\
-studio check           checks project.json and lists all that is wrong with it
+studio check           checks project.json, compiles src/scenes and lists all that is wrong
 studio cover           draws the cover as a PNG file and prints its path
 studio still FRAME...  draws frames of the video as PNG files and prints their paths
 studio still FRAME... --around CLIP
@@ -43,8 +43,12 @@ const STILLS: usize = 12;
 const SCALE: f64 = 0.5;
 /// The name of a picture of the cover, without its ending.
 pub const COVER: &str = "still-cover";
+/// The name of the answer about the code of scenes, without its ending.
+const CODE: &str = "scene-code";
 /// How long to wait for the app to draw a frame.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// How long to wait for it to compile scenes. The first time takes the longest.
+const COMPILES: Duration = Duration::from_secs(90);
 
 /// Puts this program where an agent finds it as `studio`, and returns that folder.
 ///
@@ -174,8 +178,9 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
             let project = load(folder)?;
             let (clips, frames) = (project.clips.len(), project.duration);
             let seconds = f64::from(frames) / f64::from(project.fps);
+            let code = check_code(&project, folder)?;
             Ok(format!(
-                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s){}",
+                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s){code}{}",
                 used(&project.post)
             ))
         }
@@ -341,31 +346,58 @@ fn draw_cover(project: &Project, files: &Arc<Files>, path: &Path) -> Result<(), 
     draw(&Arc::new(project.cover_scene()), files, frame, None, path)
 }
 
-fn draw_or_ask(path: &Path, draw: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
-    draw(path).or_else(|error| match ask_app(path) {
-        true => Ok(()),
-        false => Err(error),
-    })
+/// Compiles the scenes, here or in the app: the sandboxes of agents can keep this program from it.
+fn check_code(project: &Project, folder: &Path) -> Result<String, String> {
+    if project.scenes.is_empty() {
+        return Ok(String::new());
+    }
+    let wrong = |mistake: String| format!("The scenes do not compile:\n{mistake}");
+    let files = files(&folder.canonicalize().map_err(|e| e.to_string())?);
+    match emotion_scenes::build(&project.scenes, &files.cache) {
+        Ok(_) => return Ok("\nThe scenes compile.".into()),
+        Err(error @ emotion_scenes::Error::Code(_)) => return Err(wrong(error.to_string())),
+        Err(_) => {}
+    }
+    let answer = files.cache.join(format!("{CODE}.txt"));
+    match ask_app(&answer, COMPILES) {
+        // The app says so when it had no engine to try them.
+        Ok(()) => match std::fs::read_to_string(&answer) {
+            Ok(why) if !why.is_empty() => Ok(format!("\nThe scenes were not compiled. {why}")),
+            _ => Ok("\nThe scenes compile.".into()),
+        },
+        Err(Some(why)) => Err(wrong(why)),
+        Err(None) => Ok("\nThe scenes were not compiled, as Emotion Studio did not answer.".into()),
+    }
 }
 
-/// Has the app draw a still: the sandboxes of agents keep programs away from the GPU. Returns
-/// whether it did.
-fn ask_app(path: &Path) -> bool {
-    let wanted = path.with_extension("want");
-    // An older picture must not pass for the new one.
+fn draw_or_ask(path: &Path, draw: impl Fn(&Path) -> Result<(), String>) -> Result<(), String> {
+    draw(path).or_else(|error| ask_app(path, PATIENCE).map_err(|why| why.unwrap_or(error)))
+}
+
+/// Has the app make a file: the sandboxes of agents keep programs away from the GPU. An error has
+/// the reason, if the app told one.
+fn ask_app(path: &Path, patience: Duration) -> Result<(), Option<String>> {
+    let (wanted, why) = (path.with_extension("want"), path.with_extension("why"));
+    // An older answer must not pass for the new one.
     let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(&why);
     if std::fs::write(&wanted, "").is_err() {
-        return false;
+        return Err(None);
     }
-    let until = Instant::now() + PATIENCE;
+    let until = Instant::now() + patience;
     while wanted.exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(20));
     }
     let _ = std::fs::remove_file(&wanted);
-    path.exists()
+    if path.exists() {
+        return Ok(());
+    }
+    let told = std::fs::read_to_string(&why).ok();
+    let _ = std::fs::remove_file(&why);
+    Err(told)
 }
 
-/// Draws the stills [`ask_app`] asks for, in the app.
+/// Makes what [`ask_app`] asks for, in the app.
 pub fn draw_wanted(folder: &Path) {
     let Ok(cache) = std::fs::read_dir(folder.join(".cache")) else {
         return;
@@ -379,10 +411,23 @@ pub fn draw_wanted(folder: &Path) {
             let drawn = match parse_name(name) {
                 Some((frame, around)) => draw(&Arc::new(project), &files, frame, around, &path),
                 None if name == COVER => draw_cover(&project, &files, &path),
+                None if name == CODE => {
+                    let missing = emotion_scenes::Error::NoEngine;
+                    let answer = match emotion_scenes::build(&project.scenes, &files.cache) {
+                        Ok(_) => Ok(String::new()),
+                        Err(emotion_scenes::Error::NoEngine) => Ok(missing.to_string()),
+                        Err(error) => Err(error.to_string()),
+                    };
+                    answer.and_then(|answer| {
+                        std::fs::write(wanted.with_extension("txt"), answer)
+                            .map_err(|e| e.to_string())
+                    })
+                }
                 None => Ok(()),
             };
             if let Err(error) = drawn {
                 tracing::warn!(%error, name, "no still for the agent");
+                let _ = std::fs::write(wanted.with_extension("why"), error);
             }
         }
         let _ = std::fs::remove_file(wanted);
@@ -510,11 +555,11 @@ mod tests {
         assert_eq!(&std::fs::read(&png).unwrap()[1..4], b"PNG");
         // In a sandbox without a GPU the app draws.
         std::thread::scope(|scope| {
-            let asked = scope.spawn(|| ask_app(&png));
+            let asked = scope.spawn(|| ask_app(&png, PATIENCE));
             while !asked.is_finished() {
                 draw_wanted(&folder);
             }
-            assert!(asked.join().unwrap());
+            assert_eq!(asked.join().unwrap(), Ok(()));
         });
     }
 
@@ -555,11 +600,11 @@ mod tests {
         for name in ["still-30", "still-30-title"] {
             let png = folder.join(format!(".cache/{name}.png"));
             std::thread::scope(|scope| {
-                let asked = scope.spawn(|| ask_app(&png));
+                let asked = scope.spawn(|| ask_app(&png, PATIENCE));
                 while !asked.is_finished() {
                     draw_wanted(&folder);
                 }
-                assert!(asked.join().unwrap());
+                assert_eq!(asked.join().unwrap(), Ok(()));
             });
         }
 
@@ -569,5 +614,60 @@ mod tests {
             assert!(broken.contains("project.json is broken"), "{broken}");
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    #[ignore = "needs the engine"]
+    fn an_agent_hears_of_mistakes_with_the_engine() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let mut project = Project::demo();
+        let scene = "use emotion_engine::prelude::*;\n\npub fn draw<'a>(_: &Scene<'a>, _: \
+                     &FFramesContext<'a, '_>) -> Svgr<'a> {\n    svgr!(<g></g>)\n}\n";
+        project.scenes.insert("empty".into(), scene.into());
+        let id = library.create(&project).unwrap();
+        let folder = library.folder(&id);
+        let checked = command(&["check"], &folder).unwrap();
+        assert!(checked.contains("The scenes compile."), "{checked}");
+
+        let broken = scene.replace("svgr!(<g></g>)", "nothing");
+        std::fs::write(folder.join("src/scenes/empty.rs"), broken).unwrap();
+        let mistake = command(&["check"], &folder).unwrap_err();
+        assert!(mistake.contains("src/scenes/empty.rs"), "{mistake}");
+        assert!(mistake.contains("nothing"), "{mistake}");
+        // The same through the app, as in a sandbox that keeps rustc from running.
+        let answer = folder.join(format!(".cache/{CODE}.txt"));
+        std::thread::scope(|scope| {
+            let asked = scope.spawn(|| ask_app(&answer, COMPILES));
+            while !asked.is_finished() {
+                draw_wanted(&folder);
+            }
+            let told = asked.join().unwrap().unwrap_err().unwrap();
+            assert!(mistake.ends_with(&told), "{told}");
+        });
+    }
+
+    #[test]
+    #[ignore = "needs the engine"]
+    fn the_scene_agents_learn_from_compiles_with_the_engine() {
+        let format = emotion_library::skills::PROJECT_FORMAT;
+        let example = |language: &str, from: usize| {
+            let start = format!("```{language}\n");
+            let start = from + format[from..].find(&start).unwrap() + start.len();
+            &format[start..start + format[start..].find("```").unwrap()]
+        };
+        let about = format.find("## Scenes").unwrap();
+        let mut project = Project::demo();
+        let code = example("rust", about);
+        project.scenes.insert("bars".into(), code.into());
+        let clip = &mut project.clips[0];
+        clip.content = serde_json::from_str(example("json", about)).unwrap();
+        clip.fade = [0; 2];
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let folder = library.folder(&library.create(&project).unwrap());
+        let png = command(&["still", "60"], &folder).unwrap();
+        assert!(Path::new(&png).is_file());
+        assert_eq!(crate::scenes::ranges(code), [("count".into(), [3.0, 40.0])]);
     }
 }

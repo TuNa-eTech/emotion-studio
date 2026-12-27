@@ -1,0 +1,13 @@
+# What a user's project looks like. `svgr!` reads this file to find the name of fframes, so it is
+# needed even when rustc runs without Cargo.
+[package]
+name = "film"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+fframes = { version = "=1.5.1-rc.2", features = ["compile-time-svgtree"] }
+studio-engine = { path = "../engine" }
+
+[workspace]

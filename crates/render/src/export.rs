@@ -126,8 +126,11 @@ pub fn export_range(
         heard.contains(&c.id)
             || (c.content.is_drawn() && project.tracks.iter().any(|t| t.id == c.track && !t.hidden))
     });
-    let used: std::collections::HashSet<_> =
-        cut.clips.iter().filter_map(|c| c.content.asset()).collect();
+    let used: std::collections::HashSet<_> = cut
+        .clips
+        .iter()
+        .flat_map(|c| c.content.used_assets())
+        .collect();
     cut.assets.retain(|a| used.contains(a.id.as_str()));
     for asset in &cut.assets {
         if !files.asset(asset).is_file() {
@@ -138,6 +141,7 @@ pub fn export_range(
     let mut sources = Sources::new(files);
     sources.load_pictures(&project)?;
     sources.load_sounds(&project);
+    let scenes = sources.load_scenes(&project, how.scale)?;
     let media = sources.provider(&project);
     let format = Output {
         fps: project.fps,
@@ -149,7 +153,7 @@ pub fn export_range(
         part: None,
     };
     with_composition!(
-        project.clone(), &media, how.scale,
+        project.clone(), &media, scenes.clone(), how.scale,
         video => write(&video, &media, format, output, progress)
     )
 }

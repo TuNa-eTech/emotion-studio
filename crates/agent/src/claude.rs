@@ -36,6 +36,9 @@ pub fn start(turn: &Turn) -> Start {
     list.push(format!("Read,Edit,Write,Glob,Grep,Bash,{ASK}"));
     list.push("--allowedTools".into());
     list.push(format!("Edit(/{})", turn.document.display()));
+    // The code of scenes. The app compiles and runs it in a sandbox of its own.
+    let scenes = turn.folder.join("src/scenes");
+    list.push(format!("Edit(/{}/**)", scenes.display()));
     list.push(format!("Bash({}:*)", turn.command.0));
     list.extend(["--append-system-prompt".into(), turn.rules.clone()]);
     let chosen = [

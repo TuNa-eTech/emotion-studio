@@ -1,5 +1,5 @@
 //! Native templates. A thumbnail, a preview and the final insertion all use the same clips.
-use emotion_project::{Clip, Content, Edit, Project, Size, Track};
+use emotion_project::{Clip, Content, Edit, Project, Prop, Props, Scenes, Size, Track};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CatalogPreset {
@@ -8,8 +8,15 @@ pub struct CatalogPreset {
     pub group: &'static str,
     pub tags: &'static str,
 }
-pub const GROUPS: [&str; 5] = ["All", "Titles", "Lower Thirds", "Backgrounds", "Overlays"];
-pub const PRESETS: [CatalogPreset; 8] = [
+pub const GROUPS: [&str; 6] = [
+    "All",
+    "Titles",
+    "Lower Thirds",
+    "Backgrounds",
+    "Overlays",
+    "Motion",
+];
+pub const PRESETS: [CatalogPreset; 11] = [
     preset("clean", "Clean Title", 1, "heading fade intro"),
     preset("slide", "Slide Title", 1, "heading motion intro"),
     preset("speaker", "Speaker Name", 2, "interview name role"),
@@ -18,7 +25,78 @@ pub const PRESETS: [CatalogPreset; 8] = [
     preset("shapes", "Moving Shapes", 3, "geometric circles"),
     preset("corner", "Corner Badge", 4, "new badge tag"),
     preset("highlight", "Highlight Bar", 4, "key point caption"),
+    preset("plasma", "Plasma", 3, "scene rust shader motion colors"),
+    preset("burst", "Radial Burst", 5, "scene rust ring bars audio"),
+    preset(
+        "count_up",
+        "Count Up",
+        5,
+        "scene rust number statistic ring",
+    ),
 ];
+/// Scenes written in Rust, by the id of their preset. A project gets a copy to change.
+const CODE: [(&str, &str); 3] = [
+    ("plasma", include_str!("../scenes/plasma.rs")),
+    ("burst", include_str!("../scenes/burst.rs")),
+    ("count_up", include_str!("../scenes/count_up.rs")),
+];
+fn code(scene: &str) -> Option<&'static str> {
+    CODE.iter()
+        .find(|(name, _)| *name == scene)
+        .map(|(_, code)| *code)
+}
+
+/// The presets this app can show: scenes need an engine that compiles them, there or to download.
+pub fn presets() -> impl Iterator<Item = &'static CatalogPreset> {
+    let engine = crate::models::engine::is_available();
+    PRESETS.iter().filter(move |p| engine || !p.is_scene())
+}
+
+impl CatalogPreset {
+    pub fn is_scene(&self) -> bool {
+        code(self.id).is_some()
+    }
+}
+
+/// Edits that give a project the code its new `clips` show. Where the project has other code
+/// under that name, the clips get a new one.
+pub fn bring_code(p: &Project, clips: &mut [Clip]) -> Vec<Edit> {
+    let mut edits = Vec::new();
+    for clip in clips {
+        let Content::Scene { scene, .. } = &mut clip.content else {
+            continue;
+        };
+        let Some(source) = code(scene) else { continue };
+        let names = (1..).map(|n| match n {
+            1 => scene.clone(),
+            n => format!("{scene}_{n}"),
+        });
+        let name = names
+            .into_iter()
+            .find(|name| p.scenes.get(name).is_none_or(|own| **own == *source))
+            .expect("there is always another number");
+        if !p.scenes.contains_key(&name) {
+            edits.push(Edit::SetScene {
+                name: name.clone(),
+                source: Some(source.into()),
+            });
+        }
+        *scene = name;
+    }
+    edits
+}
+
+/// For an agent: the code that `clips` show and the project does not have.
+pub fn missing_code(p: &Project, clips: &[Clip]) -> String {
+    let scenes = clips.iter().filter_map(|clip| clip.content.scene());
+    let missing = scenes.filter_map(|(name, _)| {
+        let source = code(name).filter(|_| !p.scenes.contains_key(name))?;
+        Some(format!(
+            "\nWrite this to src/scenes/{name}.rs first:\n```rust\n{source}```"
+        ))
+    });
+    missing.collect()
+}
 const fn preset(
     id: &'static str,
     title: &'static str,
@@ -52,6 +130,19 @@ impl Variant {
             self.preset.title,
             if self.warm { "Coral" } else { "Mint" }
         )
+    }
+    /// The picture of a scene for as long as there is no engine to draw it.
+    pub fn poster(self) -> Option<&'static [u8]> {
+        macro_rules! posters {
+            ($($id:literal)*) => {
+                match (self.preset.id, self.warm) {
+                    $(($id, false) => Some(include_bytes!(concat!("../assets/scenes/", $id, "-cool.png"))),
+                    ($id, true) => Some(include_bytes!(concat!("../assets/scenes/", $id, "-warm.png"))),)*
+                    _ => None,
+                }
+            };
+        }
+        posters!("plasma" "burst" "count_up")
     }
     pub fn background(self) -> bool {
         self.preset.group == GROUPS[3]
@@ -106,6 +197,25 @@ impl Variant {
             fill: c.into(),
             text: t.into(),
         };
+        let scene = |rect: [f32; 4], props: &[(&str, f64)]| {
+            let numbers = props
+                .iter()
+                .map(|(name, value)| ((*name).to_owned(), Prop::Number(*value)));
+            let color = if self.background() { secondary } else { accent };
+            let mut props: Props = numbers.collect();
+            props.insert("color".into(), color.into());
+            Content::Scene {
+                scene: self.preset.id.into(),
+                x: rect[0],
+                y: rect[1],
+                width: rect[2],
+                height: rect[3],
+                source_duration: None,
+                from: 0,
+                props,
+            }
+        };
+        let middle = [x - 400. * u, y - 400. * u, 800. * u, 800. * u];
         let white = "#ffffff";
         match self.preset.id {
             "clean" => {
@@ -234,6 +344,18 @@ impl Variant {
                     0.,
                 );
             }
+            "plasma" => {
+                let all = scene([0., 0., w, h], &[("speed", 1.), ("zoom", 5.)]);
+                layer("Scene", all, 0., 0.);
+            }
+            "burst" => {
+                let bars = scene(middle, &[("count", 90.), ("speed", 4.)]);
+                layer("Scene", bars, 0., 0.);
+            }
+            "count_up" => {
+                let number = scene(middle, &[("to", 100.), ("seconds", 2.)]);
+                layer("Scene", number, 0., 0.);
+            }
             _ => unreachable!(),
         }
         result
@@ -252,19 +374,25 @@ impl Variant {
             size,
             fps,
             duration: self.duration(fps),
+            scenes: self.code(),
             clips,
             tracks,
             background: "#182334".into(),
             ..Project::new(self.name())
         }
     }
+    fn code(self) -> Scenes {
+        let own = code(self.preset.id).map(|code| (self.preset.id.into(), code.into()));
+        own.into_iter().collect()
+    }
     pub fn insert(self, p: &Project, start: u32) -> (Vec<Edit>, Vec<String>) {
-        let mut edits = Vec::new();
+        let mut clips = self.clips(p.size, p.fps);
+        let mut edits = bring_code(p, &mut clips);
         let mut selected = Vec::new();
         let mut tracks = p.free_ids("track");
         let mut ids = p.free_ids("clip");
         let base = if self.background() { 0 } else { p.tracks.len() };
-        for (i, mut clip) in self.clips(p.size, p.fps).into_iter().enumerate() {
+        for (i, mut clip) in clips.into_iter().enumerate() {
             clip.id = ids.next().unwrap();
             clip.track = tracks.next().unwrap();
             clip.start = start;
@@ -315,6 +443,57 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn a_scene_brings_its_code_once_and_spares_code_with_its_name() {
+        let preset = PRESETS.into_iter().find(CatalogPreset::is_scene).unwrap();
+        let variant = Variant {
+            preset,
+            warm: false,
+        };
+        let mut p = Project::demo();
+        let shown = |p: &Project, clip: &str| {
+            let (scene, _) = p.clip(clip).unwrap().content.scene().unwrap();
+            scene.to_owned()
+        };
+        let insert = |p: &mut Project| {
+            let (edits, clips) = variant.insert(p, 0);
+            edits.into_iter().for_each(|edit| p.apply(edit).unwrap());
+            shown(p, &clips[0])
+        };
+        assert_eq!(insert(&mut p), "plasma");
+        assert_eq!(insert(&mut p), "plasma");
+        assert_eq!(p.scenes.len(), 1);
+
+        // The person changed the code. The next one from the catalog is as it was.
+        p.apply(Edit::SetScene {
+            name: "plasma".into(),
+            source: Some("// mine".into()),
+        })
+        .unwrap();
+        assert_eq!(insert(&mut p), "plasma_2");
+        assert_eq!(&*p.scenes["plasma"], "// mine");
+        assert_eq!(&*p.scenes["plasma_2"], code("plasma").unwrap());
+
+        let clips = variant.clips(p.size, p.fps);
+        assert!(missing_code(&Project::demo(), &clips).contains("pub fn draw"));
+        assert_eq!(missing_code(&p, &clips), "");
+    }
+
+    #[test]
+    fn every_number_of_a_scene_has_a_slider() {
+        for preset in PRESETS.into_iter().filter(CatalogPreset::is_scene) {
+            let variant = Variant { preset, warm: true };
+            let clip = variant.clips(Size::Landscape, 30).remove(0);
+            let ranges = crate::scenes::ranges(code(preset.id).unwrap());
+            for (name, value) in clip.content.scene().unwrap().1 {
+                if let Prop::Number(value) = value {
+                    let (_, [least, most]) = ranges.iter().find(|(n, _)| n == name).unwrap();
+                    assert!((least..=most).contains(&value), "{} {name}", preset.id);
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -322,12 +501,59 @@ mod playback_tests {
     use super::*;
     use emotion_project::{Asset, Files, Media};
     use emotion_render::{Export, FrameRender, Quality};
+    use std::path::Path;
     use std::sync::Arc;
 
     // One short reel per aspect ratio. Decode the exported MP4 through the same path as
     // imported footage and compare the middle of every variant against its source preview.
     #[test]
     fn catalog_matches_decoded_export() {
+        matches_decoded_export(|preset| !preset.is_scene());
+    }
+
+    #[test]
+    #[ignore = "needs the engine"]
+    fn scenes_match_their_decoded_export_with_the_engine() {
+        matches_decoded_export(CatalogPreset::is_scene);
+    }
+
+    /// They stand for a scene until it can be drawn, so they must not show an older one.
+    #[test]
+    #[ignore = "needs the engine"]
+    fn posters_are_of_the_scenes_with_the_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = Arc::new(crate::viewer::catalog_files(tmp.path()).unwrap());
+        assert!(files.assets.is_dir());
+        let new = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/posters");
+        std::fs::create_dir_all(&new).unwrap();
+        let mut unlike = Vec::new();
+        for preset in PRESETS.into_iter().filter(CatalogPreset::is_scene) {
+            for warm in [false, true] {
+                let v = Variant { preset, warm };
+                let monitor = Arc::new(v.preview(Size::Landscape, 30));
+                let name = format!("{}-{}.png", preset.id, if warm { "warm" } else { "cool" });
+                let file = new.join(&name);
+                emotion_render::still(monitor.clone(), &files, monitor.duration / 3, 0.15, &file)
+                    .unwrap();
+                let read = |png: &[u8]| tiny_skia::Pixmap::decode_png(png).unwrap();
+                let (now, kept) = (
+                    read(&std::fs::read(&file).unwrap()),
+                    read(v.poster().unwrap()),
+                );
+                let pairs = now.data().iter().zip(kept.data());
+                let sum: u64 = pairs.map(|(a, b)| u64::from(a.abs_diff(*b))).sum();
+                if now.data().len() != kept.data().len() || sum > 3 * now.data().len() as u64 {
+                    unlike.push(name);
+                }
+            }
+        }
+        assert!(
+            unlike.is_empty(),
+            "copy {unlike:?} from target/posters to crates/app/assets/scenes"
+        );
+    }
+
+    fn matches_decoded_export(wanted: fn(&CatalogPreset) -> bool) {
         let _encoder = crate::test_encoder();
         let tmp = tempfile::tempdir().unwrap();
         let files = Arc::new(Files {
@@ -344,7 +570,7 @@ mod playback_tests {
             };
             let mut start = 0;
             let mut expected = Vec::new();
-            for preset in PRESETS {
+            for preset in PRESETS.into_iter().filter(wanted) {
                 for warm in [false, true] {
                     let v = Variant { preset, warm };
                     let monitor = Arc::new(v.preview(size, reel.fps));

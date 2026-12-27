@@ -41,6 +41,8 @@ pub struct Projects {
     thumbnails: HashMap<String, Pixels>,
     /// The last thing that went wrong, until something works again.
     pub problem: Option<String>,
+    /// How many saves are on their way to the disk.
+    pub saving: usize,
 }
 
 impl Projects {
@@ -74,6 +76,7 @@ impl Projects {
             renaming: None,
             thumbnails: HashMap::new(),
             problem: None,
+            saving: 0,
         };
         projects.refresh();
         for entry in &projects.entries {
@@ -129,6 +132,7 @@ impl Projects {
     /// Saves the open project in the background. Its row moves to the top at once.
     pub fn save(&mut self, project: Arc<Project>) {
         self.saver.save(&self.open, project.clone());
+        self.saving += 1;
         if let Some(index) = self.entries.iter().position(|e| e.id == self.open) {
             let mut entry = self.entries.remove(index);
             entry.title = Some(project.title.clone());
@@ -148,6 +152,9 @@ impl Projects {
         let done: Vec<_> = self.saver.done().collect();
         let mut changed = false;
         for done in done {
+            if matches!(done, Done::Saved(_)) {
+                self.saving = self.saving.saturating_sub(1);
+            }
             match done {
                 Done::Saved(Ok(())) => changed |= self.problem.take().is_some(),
                 Done::Saved(Err(error)) => {

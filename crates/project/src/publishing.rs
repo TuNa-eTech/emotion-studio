@@ -178,7 +178,10 @@ impl Cover {
                     }
                 }
                 Content::Rect { .. } | Content::Glow { .. } | Content::Image { .. } => {}
-                Content::FrameCounter { .. } | Content::Video { .. } | Content::Audio { .. } => {
+                Content::FrameCounter { .. }
+                | Content::Video { .. }
+                | Content::Audio { .. }
+                | Content::Scene { .. } => {
                     return Err(DocumentError::CoverLayer(id.clone()));
                 }
             }

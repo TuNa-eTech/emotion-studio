@@ -339,7 +339,11 @@ impl Studio {
 
     pub fn stop_agent(&mut self) {
         if let Some(working) = &self.chat.working {
-            working.run.stop();
+            if working.watcher.finished() {
+                self.end_turn(Err(Failure::Stopped));
+            } else {
+                working.run.stop();
+            }
         }
         self.wait_for_agent();
     }
@@ -591,6 +595,15 @@ impl Studio {
             }
             return news | (queued && self.chat.is_working());
         };
+        // Keep the turn locked while its final code compiles. Never consume an
+        // intermediate watcher snapshot after the final read.
+        if working.watcher.finished() {
+            if self.scenes.working {
+                return news;
+            }
+            self.end_turn(Ok(()));
+            return true;
+        }
         let (events, seen): (Vec<_>, _) = (working.run.events().collect(), working.watcher.seen());
         news |= !events.is_empty() || seen.is_some();
         // The time it takes is on screen.
@@ -645,14 +658,32 @@ impl Studio {
     }
 
     fn end_turn(&mut self, how: Result<(), Failure>) {
-        let Some(working) = self.chat.working.take() else {
+        let Some(mut working) = self.chat.working.take() else {
             return;
         };
         self.chat.asking = None;
+        let last = working.watcher.finish();
+        self.chat.chats.now_mut().end_steps();
+        let wrong = if how == Err(Failure::SessionGone)
+            && self.chat.chats.now().session(working.agent).is_some()
+        {
+            None
+        } else {
+            last.and_then(|read| self.keep(read, &working.before))
+        };
+        let new_code = self.history.project().scenes != working.before.scenes;
+        if wrong.is_none()
+            && new_code
+            && how.is_ok()
+            && working.fixes < FIXES
+            && self.scenes.working
+        {
+            self.chat.working = Some(working);
+            return;
+        }
         let Working {
             agent,
             run,
-            watcher,
             before,
             prompt,
             asked,
@@ -661,9 +692,7 @@ impl Studio {
             ..
         } = working;
         drop(run);
-        let last = watcher.finish();
         let chat = self.chat.chats.now_mut();
-        chat.end_steps();
 
         if how == Err(Failure::SessionGone) && chat.session(agent).is_some() {
             // It starts over, with the conversation told again.
@@ -680,7 +709,6 @@ impl Studio {
             return self.work(agent, prompt, asked, before, fixes, since);
         }
 
-        let wrong = self.keep(last, &before);
         let chat = self.chat.chats.now_mut();
         if let (Some(wrong), Ok(())) = (&wrong, &how)
             && fixes < FIXES
@@ -694,10 +722,25 @@ impl Studio {
             return self.work(agent, prompt, asked, before, fixes + 1, since);
         }
 
+        if let Some(mistake) = self.scenes.error.clone().filter(|_| new_code)
+            && how.is_ok()
+            && fixes < FIXES
+        {
+            let chat = self.chat.chats.now_mut();
+            chat.items.push(Item::Note(Note::Fixing));
+            chat.is_up_to_date(agent);
+            let prompt = format!(
+                "The scenes do not compile, so the person sees the code from before. Fix them.\n\n\
+                 {mistake}"
+            );
+            return self.work(agent, prompt, asked, before, fixes + 1, since);
+        }
+
         let changed = **self.history.project() != *before;
         let place = Place::of(&before, self.history.project());
         if wrong.is_some() || changed {
             // In the app's own writing, and over a document that cannot be used.
+            self.scenes.saves(&self.history.project().scenes);
             self.projects.save(self.history.project().clone());
         } else {
             // It may have said that the project is locked.
@@ -791,6 +834,14 @@ impl Studio {
         if let Some(working) = &self.chat.working {
             working.run.finish();
             self.poll_chat();
+            if self
+                .chat
+                .working
+                .as_ref()
+                .is_some_and(|w| w.watcher.finished())
+            {
+                self.end_turn(Err(Failure::Stopped));
+            }
         }
     }
 
@@ -830,6 +881,7 @@ impl Studio {
         let clock = Instant::now();
         while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(5));
+            self.poll_scenes();
             self.poll_chat();
             self.poll_bridge();
             self.drive_generation(clock.elapsed().as_secs_f64(), |_| {});

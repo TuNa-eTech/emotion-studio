@@ -25,6 +25,7 @@ mod preview;
 mod references;
 pub mod reply;
 mod review;
+mod scenes;
 mod settings;
 mod sidebar;
 pub(crate) mod splash;

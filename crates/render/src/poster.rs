@@ -48,7 +48,7 @@ pub fn cover(project: &Project, files: &Arc<Files>, output: &Path) -> Result<(),
     let used: HashSet<_> = scene
         .clips
         .iter()
-        .filter_map(|c| c.content.asset())
+        .flat_map(|c| c.content.used_assets())
         .collect();
     scene.assets.retain(|a| used.contains(a.id.as_str()));
     if let Some(gone) = scene.assets.iter().find(|a| !files.asset(a).is_file()) {
@@ -87,6 +87,7 @@ pub fn still(
     output: &Path,
 ) -> Result<(), Error> {
     let mut sources = Sources::new(files);
+    let scenes = sources.load_scenes(&project, scale)?;
     let media = sources.load_pictures(&project)?.provider(&project);
     let options = RenderOptions {
         media: Some(&media),
@@ -97,7 +98,7 @@ pub fn still(
     let frame = frame.min(project.duration.saturating_sub(1)) as usize;
     let context = preview_context()?;
     let mut renderer = SkiaFrameRenderer::new(&context);
-    with_composition!(project.clone(), &media, scale, video => Previewer::new(&video, &options)?
+    with_composition!(project.clone(), &media, scenes.clone(), scale, video => Previewer::new(&video, &options)?
         .render(frame, &mut renderer)?
         .save_png(output))
 }

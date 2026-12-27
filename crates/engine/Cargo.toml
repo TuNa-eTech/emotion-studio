@@ -1,0 +1,20 @@
+# What the program of a project links with. `cargo xtask engine` makes a dynamic library of it for
+# the app to ship. With Cargo it is a crate like any other.
+[package]
+name = "emotion-engine"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+emotion-project.workspace = true
+emotion-render.workspace = true
+emotion-scenes.workspace = true
+fframes.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["stdio"] }

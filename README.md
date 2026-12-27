@@ -160,6 +160,8 @@ Trong Chat, bạn có thể nhắn “Emotion Studio, làm intro 5 giây” ho�
 
 App dùng `fframes` và `fframes_skia_renderer` cùng phiên bản `1.5.1-rc.2` (bản thử nghiệm). Agent áp dụng hướng dẫn sáng tạo qua công cụ Studio và các trường được hỗ trợ trong `project.json`. Các lệnh cài đặt và tạo project Rust trong skill gốc dành cho dự án fframes độc lập.
 
+Mỗi project app tạo ra cũng là một crate Rust dùng fframes. Cảnh viết bằng Rust nằm trong `src/scenes` và hiện trên timeline như một clip: chọn mẫu trong Catalog, nhờ agent viết, hoặc sửa tệp bằng trình soạn thảo khác. App tự biên dịch lại, giữ hình của bản chạy được gần nhất khi code có lỗi, và hoàn tác cả code lẫn timeline trong một bước. Ngoài app, mở thư mục project và chạy `cargo run --release -- render film.mp4`. Trên macOS, bản đóng gói tự tải và cài engine ở lần mở đầu tiên (khoảng 250 MB, chiếm khoảng 1 GB trên ổ đĩa). Tiến độ nằm trên thanh tiêu đề, app vẫn dùng được trong lúc chờ và tự thử lại khi mất mạng. Bản Windows và Linux chưa có engine nên ẩn các mẫu cảnh. Chi tiết nằm trong [spec](docs/specs/fframes-projects.md).
+
 App đóng gói sẵn nội dung và tạo một bộ dùng chung cho mỗi phiên bản trong thư mục `.emotion-studio` của thư viện. [Codex](https://developers.openai.com/codex/skills/) và [Antigravity](https://antigravity.google/docs/skills/) dùng `.agents/skills`. Khi chọn [Claude](https://code.claude.com/docs/en/skills), app bổ sung `CLAUDE.md` và `.claude/skills`. Trên macOS các file này là liên kết tương đối. App giữ lại file riêng của bạn và cập nhật liên kết do app quản lý khi mở project cũ. Nếu chuyển riêng một project sang thư viện khác, mở lại bằng Emotion Studio để khôi phục các liên kết.
 
 Agent có thể đọc skill bằng `studio skill fframes-video`, `studio skill social-post` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
@@ -215,6 +217,7 @@ Cần [Rust qua rustup](https://rustup.rs) và [Homebrew](https://brew.sh). Mọ
 ```sh
 cargo xtask setup       # thư viện cho fframes, CLI `rune` đúng revision đang pin, công cụ dev
 cargo xtask setup-hot   # tuỳ chọn: Dioxus CLI 0.7.10 để `cargo xtask dev` vá code nóng
+cargo xtask engine      # engine và rustc để app biên dịch cảnh Rust, khoảng 1 GB trong target/engine
 ```
 
 Đúng phiên bản Rust sẽ được tự tải theo `rust-toolchain.toml`.
@@ -319,6 +322,8 @@ Dòng cuối đo bằng `cargo playback`: app tự phát 8 giây, in kết quả
 | --- | --- |
 | `crates/project` | Dữ liệu dự án: track, clip, nội dung. Không phụ thuộc giao diện hay fframes. |
 | `crates/render` | Vẽ dự án bằng fframes, cho cả xem trước và xuất file. |
+| `crates/scenes` | Biên dịch cảnh Rust của dự án và chạy chúng trong tiến trình riêng. |
+| `crates/engine` | Thư viện mà cảnh Rust dùng, và chương trình của mỗi dự án. |
 | `crates/library` | Dự án trên đĩa: mỗi dự án một thư mục, kèm file media đã nhập. |
 | `crates/agent` | Chạy CLI của Claude, Codex, Antigravity và đọc những gì chúng làm. |
 | `crates/app` | Cửa sổ Rune: chat, xem trước, media, timeline, xuất file. |

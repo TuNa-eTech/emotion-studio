@@ -19,6 +19,7 @@ pub enum Kind {
     Image,
     Video,
     Audio,
+    Scene,
 }
 
 impl Kind {
@@ -31,6 +32,7 @@ impl Kind {
             Content::Image { .. } => Self::Image,
             Content::Video { .. } => Self::Video,
             Content::Audio { .. } => Self::Audio,
+            Content::Scene { .. } => Self::Scene,
         }
     }
 
@@ -43,6 +45,7 @@ impl Kind {
             Self::Image => "Image",
             Self::Video => "Video",
             Self::Audio => "Audio",
+            Self::Scene => "Scene",
         }
     }
 }
@@ -240,7 +243,7 @@ impl Attachment {
                 layers,
                 background,
             } => format!(
-                "Attached editable template {} ({}). These layers are ordered back to front, {}. Times are relative to the requested start. Use fresh track and clip ids. {}",
+                "Attached editable template {} ({}). These layers are ordered back to front, {}. Times are relative to the requested start. Use fresh track and clip ids. {}{}",
                 quoted(name),
                 quoted(id),
                 if *background {
@@ -248,7 +251,8 @@ impl Attachment {
                 } else {
                     "above existing tracks"
                 },
-                serde_json::to_string(layers).unwrap_or_default()
+                serde_json::to_string(layers).unwrap_or_default(),
+                crate::catalog::missing_code(p, layers)
             ),
         }
     }

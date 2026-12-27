@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use emotion_library::Problem;
-use emotion_project::Project;
+use emotion_project::{Project, Scenes};
 use rune::Waker;
 
 use crate::tools;
@@ -66,11 +66,15 @@ impl Watcher {
         self.seen.try_iter().last()
     }
 
-    /// Reads the document one last time. Call it once nobody writes any more.
-    pub fn finish(mut self) -> Read {
+    pub fn finished(&self) -> bool {
+        self.worker.is_none()
+    }
+
+    /// A turn waiting for a compile has already taken its final document.
+    pub fn finish(&mut self) -> Option<Read> {
         self.leaving.store(true, Ordering::Relaxed);
-        let worker = self.worker.take().expect("finish takes the watcher");
-        worker.join().expect("the watcher does not panic")
+        let worker = self.worker.take()?;
+        Some(worker.join().expect("the watcher does not panic"))
     }
 }
 
@@ -80,6 +84,8 @@ impl Drop for Watcher {
     }
 }
 
-fn read(folder: &Path) -> Option<Vec<u8>> {
-    std::fs::read(folder.join("project.json")).ok()
+/// All that an agent edits: the document and the code of its scenes.
+fn read(folder: &Path) -> (Option<Vec<u8>>, Option<Scenes>) {
+    let document = std::fs::read(folder.join("project.json")).ok();
+    (document, emotion_library::scenes(folder).ok())
 }

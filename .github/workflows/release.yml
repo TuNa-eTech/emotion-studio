@@ -145,6 +145,7 @@ jobs:
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
           "$py" .github/release/plan.py --stamp "$VERSION"
+          if [[ "$RUNNER_OS" == macOS ]]; then source .github/release/engine.sh; fi
           cargo build --locked --profile dist -p emotion-studio
           echo "Compile time: ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
       - name: Test exported video and audio against the native FFmpeg build

@@ -10,6 +10,7 @@ use fframes::usvgr::PreloadedImageData;
 use fframes::{AudioData, DynamicMediaProvider, RawFontData};
 
 use crate::probe::read_picture;
+use crate::scene::{Mode, Scenes, draws_itself};
 use crate::{Error, ProjectFont};
 
 /// Samples per second of everything that is mixed.
@@ -26,6 +27,8 @@ pub(crate) struct Sources {
     files: Arc<Files>,
     fonts: HashMap<String, ProjectFont>,
     pictures: HashMap<String, ImageData<'static>>,
+    mode: Mode,
+    scenes: Option<Arc<Scenes>>,
     sounds: HashMap<String, PreloadedAudioData<'static>>,
 }
 
@@ -37,10 +40,21 @@ impl Sources {
         }
     }
 
+    /// For a preview: a scene that fails shows why and does not end the rest.
+    pub fn live(files: &Arc<Files>) -> Self {
+        Self {
+            mode: Mode::Live,
+            ..Self::new(files)
+        }
+    }
+
     /// Starts over when the files are others than before.
     pub fn of(&mut self, files: &Arc<Files>) -> &mut Self {
         if self.files != *files {
-            *self = Self::new(files);
+            *self = Self {
+                mode: self.mode,
+                ..Self::new(files)
+            };
         }
         self
     }
@@ -96,12 +110,26 @@ impl Sources {
             let name = asset.id.clone();
             Some(ImageData::new_from_raw_data(Arc::new(data), name, metadata))
         });
+        if draws_itself() && shown_sounds(project).next().is_some() {
+            self.load_sounds(project);
+        }
         Ok(self)
+    }
+
+    /// Prepares the scenes of `project` for an output `scale` times its size.
+    pub fn load_scenes(&mut self, project: &Project, scale: f64) -> Result<Arc<Scenes>, Error> {
+        let before = self.scenes.as_ref();
+        let scenes = Scenes::new(self.mode, project, &self.files, scale, before)?;
+        self.scenes = Some(scenes.clone());
+        Ok(scenes)
     }
 
     /// Like [`Self::load_pictures`], for what `project` plays.
     pub fn load_sounds(&mut self, project: &Project) -> &Self {
-        let heard: HashSet<&str> = project.heard().map(|(_, a, _)| a.id.as_str()).collect();
+        let mut heard: HashSet<&str> = project.heard().map(|(_, a, _)| a.id.as_str()).collect();
+        if draws_itself() {
+            heard.extend(shown_sounds(project));
+        }
         let wanted = used(project, |a| heard.contains(a.id.as_str()));
         let files = &self.files;
         renew(&mut self.sounds, &wanted, |asset| {
@@ -141,6 +169,13 @@ impl Sources {
         }
         media
     }
+}
+
+/// Sounds that a scene draws, such as in a waveform.
+fn shown_sounds(project: &Project) -> impl Iterator<Item = &str> {
+    let scenes = project.clips.iter().filter(|c| c.content.scene().is_some());
+    let used = scenes.flat_map(|c| c.content.used_assets());
+    used.filter(|id| project.asset(id).is_some_and(|a| a.media.has_sound()))
 }
 
 fn used(project: &Project, is: impl Fn(&Asset) -> bool) -> Vec<&Asset> {

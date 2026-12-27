@@ -510,6 +510,10 @@ impl Studio {
         let Some(clip) = self.selected_clip() else {
             return;
         };
+        let label = match clip.content.scene() {
+            Some(_) => "Adjust scene",
+            None => "Adjust volume and fades",
+        };
         let mut changed = clip.clone();
         change(&mut changed);
         let id = || clip.id.clone();
@@ -527,7 +531,7 @@ impl Studio {
             if self.mixing_draft.take().is_some() && changed_nothing(&project, &edits) {
                 return self.try_out(project);
             }
-            return self.edit("Adjust volume and fades", edits);
+            return self.edit(label, edits);
         }
         let mut draft = Project::clone(&project);
         if edits.into_iter().all(|edit| draft.apply(edit).is_ok()) {

@@ -87,7 +87,7 @@ pub fn view(s: &Studio, width: f32, height: f32, k: &Kit) -> El {
             button(
                 "mix",
                 &icons::SOUND,
-                why("Volume and fades".into()),
+                why(super::mix::title(s).into()),
                 super::mix::clip(s).is_none(),
                 |s| s.media.mixing ^= true,
                 k,

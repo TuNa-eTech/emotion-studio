@@ -122,17 +122,19 @@ impl Project {
 
     /// Clips that use an asset.
     pub fn uses<'a>(&'a self, asset: &'a str) -> impl Iterator<Item = &'a Clip> {
-        let uses = move |c: &&Clip| c.content.asset() == Some(asset);
-        self.clips.iter().filter(uses)
+        self.clips.iter().filter(move |c| c.content.uses(asset))
     }
 
     /// The asset of each clip and cover layer that has one, as often as it is used.
     pub fn used_assets(&self) -> impl Iterator<Item = &str> {
         let clips = self.clips.iter().map(|c| &c.content);
         let layers = self.cover.iter().flat_map(|c| &c.layers);
-        clips
-            .chain(layers.map(|l| &l.content))
-            .filter_map(Content::asset)
+        let contents = clips.chain(layers.map(|l| &l.content));
+        contents.flat_map(move |content| {
+            let words = content.scene().is_some();
+            let used = content.used_assets();
+            used.filter(move |id| !words || self.asset(id).is_some())
+        })
     }
 
     /// The file a clip plays, and how many frames of it are left behind the clip's end.

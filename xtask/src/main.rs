@@ -10,6 +10,7 @@ use anyhow::{Context, Result, bail};
 use xshell::{Shell, cmd};
 
 mod cache;
+mod engine;
 mod metrics;
 mod ui_verify;
 mod verify;
@@ -29,6 +30,8 @@ Tasks:
                     --quick, --portable, --ai, --ui, --render, --full
   setup             brew libraries for fframes, rune CLI at the pinned rev, dev tools
   setup-hot         Dioxus CLI 0.7.10, which turns `dev` into live hot-patching
+  engine            what the app compiles Rust scenes with -> target/engine
+                    again after a change to crates/{engine,render,project,scenes}
   dev [args]        rune dev in crates/app: patch or restart the app on save
   dev-sandbox       run Polar Sandbox, a private local backend and a separate editor
                     --check verifies the sandbox without starting the editor
@@ -100,6 +103,7 @@ fn dispatch(task: Option<&str>, rest: &[String]) -> Result<()> {
             verify::run(rest)?;
         }
         Some("setup") => setup(&sh)?,
+        Some("engine") => engine::make(&workspace_root())?,
         Some("setup-hot") => {
             cmd!(sh, "cargo install --locked dioxus-cli --version 0.7.10").run()?
         }

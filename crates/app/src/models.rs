@@ -1,7 +1,10 @@
 //! Managed weights live beside preferences. Only verified files reach local tools.
+pub mod engine;
 pub mod runtime;
 use runtime::RUNTIMES;
-const COUNT: usize = MODELS.len() + RUNTIMES.len();
+/// Its place among the downloads, after the runtimes.
+pub const ENGINE: usize = MODELS.len() + RUNTIMES.len();
+const COUNT: usize = ENGINE + 1;
 use crate::{chat_local::Options, studio::Studio};
 use sha2::{Digest, Sha256};
 use std::{
@@ -86,7 +89,7 @@ impl Artifact {
             progress(total);
         }
         if total != self.bytes || format!("{:x}", digest.finalize()) != self.sha {
-            return Err(io::Error::other("Incomplete or corrupt model"));
+            return Err(io::Error::other("Incomplete or corrupt download"));
         }
         Ok(())
     }
@@ -121,6 +124,20 @@ impl Artifact {
             }
         }
         check_cancel(stop)?;
+        let mut last = None;
+        let mut progress = |status: &mut dyn FnMut(String), n: u64| {
+            let percent = n * 100 / self.bytes;
+            if last != Some(percent) {
+                last = Some(percent);
+                status(format!("Downloading {percent}%"));
+            }
+        };
+        if cfg!(debug_assertions)
+            && let Some(file) = self.url.strip_prefix("file://")
+        {
+            let file = File::open(file)?;
+            return self.install(dir, file, stop, |n| progress(&mut status, n));
+        }
         status("Connecting…".into());
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .https_only(true)
@@ -132,14 +149,8 @@ impl Artifact {
             ureq::Error::StatusCode(code) => io::Error::other(format!("HTTP {code}")),
             _ => io::Error::other("Connection failed"),
         })?;
-        let mut last = None;
-        self.install(dir, response.body_mut().as_reader(), stop, |n| {
-            let percent = n * 100 / self.bytes;
-            if last != Some(percent) {
-                last = Some(percent);
-                status(format!("Downloading {percent}%"));
-            }
-        })
+        let body = response.body_mut().as_reader();
+        self.install(dir, body, stop, |n| progress(&mut status, n))
     }
 }
 
@@ -179,12 +190,13 @@ pub struct Downloads {
     pub states: [State; COUNT],
     active: [Option<mpsc::Receiver<Event>>; COUNT],
     stop: [Arc<AtomicBool>; COUNT],
+    retry: engine::Retry,
 }
 
 impl Downloads {
     pub fn startup(&mut self, options: &mut Options, dir: PathBuf, wake: rune::Waker) {
         self.dir = Some(dir.clone());
-        for i in MODELS.len()..COUNT {
+        for i in MODELS.len()..ENGINE {
             self.start(i, false, wake.clone());
         }
         for (i, model) in MODELS.iter().enumerate() {
@@ -198,6 +210,27 @@ impl Downloads {
                 self.start(i, false, wake.clone());
             }
         }
+    }
+
+    /// Sets up the engine for scenes, unless it is there.
+    pub fn set_up_engine(&mut self, wake: rune::Waker) {
+        if self.dir.is_some() && engine::package().is_some() {
+            self.start(ENGINE, false, wake);
+        }
+    }
+
+    /// Tries a failed setup again when it is time. Returns when to ask again.
+    fn retry_engine(&mut self, wake: Option<rune::Waker>) -> Option<Duration> {
+        let wait = self.retry.wait(std::time::Instant::now())?;
+        if wait.is_zero() {
+            self.set_up_engine(wake?);
+            return None;
+        }
+        Some(wait)
+    }
+
+    pub fn keep_in(&mut self, dir: PathBuf) {
+        self.dir = Some(dir);
     }
 
     pub fn directory(&self) -> Option<PathBuf> {
@@ -238,6 +271,10 @@ impl Downloads {
                 let report = |s| send(Event::Progress(s));
                 let result = if let Some(model) = MODELS.get(i) {
                     model.prepare(&dir, force, &stop, report)
+                } else if i == ENGINE {
+                    engine::package()
+                        .ok_or_else(|| io::Error::other("Not part of this build"))
+                        .and_then(|package| engine::install(package, &dir, force, &stop, report))
                 } else {
                     runtime::install(&dir, i - MODELS.len(), force, &stop, report)
                 };
@@ -273,6 +310,14 @@ impl Downloads {
                     }
                 };
                 self.active[i] = None;
+                if i == ENGINE {
+                    match &result {
+                        Err(_) if !self.stop[i].load(Ordering::Relaxed) => {
+                            self.retry.failed(std::time::Instant::now());
+                        }
+                        _ => self.retry.clear(),
+                    }
+                }
                 // A manual selection made during a download always wins.
                 self.states[i] = match result {
                     Err(_) if self.stop[i].load(Ordering::Relaxed) => {
@@ -280,7 +325,9 @@ impl Downloads {
                     }
                     Err(e) => State::Failed(e.to_string()),
                     Ok(()) => {
-                        if i >= MODELS.len() {
+                        if i == ENGINE {
+                            // `Engine::find` finds it.
+                        } else if i >= MODELS.len() {
                             let index = i - MODELS.len();
                             options.runtimes[index] =
                                 self.dir.as_ref().map(|d| d.join(RUNTIMES[index].file));
@@ -320,14 +367,23 @@ impl Studio {
             *error = None
         }
         if let Some(wake) = self.chat.waker() {
+            if i == ENGINE {
+                self.downloads.retry.clear();
+            }
             self.downloads.start(i, true, wake);
         }
     }
 
-    pub fn poll_downloads(&mut self) -> bool {
+    pub fn poll_downloads(&mut self, tx: &mut rune::Tx) -> bool {
         let (news, changed) = self.downloads.poll(&mut self.chat.choice.access);
         if changed {
             self.remember_choice();
+        }
+        if news && matches!(self.downloads.states[ENGINE], State::Ready) {
+            self.engine_is_here();
+        }
+        if let Some(wait) = self.downloads.retry_engine(self.waker.get().cloned()) {
+            tx.wake_after(wait);
         }
         news
     }

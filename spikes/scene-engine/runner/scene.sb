@@ -1,0 +1,69 @@
+; What a compiled project may do: draw, encode, read its own files and write to one folder.
+; Service and IOKit names come from Chromium's GPU process policy (sandbox/policy/mac/gpu.sb and
+; common.sb, BSD). They have not been trimmed: a name that turns out to be unused can go.
+(version 1)
+(deny default)
+
+(allow process-exec (literal (param "PROGRAM")))
+(allow process-info-pidinfo (target self))
+(allow signal (target self))
+(allow sysctl-read)
+(allow user-preference-read)
+
+(allow file-read-metadata)
+(allow file-read* file-map-executable
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/Library/Apple/System/Library")
+  (subpath "/Library/GPUBundles")
+  (subpath "/Library/Video/Plug-Ins")
+  (subpath (param "TOOLCHAIN"))
+  (subpath (param "SDK"))
+  (literal (param "PROGRAM")))
+(allow file-read*
+  (literal "/")
+  (literal "/dev/null")
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/private/etc/passwd")
+  (subpath "/Library/Fonts")
+  (subpath "/private/var/db/timezone")
+  (subpath (param "PROJECT")))
+(allow file-ioctl file-read-data file-write-data (literal "/dev/dtracehelper"))
+(allow file-write-data (literal "/dev/null"))
+
+(allow file-read* file-write* (subpath (param "OUT")))
+; Metal keeps compiled shaders here.
+(allow file-read* file-write*
+  (regex #"^/private/var/folders/[^/]+/[^/]+/C/com\.apple\.(metal|metalfe|gpuarchiver)(/|$)")
+  (regex #"^/private/var/folders/[^/]+/[^/]+/C/[^/]+/com\.apple\.(metal|metalfe|gpuarchiver)(/|$)"))
+
+(allow ipc-posix-shm)
+(allow mach-lookup
+  (global-name "com.apple.CARenderServer")
+  (global-name "com.apple.CoreServices.coreservicesd")
+  (global-name "com.apple.PowerManagement.control")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.cvmsServ")
+  (global-name "com.apple.gpumemd.source")
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.trustd.agent")
+  (xpc-service-name "com.apple.MTLCompilerService")
+  (xpc-service-name "com.apple.coremedia.videodecoder")
+  (xpc-service-name "com.apple.coremedia.videoencoder"))
+(allow iokit-open
+  (iokit-connection "IOAccelerator")
+  (iokit-user-client-class "AGPMClient")
+  (iokit-user-client-class "AppleGraphicsControlClient")
+  (iokit-user-client-class "AppleGraphicsPolicyClient")
+  (iokit-user-client-class "IOAccelerationUserClient")
+  (iokit-user-client-class "IOFramebufferSharedUserClient")
+  (iokit-user-client-class "IOSurfaceRootUserClient")
+  (iokit-user-client-class "IOSurfaceSendRight")
+  (iokit-user-client-class "RootDomainUserClient"))

@@ -1,6 +1,5 @@
 use super::{Action, Menu, Row, normalized, rank};
 use crate::{
-    catalog::PRESETS,
     local_tools::{CAPTION_STYLES, Op},
     review::Mode,
     studio::Studio,
@@ -244,7 +243,7 @@ impl Studio {
                 Action::Note(m.id.clone()),
             );
         }
-        for preset in PRESETS {
+        for preset in crate::catalog::presets() {
             add(
                 Inspirations,
                 preset.title,

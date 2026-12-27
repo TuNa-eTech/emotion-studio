@@ -180,6 +180,7 @@ pub fn view(s: &Studio, size: [f32; 2], k: &Kit) -> El {
                 ),
         )
         .children(bar.flatten())
+        .children(super::scenes::status(s, size[0], k))
         .children(
             (still && !s.on_cover())
                 .then(|| super::review::overlay(s, fit, size, k))

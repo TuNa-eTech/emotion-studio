@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use emotion_project::{Asset, Clip, Files, Project, Size, Track};
+use emotion_project::{Asset, Clip, Files, Project, Scenes, Size, Track};
 use fframes::{Previewer, RenderOptions};
 use fframes_skia_renderer::SkiaFrameRenderer;
 
@@ -23,7 +23,8 @@ pub fn look(clip: &Clip, size: Size, background: &str) -> String {
     if clip.content.volume().is_some() {
         content.set_from(clip.content.from() + clip.duration / 2);
     }
-    format!("{size:?} {background} {middle:?} {content:?}")
+    let duration = clip.content.scene().map(|_| clip.duration);
+    format!("{size:?} {background} {middle:?} {content:?} {duration:?}")
 }
 
 /// Draws each clip alone on `background`, as it is in its middle and without its fades. `height`
@@ -36,9 +37,11 @@ pub fn clip_pictures(
     assets: &[Asset],
     files: &Arc<Files>,
 ) -> Result<Vec<Picture>, Error> {
-    timeline_pictures(size, background, height, clips, assets, files, 30)
+    let scenes = Scenes::new();
+    timeline_pictures(size, background, height, clips, assets, files, 30, &scenes)
 }
 
+#[allow(clippy::too_many_arguments)]
 /// Timeline samples already use project frame numbers. Jump through light copies where available.
 pub fn timeline_pictures(
     size: Size,
@@ -48,6 +51,7 @@ pub fn timeline_pictures(
     assets: &[Asset],
     files: &Arc<Files>,
     fps: u32,
+    scenes: &Scenes,
 ) -> Result<Vec<Picture>, Error> {
     if clips.is_empty() {
         return Ok(Vec::new());
@@ -57,33 +61,46 @@ pub fn timeline_pictures(
         id: "all".into(),
         ..Track::default()
     };
-    let shown = clips.iter().zip(0..).map(|(clip, frame)| {
+    let mut end = 0_u32;
+    let mut frames = Vec::new();
+    let mut shown = Vec::new();
+    for (clip, n) in clips.iter().zip(0..) {
         let middle = clip.duration / 2;
-        let mut shown = Clip {
-            id: format!("clip-{frame}"),
+        let mut one = Clip {
+            id: format!("clip-{n}"),
             track: track.id.clone(),
-            start: frame,
+            start: end,
             duration: 1,
             motion: [clip.offset_at(clip.start + middle); 2],
             fade: [0, 0],
             ..clip.clone()
         };
-        shown.content.set_from(clip.content.from() + middle);
-        shown
-    });
+        if clip.content.scene().is_some() {
+            // A scene knows how long it is and can look different in its middle and at its end.
+            one.duration = clip.duration;
+            frames.push((end + middle) as usize);
+        } else {
+            one.content.set_from(clip.content.from() + middle);
+            frames.push(end as usize);
+        }
+        end = end.saturating_add(one.duration);
+        shown.push(one);
+    }
     let project = Arc::new(Project {
         size,
         fps,
         background: background.into(),
-        duration: clips.len() as u32,
-        clips: shown.collect(),
+        duration: end,
+        clips: shown,
+        scenes: scenes.clone(),
         tracks: vec![track.clone()],
         assets: assets.to_vec(),
         ..Project::new("pictures")
     });
 
     let scale = f64::from(height) / f64::from(size.pixels()[1]);
-    let mut sources = Sources::new(files);
+    let mut sources = Sources::live(files);
+    let scenes = sources.load_scenes(&project, scale)?;
     let media = sources.load_pictures(&project)?.provider(&project);
     let options = RenderOptions {
         media: Some(&media),
@@ -93,10 +110,11 @@ pub fn timeline_pictures(
     };
     let context = preview_context()?;
     let mut renderer = SkiaFrameRenderer::new(&context);
-    with_composition!(project.clone(), &media, scale, video => {
+    with_composition!(project.clone(), &media, scenes.clone(), scale, video => {
         video.set_light(true);
         let mut previewer = Previewer::new(&video, &options)?;
-        (0..clips.len())
+        frames
+            .into_iter()
             .map(|frame| {
                 let picture = previewer.render(frame, &mut renderer)?;
                 Ok(Picture {

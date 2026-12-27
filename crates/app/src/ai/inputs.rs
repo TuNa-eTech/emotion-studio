@@ -180,7 +180,7 @@ impl Input {
             .retain(|c| c.start < range.end && c.end() > range.start);
         scene
             .assets
-            .retain(|a| scene.clips.iter().any(|c| c.content.asset() == Some(&a.id)));
+            .retain(|a| scene.clips.iter().any(|c| c.content.uses(&a.id)));
         scene.cover = None;
         Ok((scene, range))
     }

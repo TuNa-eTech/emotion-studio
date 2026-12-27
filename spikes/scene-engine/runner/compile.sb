@@ -1,0 +1,13 @@
+; Everything is allowed but Apple's developer tools and the network, as on a Mac that never had
+; Xcode or its Command Line Tools.
+(version 1)
+(allow default)
+(deny network*)
+(deny file-read* process-exec
+  (subpath "/Library/Developer")
+  (regex #"^/Applications/Xcode[^/]*\.app/")
+  (literal "/usr/bin/xcrun")
+  (literal "/usr/bin/xcode-select")
+  (literal "/usr/bin/cc")
+  (literal "/usr/bin/clang")
+  (literal "/usr/bin/ld"))

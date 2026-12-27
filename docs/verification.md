@@ -45,7 +45,7 @@ automatic selection. Combine --plan with any one mode to inspect it.
 | `--portable` | Quick suite plus Clippy, used on Ubuntu |
 | `--ai` | AI core/runtime, agent and app including offline [provider tests](../crates/app/src/ai/simulator.rs) |
 | `--ui` | App and [Rune scenarios](../tests/ui/README.md) |
-| `--render` | Project and render including [golden frames, audio and timing](../crates/render/GOLDEN.md) |
+| `--render` | Project and render including [golden frames, audio and timing](../crates/render/GOLDEN.md), the engine and scenes that are really compiled |
 | `--full` | Workspace Clippy, tests and UI scenarios on macOS |
 
 All explicit modes except quick run Clippy on the selected targets. The architecture
@@ -53,6 +53,10 @@ check inspects Cargo metadata including build and dev dependencies. Review allow
 edges in xtask/src/verify.rs when adding crates. Rune belongs in the app. Provider
 execution goes through AI runtime and project changes through the edit layer.
 The latter two are review criteria inside the app.
+
+Tests that compile the scenes of a project are ignored unless the engine is there.
+`cargo xtask engine` makes it in `target/engine` (about 1 GB, minutes the first time).
+Verify makes it by itself where scenes are affected. Only macOS has the sandbox.
 
 Inspect `out/verification/report.json` for scope, statuses and elapsed milliseconds.
 Each run replaces the report. A PASS covers only listed checks. RUNNING or SKIPPED
