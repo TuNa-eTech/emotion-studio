@@ -36,9 +36,9 @@ pub fn start(turn: &Turn) -> Start {
     list.push(format!("Read,Edit,Write,Glob,Grep,Bash,{ASK}"));
     list.push("--allowedTools".into());
     list.push(format!("Edit(/{})", turn.document.display()));
-    // The code of scenes. The app compiles and runs it in a sandbox of its own.
-    let scenes = turn.folder.join("src/scenes");
-    list.push(format!("Edit(/{}/**)", scenes.display()));
+    // A single slash in a CLI rule anchors it at the project working directory.
+    // Keep the glob independent of Windows separators and the folder's name.
+    list.push("Edit(/src/scenes/**)".into());
     list.push(format!("Bash({}:*)", turn.command.0));
     list.extend(["--append-system-prompt".into(), turn.rules.clone()]);
     let chosen = [

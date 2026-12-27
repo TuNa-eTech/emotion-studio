@@ -17,6 +17,12 @@ mkdir "$unpacked"
 export EMOTION_STUDIO_ENGINE="$unpacked"
 # Use the engine profile. Dist's thin LTO drops the compiler runtime needed by
 # VideoToolbox in this integration test (the app links that runtime in build.rs).
-cargo test --locked --release -p emotion-render --test scenes -- --ignored
+# Hosted Intel VMs lack a hardware encoder. Keep the full export and decode
+# test there using the software backend. The app build still uses VideoToolbox.
+if [[ "$PLATFORM" == macos-x64 ]]; then
+  cargo test --locked --release -p emotion-render --features software-renderer --test scenes -- --ignored
+else
+  cargo test --locked --release -p emotion-render --test scenes -- --ignored
+fi
 unset EMOTION_STUDIO_ENGINE
 echo "Scene engine: $((EMOTION_STUDIO_ENGINE_BYTES / 1000000)) MB" >> "$GITHUB_STEP_SUMMARY"

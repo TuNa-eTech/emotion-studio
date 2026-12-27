@@ -473,7 +473,12 @@ mod tests {
         }
         let claude = start(&turn(Agent::Claude)).args;
         assert!(claude.contains(&"Edit(//My films/film/project.json)".into()));
-        assert!(claude.contains(&"Edit(//My films/film/src/scenes/**)".into()));
+        assert!(claude.contains(&"Edit(/src/scenes/**)".into()));
+        let mut windows = turn(Agent::Claude);
+        windows.folder = r"C:\My films\film".into();
+        windows.document = r"C:\My films\film\project.json".into();
+        let args = start(&windows).args;
+        assert!(args.contains(&"Edit(/src/scenes/**)".into()));
         let codex = start(&turn(Agent::Codex)).args;
         assert!(codex.contains(&r#"developer_instructions="Be \"brief\".""#.into()));
         let antigravity = start(&turn(Agent::Antigravity)).args;
