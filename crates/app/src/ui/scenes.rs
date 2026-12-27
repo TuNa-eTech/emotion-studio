@@ -36,7 +36,7 @@ pub fn status(s: &Studio, width: f32, k: &Kit) -> Option<El> {
     )
 }
 
-/// How the download of the engine goes, or a button that starts it.
+/// How the setup of the engine goes, or a button that starts it again.
 pub fn get_engine(s: &Studio, width: f32, k: &Kit) -> El {
     let card = wide(width, k);
     let Some(package) = engine::package() else {
@@ -52,10 +52,8 @@ pub fn get_engine(s: &Studio, width: f32, k: &Kit) -> El {
             .on_press(|s: &mut Studio| s.downloads.cancel(ENGINE))
             .build(k)
             .key("stop-engine");
-        let percent = step
-            .strip_prefix("Downloading ")
-            .and_then(|step| step.trim_end_matches('%').parse::<f32>().ok());
-        let words = format!("Getting the scene engine for this project. {step}");
+        let percent = percent(step);
+        let words = format!("Setting up the scene engine. {step}");
         return card
             .child(line(&words, Some(stop), k))
             .children(percent.map(|n| Progress::new(Some(n / 100.)).build(k).w_full()));
@@ -71,6 +69,12 @@ pub fn get_engine(s: &Studio, width: f32, k: &Kit) -> El {
         _ => None,
     };
     card.child(line(&words, Some(get), k)).children(failure)
+}
+
+/// How much of a download is here.
+pub fn percent(step: &str) -> Option<f32> {
+    let percent = step.strip_prefix("Downloading ")?.trim_end_matches('%');
+    percent.parse().ok()
 }
 
 fn card(k: &Kit) -> El {

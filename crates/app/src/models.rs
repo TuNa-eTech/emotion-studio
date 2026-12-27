@@ -190,12 +190,12 @@ pub struct Downloads {
     pub states: [State; COUNT],
     active: [Option<mpsc::Receiver<Event>>; COUNT],
     stop: [Arc<AtomicBool>; COUNT],
+    retry: engine::Retry,
 }
 
 impl Downloads {
     pub fn startup(&mut self, options: &mut Options, dir: PathBuf, wake: rune::Waker) {
         self.dir = Some(dir.clone());
-        // The engine waits for a project with scenes.
         for i in MODELS.len()..ENGINE {
             self.start(i, false, wake.clone());
         }
@@ -212,12 +212,21 @@ impl Downloads {
         }
     }
 
-    /// Gets the engine for scenes, unless that failed or the person stopped it.
-    pub fn want_engine(&mut self, wake: rune::Waker) {
-        let idle = matches!(self.states[ENGINE], State::Idle);
-        if idle && self.dir.is_some() && engine::package().is_some() {
+    /// Sets up the engine for scenes, unless it is there.
+    pub fn set_up_engine(&mut self, wake: rune::Waker) {
+        if self.dir.is_some() && engine::package().is_some() {
             self.start(ENGINE, false, wake);
         }
+    }
+
+    /// Tries a failed setup again when it is time. Returns when to ask again.
+    fn retry_engine(&mut self, wake: Option<rune::Waker>) -> Option<Duration> {
+        let wait = self.retry.wait(std::time::Instant::now())?;
+        if wait.is_zero() {
+            self.set_up_engine(wake?);
+            return None;
+        }
+        Some(wait)
     }
 
     pub fn keep_in(&mut self, dir: PathBuf) {
@@ -301,6 +310,14 @@ impl Downloads {
                     }
                 };
                 self.active[i] = None;
+                if i == ENGINE {
+                    match &result {
+                        Err(_) if !self.stop[i].load(Ordering::Relaxed) => {
+                            self.retry.failed(std::time::Instant::now());
+                        }
+                        _ => self.retry.clear(),
+                    }
+                }
                 // A manual selection made during a download always wins.
                 self.states[i] = match result {
                     Err(_) if self.stop[i].load(Ordering::Relaxed) => {
@@ -350,17 +367,23 @@ impl Studio {
             *error = None
         }
         if let Some(wake) = self.chat.waker() {
+            if i == ENGINE {
+                self.downloads.retry.clear();
+            }
             self.downloads.start(i, true, wake);
         }
     }
 
-    pub fn poll_downloads(&mut self) -> bool {
+    pub fn poll_downloads(&mut self, tx: &mut rune::Tx) -> bool {
         let (news, changed) = self.downloads.poll(&mut self.chat.choice.access);
         if changed {
             self.remember_choice();
         }
         if news && matches!(self.downloads.states[ENGINE], State::Ready) {
             self.engine_is_here();
+        }
+        if let Some(wait) = self.downloads.retry_engine(self.waker.get().cloned()) {
+            tx.wake_after(wait);
         }
         news
     }

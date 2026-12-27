@@ -3,12 +3,51 @@ use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, WindowTitlebar,
 };
 
-use super::icons;
+use super::{icons, scenes::percent};
 use crate::layout::HEADER;
+use crate::models::{ENGINE, State, engine};
 use crate::pages::Page;
 use crate::settings::Section;
 use crate::studio::Studio;
 use crate::updates::Phase;
+
+/// Leaving Brand kits resets the open form. Never offer that detour for a notice.
+fn may_leave(s: &Studio) -> bool {
+    !matches!(s.pages.now, Page::BrandKits | Page::CreativeDna)
+}
+
+/// The app sets itself up when it is opened for the first time. Stays until scenes can be shown.
+fn setup(s: &Studio, k: &Kit) -> Option<El> {
+    if !may_leave(s) || engine::package().is_none() || emotion_scenes::Engine::find().is_some() {
+        return None;
+    }
+    let button = |label: String, help: String| {
+        Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .icon(&icons::IMPORT)
+            .help(help)
+    };
+    let notice = match &s.downloads.states[ENGINE] {
+        State::Busy(step) => {
+            let label = match percent(step) {
+                Some(n) => format!("Setting up {n:.0}%"),
+                None => "Setting up…".into(),
+            };
+            button(
+                label,
+                "The scene engine is being installed. Go on editing.".into(),
+            )
+            .on_press(|s: &mut Studio, tx: &mut Tx| {
+                s.go(Page::Settings);
+                s.visit_settings(Section::Models, Some("Scene engine"), tx);
+            })
+        }
+        State::Failed(why) => button("Finish setup".into(), format!("{why}. Try again."))
+            .on_press(|s: &mut Studio| s.download_model(ENGINE)),
+        _ => return None,
+    };
+    Some(notice.build(k).key("setup-notice"))
+}
 
 /// Replaces the window's title bar, so it also moves the window.
 pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
@@ -51,8 +90,9 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
                 .font(k.ty.small)
                 .color(k.c.danger.fg),
         );
-    // Leaving Brand kits resets the open form. Never offer that detour for an update.
-    } else if !matches!(s.pages.now, Page::BrandKits | Page::CreativeDna)
+    } else if let Some(notice) = setup(s, k) {
+        bar = bar.leading(notice);
+    } else if may_leave(s)
         && !s.updates.dismissed
         && matches!(
             s.updates.phase,

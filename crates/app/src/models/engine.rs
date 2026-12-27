@@ -1,5 +1,5 @@
-//! What compiles Rust scenes. It is many times as large as the app, so it comes when a project
-//! needs it. Each version of the app takes only the one made with it.
+//! What compiles Rust scenes. It is many times as large as the app, so the app gets it when it is
+//! opened for the first time. Each version of the app takes only the one made with it.
 use super::{Artifact, check_cancel, runtime};
 use emotion_scenes::Engine;
 use std::{
@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{LazyLock, atomic::AtomicBool},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const PREFIX: &str = "scene-engine-";
@@ -68,6 +68,38 @@ fn fixture() -> Option<(String, String, String)> {
 pub fn fixture_folder() -> Option<PathBuf> {
     fixture()?;
     Some(PathBuf::from(std::env::var_os("RUNE_PREFS_DIR")?).join("models"))
+}
+
+/// When to try a failed setup again, as the app cannot do its main work without the engine. After
+/// the last one, the person or the next start of the app does.
+#[derive(Default)]
+pub struct Retry {
+    failures: usize,
+    at: Option<Instant>,
+}
+
+impl Retry {
+    const WAITS: [u64; 5] = [15, 60, 300, 900, 1800];
+
+    pub fn failed(&mut self, now: Instant) {
+        let wait = Self::WAITS.get(self.failures);
+        self.at = wait.map(|&wait| now + Duration::from_secs(wait));
+        self.failures += 1;
+    }
+
+    /// The person stopped it or started it, or it went well.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
+    /// How long to wait. Zero, once, when it is time.
+    pub fn wait(&mut self, now: Instant) -> Option<Duration> {
+        let wait = self.at?.saturating_duration_since(now);
+        if wait.is_zero() {
+            self.at = None;
+        }
+        Some(wait)
+    }
 }
 
 /// Whether scenes can be compiled, now or after a download.
@@ -206,6 +238,26 @@ mod tests {
         assert!(install(empty, root, true, &go, |_| {}).is_err());
         assert_eq!(names(root), [good.file]);
         assert!(Engine::at(&root.join(good.file)).is_some());
+    }
+
+    #[test]
+    fn a_failed_setup_is_tried_again_a_few_times() {
+        let mut now = Instant::now();
+        let mut retry = Retry::default();
+        assert_eq!(retry.wait(now), None);
+        for seconds in Retry::WAITS {
+            retry.failed(now);
+            let wait = Duration::from_secs(seconds);
+            assert_eq!(retry.wait(now), Some(wait));
+            now += wait;
+            assert_eq!(retry.wait(now), Some(Duration::ZERO));
+            assert_eq!(retry.wait(now), None);
+        }
+        retry.failed(now);
+        assert_eq!(retry.wait(now), None);
+        retry.clear();
+        retry.failed(now);
+        assert!(retry.wait(now).is_some());
     }
 
     #[test]

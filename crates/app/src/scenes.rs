@@ -109,11 +109,6 @@ impl Studio {
     pub fn want_scenes(&mut self) {
         let project = self.history.project().clone();
         self.scenes.want(&project, &self.media.files);
-        if self.scenes.needs_engine
-            && let Some(waker) = self.waker.get()
-        {
-            self.downloads.want_engine(waker.clone());
-        }
         // A snapshot shows the scenes as they are.
         while rune::is_headless() && self.scenes.working {
             std::thread::sleep(std::time::Duration::from_millis(5));

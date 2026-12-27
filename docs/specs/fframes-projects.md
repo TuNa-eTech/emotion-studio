@@ -66,7 +66,7 @@ App vẽ mọi clip khác, đặt lớp ảnh của cảnh vào đúng chỗ r�
 
 **Chạy ngoài app.** `cargo run --release -- render film.mp4` và `cargo run --release -- still 60 khung.png` vẽ đúng dự án đó. Bản phát hành trỏ tới engine theo tag `v…` của repo này, bản phát triển trỏ tới thư mục mã nguồn. Người biết Rust có thể sửa `Cargo.toml` để thêm crate: xóa dòng đầu của tệp thì app không ghi đè nữa. App không dùng các crate thêm đó.
 
-**Engine tới máy người dùng thế nào.** Bản cài không kèm engine. Khi dự án có cảnh Rust, app tải gói của đúng phiên bản đó từ GitHub Releases vào thư mục `models`, có tiến độ và nút **Cancel**. Gói Linux nặng 243 MB, mở ra khoảng 1 GB. Mỗi bản app được build kèm SHA-256 của gói ([`engine.sh`](../../.github/release/engine.sh)), nên tệp khác bị từ chối. Trong lúc chờ, phần còn lại của app dùng bình thường và cảnh hiện "Getting ready…". Lên phiên bản mới thì tải lại khi cần, engine cũ được xóa. Xem trước mẫu trong Catalog không tự tải.
+**Engine tới máy người dùng thế nào.** Bản cài không kèm engine. Cảnh fframes là chức năng chính, nên ngay lần mở đầu tiên app tự tải gói của đúng phiên bản đó từ GitHub Releases và cài vào thư mục `models`. Thanh tiêu đề hiện "Setting up 34%", bấm vào để xem hoặc hủy trong **Settings → Local models**. Khi lỗi, app thử lại sau 15 giây, 1, 5, 15 và 30 phút, và ở lần mở sau. Nút **Finish setup** thử lại ngay. Gói Linux nặng 243 MB, mở ra khoảng 1 GB. Mỗi bản app được build kèm SHA-256 của gói ([`engine.sh`](../../.github/release/engine.sh)), nên tệp khác bị từ chối. Trong lúc chờ, phần còn lại của app dùng bình thường và cảnh hiện "Getting ready…". Lên phiên bản mới, app cài engine mới ở lần mở đầu và xóa engine cũ.
 
 **Props.** Clip đưa số, chữ và cờ cho cảnh. Kéo thanh chỉnh hay đổi màu không biên dịch lại và là một bước hoàn tác. Dòng `//! speed: 0..4` ở đầu tệp cho số `speed` một thanh chỉnh, prop `color` có bảng màu.
 
@@ -125,7 +125,7 @@ Mã dành cho Mac đã qua kiểm tra kiểu cho `aarch64-apple-darwin`. Cách l
 | **Bình thường:** agent sửa `bars.rs` và timeline trong một lượt | Nhấn ⌘Z một lần | Cả code và timeline trở về trước lượt đó | Kiểm thử `History` với tệp cảnh |
 | **Ranh giới:** clip cảnh bắt đầu ở khung 60 | Vẽ khung 60 | Cảnh nhận khung 0 của riêng nó | Kiểm thử `emotion-render` |
 | **Ranh giới:** track bị khóa | Agent đổi `props` của clip trên track đó | Bị từ chối, tài liệu không đổi (TL-01) | Kiểm thử `emotion-project` |
-| **Ranh giới:** dự án không có cảnh Rust | Mở và xuất | Không tải và không chạy bộ biên dịch | Kiểm thử với gói engine bị thiếu |
+| **Ranh giới:** dự án không có cảnh Rust | Mở và xuất | Không chạy bộ biên dịch | Kiểm thử với gói engine bị thiếu |
 | **Lỗi:** code sai cú pháp hoặc sai kiểu | Lưu tệp | Giữ hình của bản chạy được gần nhất. Báo tệp, dòng và nội dung lỗi, agent nhận cùng thông tin | Kiểm thử lỗi biên dịch, kịch bản Rune |
 | **Lỗi:** cảnh panic hoặc lặp vô hạn | Vẽ khung đó | App vẫn phản hồi, tiến trình bị dừng, clip hiện trạng thái lỗi. Export dừng và giữ tệp cũ ở đích | Kiểm thử tiến trình, kiểm thử export |
 | **Lỗi:** cảnh đọc tệp ngoài dự án hoặc mở mạng | Biên dịch hoặc vẽ | Bị từ chối, không có dữ liệu ra ngoài | Phép thử MAC-2 và một ca `include_bytes!` |
@@ -154,7 +154,7 @@ Trong bốn câu, chỉ MAC-1 đến MAC-3 có thể đổi kiến trúc. Bộ t
 | 2 | Định dạng mới: mẫu crate, clip `Scene`, props, mẫu trong Catalog, thanh chỉnh | Xong. Giao diện đã xem trên Linux ở 1280 × 720 và 860 × 560, chưa qua `cargo xtask verify --ui` trên Mac |
 | 3 | Agent viết cảnh, xem khung, nhận lỗi, hoàn tác cùng timeline | Xong phần app. Chưa thử với CLI thật |
 | 4 | Chạy [bộ thử](../../spikes/scene-engine/README.md) và các phép thử cảnh trên Mac | Chưa làm |
-| 5 | Đưa engine và `rustc` tới máy người dùng | Đã viết: tải khi dự án đầu tiên cần. Đã thử trọn luồng trên Linux với gói tạo bằng cùng lệnh. **Chưa thử với một bản phát hành thật** |
+| 5 | Đưa engine và `rustc` tới máy người dùng | Đã viết: tự cài ở lần mở app đầu tiên. Đã thử trọn luồng trên Linux với gói tạo bằng cùng lệnh. **Chưa thử với một bản phát hành thật** |
 | Sau này | Developer ID, notarize, MAC-4 | Dời lại |
 
 ## 8. Quyết định còn chờ

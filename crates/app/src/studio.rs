@@ -301,11 +301,10 @@ impl Studio {
                 waker.clone(),
             );
         }
-        // Without a waker there was no telling when a download is done.
-        if self.scenes.needs_engine {
-            self.want_scenes();
-        }
         if self.bench.is_none() {
+            if self.playback_test.is_none() {
+                self.downloads.set_up_engine(waker.clone());
+            }
             self.restore_account(waker.clone());
         }
         self.projects.saver.set_waker(waker);
@@ -389,7 +388,7 @@ impl Studio {
         redraw |= self.settings.disk.poll();
         redraw |= self.poll_media();
         redraw |= self.poll_finder();
-        redraw |= self.poll_downloads();
+        redraw |= self.poll_downloads(tx);
         redraw |= self.poll_chat();
         redraw |= self.poll_ai(tx);
         redraw |= self.poll_account(now, tx);
