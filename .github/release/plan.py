@@ -31,11 +31,9 @@ def stamp(version):
 
 def plan():
     target = os.environ.get("TARGET", "all")
-    if target in ("intel-v0.1.0", "warm"):
+    if target == "warm":
         if (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) != ("workflow_dispatch", "refs/heads/main"):
-            raise ValueError("Run this operation manually on main")
-        if target == "intel-v0.1.0":
-            target = "macos-x64"
+            raise ValueError("Only workflow dispatch on main can fill release caches")
     platforms = [{"platform": p, "os": runner} for p, runner in RUNNERS.items()
                  if target in ("all", "native", "warm", p)]
     version = re.search(r'\[workspace\.package\]\s+version = "([^"]+)"',

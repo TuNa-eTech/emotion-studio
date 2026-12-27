@@ -23,7 +23,7 @@ Mac dùng Metal và VideoToolbox để xuất H.264. Windows và Linux dùng Ski
 
 ## Kiểm tra và khôi phục
 
-- Chạy **Actions → Release → Run workflow** trên nhánh để thử. `all` kiểm tra và đóng đủ bốn gói. `native` chỉ chạy bốn job đóng gói. Có thể chọn riêng từng kiến trúc. Chế độ `intel-v0.1.0` trên `main` chỉ dùng một lần để bổ sung DMG Intel và file kiểm tra `.sha256` cho bản đầu, giữ nguyên ba file và `SHA256SUMS` gốc.
+- Chạy **Actions → Release → Run workflow** trên nhánh để thử. `all` kiểm tra và đóng đủ bốn gói. `native` chỉ chạy bốn job đóng gói. Có thể chọn riêng từng kiến trúc. Riêng `v0.1.0`, DMG Intel được bổ sung sau khi công bố và có tệp `.sha256` riêng để giữ nguyên `SHA256SUMS` gốc.
 - Khi đẩy tag, CI chạy bộ kiểm tra portable và Verify trên macOS song song với đóng gói. Windows và Linux kiểm tra video và âm thanh bằng FFmpeg. Các gói phải khởi chạy được lệnh `--version`.
 - Sau khi mọi job đều đạt, workflow tải lên bản nháp GitHub Release, so sánh từng digest và `SHA256SUMS`, rồi công bố. Job cuối nhận token OIDC ngắn hạn cho `https://api.emotionstudio.dev/releases`. API nhập các tệp từ GitHub vào R2 và công bố cùng lúc trong CMS. Workflow tải lại từ CMS và so sánh từng byte qua SHA-256. Không đặt khóa CMS hoặc Cloudflare trong repo.
 - Kiểm tra [phiên bản đã công bố](https://api.emotionstudio.dev/v1/apps/emotion-studio/releases/latest) và [trang tải](https://emotionstudio.dev/). Nếu GitHub hoặc CMS tạm lỗi, dùng **Re-run failed jobs**. Khi artifact đã hết hạn, chạy lại `all` trên chính tag. Workflow giữ nguyên các tệp đã công khai. CMS từ chối ghi đè hoặc tự công bố lại một phiên bản đã gỡ.
