@@ -121,7 +121,7 @@ pub(super) fn remove() -> Result<(), String> {
 
 fn private(path: &Path, dir: bool) -> io::Result<()> {
     let meta = path.symlink_metadata()?;
-    if (dir && !meta.is_dir()) || (!dir && !meta.is_file()) {
+    if crate::file_access::linked(&meta) || (dir && !meta.is_dir()) || (!dir && !meta.is_file()) {
         return Err(io::ErrorKind::InvalidData.into());
     }
     #[cfg(unix)]
@@ -140,15 +140,10 @@ fn read_file(path: &Path) -> io::Result<Zeroizing<Vec<u8>>> {
 
 fn read_limited(path: &Path, limit: u64) -> io::Result<Zeroizing<Vec<u8>>> {
     private(path, false)?;
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
-    }
     let mut buf = Zeroizing::new(Vec::new());
-    options.open(path)?.take(limit + 1).read_to_end(&mut buf)?;
+    crate::file_access::open_file(path)?
+        .take(limit + 1)
+        .read_to_end(&mut buf)?;
     if buf.len() as u64 > limit {
         return Err(io::ErrorKind::InvalidData.into());
     }
@@ -166,13 +161,14 @@ impl Store {
         {
             use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
             dir.mode(0o700);
-            options
-                .mode(0o600)
-                .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32);
+            options.mode(0o600);
         }
         dir.create(&self.0)?;
         private(&self.0, true)?;
-        let lock = options.open(self.0.join(".lock"))?;
+        let lock = crate::file_access::no_follow(&mut options).open(self.0.join(".lock"))?;
+        if crate::file_access::linked(&lock.metadata()?) {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
         lock.lock()?;
         Ok(lock)
     }

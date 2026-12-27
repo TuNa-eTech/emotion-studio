@@ -2,6 +2,7 @@
 //! waveforms, the other makes light copies, which can take a while.
 
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "macos")]
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
@@ -265,15 +266,11 @@ impl Importer {
 /// Verify cached AI files on the import worker, never on the UI thread.
 fn verified_output(path: &Path, expected: &str) -> bool {
     use sha2::{Digest, Sha256};
-    use std::{io::Read, os::unix::fs::OpenOptionsExt};
+    use std::io::Read;
     if !path.is_file() {
         return false;
     }
-    let Ok(file) = std::fs::File::options()
-        .read(true)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits() as i32)
-        .open(path)
-    else {
+    let Ok(file) = crate::file_access::open_file(path) else {
         return false;
     };
     let mut hash = Sha256::new();
@@ -548,7 +545,13 @@ fn is_heic(path: &Path) -> bool {
         .any(|e| extension.eq_ignore_ascii_case(e))
 }
 
+#[cfg(not(target_os = "macos"))]
+fn to_jpeg(_: &Path) -> Result<PathBuf, String> {
+    Err("Convert HEIC or HEIF to JPEG or PNG before importing on this device.".into())
+}
+
 /// iPhone pictures, which only the system can read. `sips` is part of macOS.
+#[cfg(target_os = "macos")]
 fn to_jpeg(path: &Path) -> Result<PathBuf, String> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let file = format!(

@@ -59,9 +59,9 @@ const EXPIRED: &str = "The sign-in page expired. Try again.";
 const DENIED: &str = "The request was denied in the browser.";
 const UNFINISHED: &str = "Sign-in didn’t finish. Try again.";
 const NOT_SAVED: &str =
-    "Couldn’t save your sign-in on this Mac. Check app storage and permissions.";
+    "Couldn’t save your sign-in on this device. Check app storage and permissions.";
 const NOT_REMOVED: &str =
-    "Couldn’t remove your sign-in from this Mac. Check app storage and permissions.";
+    "Couldn’t remove your sign-in from this device. Check app storage and permissions.";
 
 type Token = Zeroizing<String>;
 
@@ -264,7 +264,7 @@ impl Studio {
         }
     }
 
-    /// Signs this Mac out even if the server cannot be told.
+    /// Signs this device out even if the server cannot be told.
     pub fn sign_out(&mut self) {
         #[cfg(debug_assertions)]
         if rune::is_headless() && self.account.wallet.session.is_some() {
@@ -285,7 +285,7 @@ impl Studio {
         self.account.state = State::Out;
         self.account.notify(
             "You’re signed out",
-            "Your projects stay on this Mac.",
+            "Your projects stay on this device.",
             false,
         );
         if let Some(saved) = saved {

@@ -2,7 +2,7 @@
 
 App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKovalenko/fframes) lo phần dựng hình và xuất file, [Rune](https://github.com/anomalyco/rune) lo phần giao diện.
 
-> **Đây là bản thử.** Mục đích là kiểm tra xem fframes và Rune có ghép được với nhau không. Hiện chỉ chạy trên macOS.
+> **Đây là bản thử.** Có gói tải về cho Mac Apple Silicon, Windows x64 và Linux x64. Xem [yêu cầu hệ thống và giới hạn](docs/cross-platform.md).
 
 ## Làm được gì
 
@@ -289,7 +289,7 @@ Các ngưỡng nhận số nguyên GiB. Nếu chỉ đổi giới hạn thì c�
 
 Push nhánh và PR chỉ chạy kiểm tra Linux. Để chạy kiểm thử đầy đủ trên macOS, vào **Actions → Verify → Run workflow**.
 
-Để đóng gói bản macOS, chọn **Actions → Release → Run workflow**. Sau khi kiểm tra đầy đủ, tải ZIP, DMG và `SHA256SUMS` trong **Artifacts**. Khi đẩy tag `v*`, workflow còn tạo bản nháp GitHub Release để duyệt trước khi công bố. Nếu thiếu danh tính ký, Rune ký ad-hoc. Xem [kế hoạch Windows và Linux](docs/cross-platform.md).
+Để thử đóng gói, chọn **Actions → Release → Run workflow** trên một nhánh. Đẩy tag `vX.Y.Z` từ commit đã vào `main` để tự động phát hành cho ba hệ điều hành lên GitHub và CMS. Xem [hướng dẫn phát hành và chạy lại](docs/cross-platform.md).
 
 ## Đo tốc độ và xuất thử
 

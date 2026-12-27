@@ -196,7 +196,7 @@ fn general(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
             k,
         ),
         note(
-            "Preferences stay on this Mac. Project edits are saved separately.",
+            "Preferences stay on this device. Project edits are saved separately.",
             k,
         ),
     ]
@@ -389,7 +389,7 @@ fn export(s: &Studio, width: f32, k: &Kit) -> Vec<El> {
     }
     vec![
         group(
-            "MP4 · H.264",
+            emotion_render::EXPORT_FORMAT,
             vec![
                 resolution,
                 setting(
@@ -488,7 +488,7 @@ fn storage(s: &Studio, k: &Kit) -> Vec<El> {
     }
     vec![
         group("Folders", controls, k),
-        group("On this Mac", usage, k),
+        group("On this device", usage, k),
         note(
             "Only generated previews from closed projects with available originals are eligible for cleanup.",
             k,
@@ -537,8 +537,14 @@ fn shortcuts(s: &Studio, k: &Kit) -> Vec<El> {
 }
 fn about(s: &Studio, k: &Kit) -> Vec<El> {
     let version = format!(
-        "Emotion Studio {} · macOS · {}",
+        "Emotion Studio {} · {} · {}",
         env!("CARGO_PKG_VERSION"),
+        match std::env::consts::OS {
+            "macos" => "macOS",
+            "windows" => "Windows",
+            "linux" => "Linux",
+            other => other,
+        },
         std::env::consts::ARCH
     );
     vec![

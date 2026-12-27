@@ -1,14 +1,15 @@
 //! Private IPC per agent turn, beside that turn's copy of studio.
 //! There is deliberately no approval, raw HTTP, key or file-read operation.
+#[cfg(unix)]
 mod pipes;
 use super::*;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{
-    io::Read,
-    os::unix::net::{UnixListener, UnixStream},
-    time::Duration,
-};
+#[cfg(unix)]
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::{io::Read, time::Duration};
+#[cfg(windows)]
+use uds_windows::{UnixListener, UnixStream};
 
 const LIMIT: u64 = 128 * 1024;
 const CLOSED: &str = "Studio tools require the active Emotion Studio project and agent session.";
@@ -24,6 +25,7 @@ struct Query {
 type Reply = mpsc::Sender<Answer<String>>;
 pub struct Bridge {
     listener: Option<UnixListener>,
+    #[cfg(unix)]
     inbox: Option<pipes::Inbox>,
     folder: PathBuf,
     pending: mpsc::Receiver<(Query, Reply)>,
@@ -40,12 +42,14 @@ impl Bridge {
             })
             .map_err(|error| tracing::warn!(%error, "AI agent commands unavailable"))
             .ok();
+        #[cfg(unix)]
         let inbox = pipes::Inbox::open(dir.path())
             .map_err(|error| tracing::warn!(%error, "Studio pipe transport unavailable"))
             .ok();
         let (sender, pending) = mpsc::sync_channel(4);
         Self {
             listener,
+            #[cfg(unix)]
             inbox,
             folder,
             pending,
@@ -54,6 +58,7 @@ impl Bridge {
         }
     }
     fn receive(&self) -> Option<(Query, Reply)> {
+        #[cfg(unix)]
         if let Some(inbox) = &self.inbox {
             inbox.poll(&self.sender);
         }
@@ -154,6 +159,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     // proposal or a timeline edit, including when Studio returns an error.
     let mut stream = match UnixStream::connect(&path) {
         Ok(stream) => stream,
+        #[cfg(unix)]
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             return pipes::call(path.parent().ok_or(CLOSED)?, &q).map_err(|e| match e.kind() {
                 std::io::ErrorKind::PermissionDenied => {
@@ -475,7 +481,7 @@ mod tests {
 
     #[test]
     fn turn_socket_transmits_only_typed_requests_and_closes_with_turn() {
-        let dir = tempfile::Builder::new().tempdir_in("/tmp").unwrap();
+        let dir = crate::tools::command_dir().unwrap();
         let path = dir.path().join("ai.sock");
         let folder = dir.path().to_owned();
         let b = Bridge::open(dir, folder.clone());

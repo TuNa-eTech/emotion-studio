@@ -58,6 +58,15 @@ pub const RUNTIMES: [Artifact; 2] = [
     },
 ];
 
+#[cfg(windows)]
+pub fn external(name: &str) -> Option<PathBuf> {
+    let executable = format!("{name}.exe");
+    std::env::split_paths(&std::env::var_os("PATH")?)
+        .filter(|path| path.is_absolute())
+        .map(|dir| dir.join(&executable))
+        .find(|file| file.is_file())
+}
+#[cfg(unix)]
 pub fn external(name: &str) -> Option<PathBuf> {
     ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
         .iter()

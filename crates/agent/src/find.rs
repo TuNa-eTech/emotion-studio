@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use crate::{Agent, args, text};
 
 /// Where installers put programs. An app started from the Finder knows none of these.
+#[cfg(unix)]
 const FOLDERS: [&str; 6] = [
     ".local/bin",
     ".bun/bin",
@@ -21,6 +22,7 @@ const FOLDERS: [&str; 6] = [
     "/usr/local/bin",
 ];
 /// Around the path in what a login shell prints, as its start files may print too.
+#[cfg(unix)]
 const MARK: &str = "__emotion_path__";
 const PATIENCE: Duration = Duration::from_secs(20);
 
@@ -56,7 +58,20 @@ pub enum Missing {
 }
 
 impl Tools {
+    #[cfg(windows)]
+    pub fn find() -> Self {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let npm = std::env::var_os("APPDATA").map(|p| PathBuf::from(p).join("npm"));
+        let local = std::env::home_dir().map(|p| p.join(".local/bin"));
+        let paths = std::env::split_paths(&path)
+            .chain(npm)
+            .chain(local)
+            .filter(|p| p.is_absolute());
+        Self::at(std::env::join_paths(paths).unwrap_or_default())
+    }
+
     /// Looks where the person's terminal does. Starts a shell, so it can take a second.
+    #[cfg(unix)]
     pub fn find() -> Self {
         let shell = std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into());
         let mut command = Command::new(shell);
@@ -89,8 +104,14 @@ impl Tools {
     }
 
     pub fn program(&self, agent: Agent) -> Option<PathBuf> {
+        #[cfg(windows)]
+        let extensions = ["exe", "cmd", "bat"];
+        #[cfg(unix)]
+        let extensions = [""];
         std::env::split_paths(&self.path)
-            .map(|folder| folder.join(agent.program()))
+            .flat_map(|folder| {
+                extensions.map(|ext| folder.join(agent.program()).with_extension(ext))
+            })
             .find(|file| file.is_file())
     }
 
@@ -347,6 +368,18 @@ fn strings(list: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_agent_is_found_in_a_directory_with_spaces() {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("agent tools");
+        std::fs::create_dir(&bin).unwrap();
+        let exe = bin.join(format!("codex{}", std::env::consts::EXE_SUFFIX));
+        std::fs::write(&exe, "").unwrap();
+        let tools = Tools::at(std::env::join_paths([bin]).unwrap());
+        assert_eq!(tools.program(Agent::Codex), Some(exe));
+        assert_eq!(tools.program(Agent::Claude), None);
+    }
 
     #[test]
     fn antigravity_lists_each_model_once() {

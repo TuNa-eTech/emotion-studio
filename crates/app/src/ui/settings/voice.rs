@@ -31,7 +31,7 @@ pub(super) fn connection(s: &Studio, k: &Kit) -> El {
         Some(Remove) => "Removing key…",
         _ if l.needs_key && saved => "Check your saved key or replace it in Manage key.",
         _ if l.needs_key => p.message.as_deref().unwrap_or("Enter a key to reconnect."),
-        _ if saved && !a.eleven => "Disabled · Settings kept on this Mac",
+        _ if saved && !a.eleven => "Disabled · Settings kept on this device",
         _ => p.message.as_deref().unwrap_or(if saved {
             "Saved settings · Refresh to load voices"
         } else {
@@ -497,8 +497,9 @@ pub(super) fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
             k,
         ));
     }
+    #[cfg(target_os = "macos")]
     rows.push(group(
-        "On this Mac",
+        "On this device",
         vec![setting(
             s,
             "System voice",

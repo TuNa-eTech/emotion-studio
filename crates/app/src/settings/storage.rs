@@ -3,7 +3,6 @@ use crate::{export::megabytes, studio::Studio};
 use emotion_library::Library;
 use std::{
     fs,
-    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc,
@@ -16,10 +15,7 @@ use std::{
 struct Preview {
     path: PathBuf,
     source: PathBuf,
-    device: u64,
-    inode: u64,
-    bytes: u64,
-    changed: (i64, i64),
+    stamp: crate::file_access::FileStamp,
 }
 impl Preview {
     fn inspect(path: &Path, source: &Path) -> Option<Self> {
@@ -39,17 +35,10 @@ impl Preview {
         {
             return None;
         }
-        let m = fs::symlink_metadata(path).ok()?;
-        if !m.is_file() || m.nlink() != 1 {
-            return None;
-        }
         Some(Self {
             path: path.to_owned(),
             source: source.to_owned(),
-            device: m.dev(),
-            inode: m.ino(),
-            bytes: m.len(),
-            changed: (m.ctime(), m.ctime_nsec()),
+            stamp: crate::file_access::FileStamp::inspect(path).ok()?,
         })
     }
     fn remove(&self) -> std::io::Result<bool> {
@@ -232,7 +221,7 @@ impl Disk {
         format!(
             "{} preview files ({}) from closed projects. Originals and exports are kept.",
             u.eligible.len(),
-            megabytes(u.eligible.iter().map(|v| v.bytes).sum())
+            megabytes(u.eligible.iter().map(|v| v.stamp.bytes).sum())
         )
     }
     pub fn poll(&mut self) -> bool {
@@ -326,7 +315,7 @@ impl Studio {
                     }
                     if u.eligible.contains(&file) {
                         match file.remove() {
-                            Ok(true)=>{freed+=file.bytes;skipped-=1;}
+                            Ok(true)=>{freed+=file.stamp.bytes;skipped-=1;}
                             Ok(false)=>(),
                             Err(_)=>{errors+=1;skipped-=1;}
                         }
@@ -368,7 +357,6 @@ impl Studio {
 mod tests {
     use super::*;
     use emotion_project::{Asset, Media, Project};
-    use std::os::unix::fs::symlink;
 
     #[test]
     fn only_reviewed_regenerable_previews_from_closed_projects_can_be_removed() {
@@ -424,9 +412,12 @@ mod tests {
         fs::write(&light, b"replaced").unwrap();
         assert!(!reviewed.remove().unwrap());
         fs::remove_file(&light).unwrap();
-        symlink(&source, &light).unwrap();
-        assert!(scan.run(&stop).unwrap().eligible.is_empty());
-        fs::remove_file(&light).unwrap();
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&source, &light).unwrap();
+            assert!(scan.run(&stop).unwrap().eligible.is_empty());
+            fs::remove_file(&light).unwrap();
+        }
         fs::hard_link(&source, &light).unwrap();
         assert!(scan.run(&stop).unwrap().eligible.is_empty());
         fs::remove_file(&light).unwrap();

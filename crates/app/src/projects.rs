@@ -1,7 +1,6 @@
 //! The project list: what the sidebar shows and does.
 
 use std::collections::HashMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -22,13 +21,10 @@ const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
 // Use the directory, since saving edits replaces project.json.
 pub(crate) fn trust_key(library: &Library, id: &str) -> Option<String> {
     let folder = library.folder(id);
-    let info = folder.symlink_metadata().ok()?;
-    if !info.is_dir() {
-        return None;
-    }
+    let identity = crate::file_access::directory_id(&folder).ok()?;
     let path = folder.canonicalize().ok()?;
     let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
-    Some(format!("chat-trust-{hash:x}-{}", info.ino()))
+    Some(format!("chat-trust-{hash:x}-{identity}"))
 }
 
 pub struct Projects {

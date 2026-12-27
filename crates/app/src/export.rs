@@ -239,7 +239,14 @@ impl Exporter {
                 None => recent.into_iter().chain(movies()).collect(),
             };
             let folder = folders.into_iter().find(|dir| {
-                dir.is_dir() && rustix::fs::access(dir, rustix::fs::Access::WRITE_OK).is_ok()
+                #[cfg(unix)]
+                {
+                    dir.is_dir() && rustix::fs::access(dir, rustix::fs::Access::WRITE_OK).is_ok()
+                }
+                #[cfg(windows)]
+                {
+                    dir.is_dir() && tempfile::tempfile_in(dir).is_ok()
+                }
             });
             let _ = tx.send(folder);
             if let Some(w) = wake {
@@ -406,8 +413,16 @@ pub fn megabytes(bytes: u64) -> String {
 
 /// Where videos go unless the user says otherwise.
 pub fn movies() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(Path::new(&home).join("Movies"))
+    let home = std::env::home_dir()?;
+    #[cfg(target_os = "macos")]
+    {
+        Some(home.join("Movies"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let videos = home.join("Videos");
+        Some(if videos.is_dir() { videos } else { home })
+    }
 }
 
 #[cfg(test)]

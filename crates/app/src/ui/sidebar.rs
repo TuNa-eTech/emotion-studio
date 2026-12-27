@@ -125,7 +125,7 @@ fn workspace(open: bool, k: &Kit) -> El {
     let choose = |s: &mut Studio, tx: &mut Tx| {
         let (id, words) = account::action(s);
         let menu = PopupMenu::new()
-            .item(PopupItem::new("here", "On this Mac").checked(true))
+            .item(PopupItem::new("here", "On this device").checked(true))
             .separator()
             .item(PopupItem::new("billing", "Plans & credits…"))
             .item(PopupItem::new(id, words))

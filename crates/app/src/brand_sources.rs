@@ -187,6 +187,7 @@ pub fn panel(s: &Studio, _width: f32, k: &Kit) -> El {
             .gap(8.)
             .child(
                 button("Choose PDF")
+                    .disabled(!cfg!(target_os = "macos"))
                     .on_press(|s: &mut Studio, t: &mut Tx| s.choose_source(t, true))
                     .build(k)
                     .key("brand-source-pdf"),
@@ -211,7 +212,11 @@ pub fn panel(s: &Studio, _width: f32, k: &Kit) -> El {
             })
             .build(k)
             .key("brand-source-fetch");
-        let local = "Files stay on this Mac. Scan hex codes in the first 50 PDF pages or estimate colors from the first 5 minutes of video. No AI charges.";
+        let local = if cfg!(target_os = "macos") {
+            "Files stay on this device. Scan hex codes in the first 50 PDF pages or estimate colors from the first 5 minutes of video. No AI charges."
+        } else {
+            "Estimate colors locally from the first 5 minutes of video using FFmpeg. PDF scanning requires macOS."
+        };
         let network = "Fetch once contacts this public URL directly. It reads inline hex codes without following redirects or loading linked styles. The URL is saved with selected colors.";
         return body
             .child(muted(local, k))

@@ -173,7 +173,7 @@ fn connections(s: &Studio, d: &Data, k: &Kit) -> Vec<El> {
             buttons()
                 .child(
                     label(
-                        "Encrypted on this Mac. Connect checks the model catalog.",
+                        "Encrypted on this device. Connect checks the model catalog.",
                         k,
                     )
                     .min_w(0.)

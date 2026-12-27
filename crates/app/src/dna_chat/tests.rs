@@ -1,8 +1,11 @@
 use super::*;
 
+#[cfg(unix)]
 use emotion_agent::Tools;
 use emotion_library::dna::{Group, Rule, uid};
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 fn setup() -> (Chat, Profile) {
@@ -118,6 +121,7 @@ fn variants_remain_reviewable_after_reopening_only_this_profile() {
 }
 
 #[test]
+#[cfg(unix)]
 fn simulated_cli_runs_in_scratch_and_a_stopped_result_cannot_commit() {
     let (mut chat, p) = setup();
     chat.set_agent(Agent::Codex);

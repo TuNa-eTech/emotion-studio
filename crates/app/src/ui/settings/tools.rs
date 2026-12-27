@@ -73,7 +73,9 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
     let status = if s.projects.trust_key.is_none() {
         format!("Cannot verify the folder for “{title}”. Each message needs approval.")
     } else if trusted {
-        format!("Trusted on this Mac. Messages in “{title}” go directly to the agent you choose.")
+        format!(
+            "Trusted on this device. Messages in “{title}” go directly to the agent you choose."
+        )
     } else {
         format!(
             "Ask before each message in “{title}”. Trust skips this prompt for all agents you choose, even after reopening the project."
@@ -125,6 +127,12 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
     ]
 }
 pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {
+    if !cfg!(target_os = "macos") {
+        return vec![note(
+            "You can still use connected providers in Voice & Audio and your own CLI in Chat agents.",
+            k,
+        )];
+    }
     let access = &s.chat.choice.access;
     let mut weights = Vec::new();
     let mut runtimes = Vec::new();
@@ -274,7 +282,7 @@ pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {
         group("Models", weights, k),
         group("Runtimes", runtimes, k),
         note(
-            "Downloads use the internet. Your media stays on this Mac during local processing.",
+            "Downloads use the internet. Your media stays on this device during local processing.",
             k,
         ),
     ]

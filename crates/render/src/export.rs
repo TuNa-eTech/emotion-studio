@@ -8,7 +8,6 @@ use fframes::{
     AbortSignal, DynamicMediaProvider, EncoderOptions, FFramesLogger, FFramesLoggerVariant,
     RenderOptions, Video, YuvMatrix,
 };
-use fframes_skia_renderer::metal::SkiaMetalCtx;
 use fframes_skia_renderer::{SkiaFFramesRenderer, SkiaPipelineConfig};
 
 use crate::Error;
@@ -188,8 +187,8 @@ pub(crate) fn write<V: Video + Sync + Send>(
     let drafts = Drafts::new(output)?;
     let fframes::VideoSize { width, height } =
         fframes::VideoSize::new_scaled(format.size[0], format.size[1], format.scale);
-    let gpu = SkiaMetalCtx::new(width, height)?;
-    let backend = SkiaFFramesRenderer::new_metal(&gpu, SkiaPipelineConfig::default())?;
+    let context = crate::backend::context(width, height)?;
+    let backend = SkiaFFramesRenderer::new(SkiaPipelineConfig::default(), &context);
     let options = RenderOptions {
         media: Some(media),
         override_fps: Some(format.fps as usize),
@@ -199,7 +198,7 @@ pub(crate) fn write<V: Video + Sync + Send>(
         abort_signal: Some(&progress.stop),
         tmp_files_directory: Some(&drafts.parts),
         video_encoder_options: EncoderOptions {
-            preferred_encoder: Some("h264_videotoolbox"),
+            preferred_encoder: Some(crate::backend::ENCODER),
             color_matrix: YuvMatrix::Bt709,
             bitrate: Some(format.bitrate),
             gop_size: format.keyframes,

@@ -15,7 +15,6 @@ use emotion_ai_runtime::{Data, Job, Queue, ResultInfo, State};
 pub use media::{Placement, place};
 use rune::TextEdit;
 use std::{
-    fs,
     path::{Path, PathBuf},
     sync::mpsc,
 };
@@ -132,7 +131,7 @@ impl Ai {
     }
     pub fn config(&mut self, f: impl FnOnce(&mut Config) -> Answer<()>) {
         self.message = match self.change(|d| f(&mut d.config)) {
-            Ok(()) => "Saved on this Mac.".into(),
+            Ok(()) => "Saved on this device.".into(),
             Err(e) => e,
         }
     }

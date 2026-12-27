@@ -305,7 +305,7 @@ impl Studio {
         if let Some(success) = panel.audio.as_mut().and_then(preview::Audio::poll) {
             if !success {
                 panel.preview_error =
-                    Some("Playback failed. Check the audio output on this Mac.".into());
+                    Some("Playback failed. Check the audio output on this device.".into());
             }
             return true;
         }

@@ -292,7 +292,7 @@ impl Studio {
         self.dna.notice = Some(if publish {
             format!("Saved version {}", next.revision)
         } else {
-            "Draft saved on this Mac".into()
+            "Draft saved on this device".into()
         });
         let summary = Summary::from(&next);
         if publish {
@@ -452,7 +452,7 @@ impl Studio {
                 match self.edit_observation(&form) {
                     Ok(()) => {
                         self.dna.form = None;
-                        self.dna.notice = Some("Sources updated on this Mac.".into());
+                        self.dna.notice = Some("Sources updated on this device.".into());
                     }
                     Err(e) => self.dna.error = Some(e),
                 }

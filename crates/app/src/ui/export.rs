@@ -180,7 +180,7 @@ fn summary(s: &Studio, k: &Kit, width: f32, short: bool, narrow: bool, editing: 
             ),
         ))
         .child(meta(
-            "MP4 · H.264".into(),
+            emotion_render::EXPORT_FORMAT.into(),
             if audio { "AAC · 48 kHz" } else { "No audio" }.into(),
         ))
         .child(line(k));

@@ -7,17 +7,31 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Exercise the Windows/Linux rendering path on macOS, including proxy and MP4 export.
+software-renderer = []
+
 [dependencies]
 emotion-project.workspace = true
 fframes.workspace = true
+fframes_skia_renderer.workspace = true
 image.workspace = true
 sha2.workspace = true
 ttf-parser = "0.25.1"
 
-# Only macOS is wired up so far. Other systems need the `vulkan` feature and `SkiaVulkanCtx`.
 [target.'cfg(target_os = "macos")'.dependencies]
 fframes = { workspace = true, features = ["videotoolbox"] }
 fframes_skia_renderer = { workspace = true, features = ["metal"] }
+
+# Keep a source-built FFmpeg runnable on older CPUs than the Linux build host.
+# Windows links the shared FFmpeg distribution selected by FFMPEG_DIR.
+[target.'cfg(target_os = "linux")'.dependencies]
+fframes = { workspace = true, features = ["build-portable"] }
+
+# Match rust-skia's prebuilt Ganesh archives on these targets. The renderer
+# uses raster surfaces and does not need a Vulkan device or a display.
+[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
+skia-safe = { version = "0.153.3", features = ["vulkan"] }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -6,7 +6,7 @@ use fframes_skia_renderer::SkiaFrameRenderer;
 
 use crate::composition::{Lightened, with_composition};
 use crate::sources::Sources;
-use crate::{Error, gpu};
+use crate::{Error, preview_context};
 
 /// A small picture, as packed RGBA in sRGB.
 pub struct Picture {
@@ -91,8 +91,8 @@ pub fn timeline_pictures(
         scale_resolution: scale,
         ..Default::default()
     };
-    let gpu = gpu()?;
-    let mut renderer = SkiaFrameRenderer::new(&gpu);
+    let context = preview_context()?;
+    let mut renderer = SkiaFrameRenderer::new(&context);
     with_composition!(project.clone(), &media, scale, video => {
         video.set_light(true);
         let mut previewer = Previewer::new(&video, &options)?;

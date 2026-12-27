@@ -597,7 +597,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         let trust = s.projects.trust_key.is_some() && !s.project_trusted();
         if trust {
             review = review.child(detail(
-                "Trust sends this message and remembers your approval for all agents in this project on this Mac. Revoke in Settings → Chat agents.",
+                "Trust sends this message and remembers your approval for all agents in this project on this device. Revoke in Settings → Chat agents.",
                 k,
             ));
         }
