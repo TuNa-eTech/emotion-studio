@@ -64,6 +64,7 @@ mod timeline;
 mod timeline_refs;
 mod tools;
 mod ui;
+mod updates;
 mod viewer;
 mod watch;
 mod workflow;

@@ -97,7 +97,26 @@ pub struct Managed {
 }
 type Assets = (String, Vec<Asset>);
 type Identity = (String, String);
+
+// The UI thread owns this count across project and account changes. A parked
+// receiver can outlive its worker, and signing out drops receivers immediately.
+thread_local! {
+    static WORKERS: Arc<()> = Arc::new(());
+}
+
+fn spawn_worker(run: impl FnOnce() + Send + 'static) -> std::thread::JoinHandle<()> {
+    let guard = WORKERS.with(Arc::clone);
+    std::thread::spawn(move || {
+        let _guard = guard;
+        run();
+    })
+}
+
 impl Managed {
+    pub fn blocks_restart(&self) -> bool {
+        self.busy() || WORKERS.with(Arc::strong_count) > 1
+    }
+
     pub(super) fn leave_project(&mut self) {
         let mut parked = std::mem::take(&mut self.parked);
         if let (Some(id), Some(key), Some(rx)) =
@@ -143,7 +162,7 @@ impl Managed {
         }
         self.error = None;
         self.remember(row.clone());
-        std::thread::spawn(move || {
+        spawn_worker(move || {
             let result = match work {
                 Work::Create(submit) => {
                     let (intent, inputs, terms) = *submit;
@@ -488,7 +507,7 @@ impl Studio {
                     let (tell, rx) = mpsc::channel();
                     f.estimate_rx = Some(rx);
                     let cache = f.cache.take().filter(|(old, _)| old == &inputs);
-                    std::thread::spawn(move || {
+                    spawn_worker(move || {
                         let result = match cache {
                             Some((_, bundle)) => inputs
                                 .iter()
@@ -515,7 +534,7 @@ impl Studio {
             self.media.files.clone(),
             self.projects.open.clone(),
         );
-        std::thread::spawn(move || {
+        spawn_worker(move || {
             let _ = tell.send(Bundle::prepare(&doc, &files, &id, &[input]));
         });
         tx.wake_after(Duration::from_millis(80));
@@ -845,4 +864,33 @@ impl Studio {
             .run(ctx, record, Work::Create(Box::new((intent, inputs, None))));
         Ok(result)
     }
+}
+
+#[test]
+fn restart_waits_for_workers_even_after_parking_or_changing_accounts() {
+    let mut managed = Managed::default();
+    for reset_account in [false, true] {
+        let (tx, rx) = mpsc::channel();
+        let (finish, wait) = mpsc::channel();
+        let worker = spawn_worker(move || {
+            wait.recv().unwrap();
+            drop(tx);
+        });
+        managed.identity = Some(("account".into(), "project".into()));
+        managed.active = Some("key".into());
+        managed.rx = Some(rx);
+        assert!(managed.blocks_restart());
+        managed.leave_project();
+        assert_eq!(managed.parked.len(), 1);
+        if reset_account {
+            managed = Managed::default();
+        }
+        assert!(!managed.busy());
+        assert!(managed.blocks_restart());
+        finish.send(()).unwrap();
+        worker.join().unwrap();
+        assert!(!managed.blocks_restart());
+    }
+    managed.available = Some(("key".into(), vec![]));
+    assert!(managed.blocks_restart());
 }

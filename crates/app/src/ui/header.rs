@@ -1,9 +1,14 @@
-use rune::{ChromeInsets, El, text};
-use rune_kit::{Button, ButtonVariant, ControlSize, Kit, WindowTitlebar};
+use rune::{ChromeInsets, El, Tx, text};
+use rune_kit::{
+    Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, WindowTitlebar,
+};
 
+use super::icons;
 use crate::layout::HEADER;
 use crate::pages::Page;
+use crate::settings::Section;
 use crate::studio::Studio;
+use crate::updates::Phase;
 
 /// Replaces the window's title bar, so it also moves the window.
 pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
@@ -46,6 +51,42 @@ pub fn view(s: &Studio, insets: ChromeInsets, k: &Kit) -> El {
                 .font(k.ty.small)
                 .color(k.c.danger.fg),
         );
+    // Leaving Brand kits resets the open form. Never offer that detour for an update.
+    } else if !matches!(s.pages.now, Page::BrandKits | Page::CreativeDna)
+        && !s.updates.dismissed
+        && matches!(
+            s.updates.phase,
+            Phase::Available { .. } | Phase::Ready { .. }
+        )
+    {
+        let ready = matches!(s.updates.phase, Phase::Ready { .. });
+        bar = bar
+            .leading(
+                Button::new(if ready {
+                    "Update ready"
+                } else {
+                    "Update available"
+                })
+                .variant(ButtonVariant::Outline)
+                .icon(&icons::IMPORT)
+                .help("View software updates")
+                .on_press(|s: &mut Studio, tx: &mut Tx| {
+                    s.go(Page::Settings);
+                    s.settings.focus = Some("update-notice".into());
+                    s.visit_settings(Section::About, Some("Software updates"), tx);
+                })
+                .build(k)
+                .key("update-notice"),
+            )
+            .leading(
+                IconButton::new(&icons::CLOSE)
+                    .side(26.)
+                    .variant(IconButtonVariant::Ghost)
+                    .help("Dismiss update notice")
+                    .on_press(Studio::dismiss_update)
+                    .build(k)
+                    .key("update-dismiss"),
+            );
     }
     // The progress stays in view with the panel closed.
     let export = match s.exporter.status() {

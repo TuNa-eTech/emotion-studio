@@ -56,6 +56,7 @@ pub struct Studio {
     pub history: History,
     pub projects: Projects,
     pub pages: Pages,
+    pub updates: crate::updates::Updates,
     pub settings: crate::settings::Settings,
     pub ai: crate::ai::Ai,
     pub account: crate::account::Account,
@@ -181,6 +182,13 @@ impl Studio {
         media.browser.used = prefs.get("catalog-usage").unwrap_or_default();
         let mut studio = Self {
             splash: None,
+            updates: crate::updates::Updates::new(
+                prefs.get("automatic-updates").unwrap_or(true),
+                prefs
+                    .path()
+                    .and_then(|p| p.parent())
+                    .map(|dir| dir.join("updates")),
+            ),
             panels: prefs.get(PANELS).unwrap_or_default(),
             timeline: Timeline::new(project.fps, prefs.get(SWITCHES).unwrap_or_default()),
             canvas: Canvas::new(look),
@@ -270,6 +278,9 @@ impl Studio {
             && self.prefs.is_persistent()
             && let Some(dir) = self.prefs.path().and_then(|p| p.parent())
         {
+            if !cfg!(debug_assertions) && self.playback_test.is_none() && !has_flag("--autoplay") {
+                self.updates.startup();
+            }
             self.downloads.startup(
                 &mut self.chat.choice.access,
                 dir.join("models"),
@@ -363,6 +374,7 @@ impl Studio {
         redraw |= self.poll_ai(tx);
         redraw |= self.poll_account(now, tx);
         redraw |= self.poll_managed(now, tx);
+        redraw |= self.poll_updates(now, tx);
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
             tx.wake_after(Duration::from_secs(1));
@@ -710,6 +722,7 @@ impl Studio {
 
     /// Runs as the window closes.
     pub fn close(&mut self, _: &mut Tx) {
+        self.updates.shutdown();
         self.save_review_draft();
         self.close_dna_chat();
         self.close_chat();

@@ -39,6 +39,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | brand-preview | Find Mây Coffee using `@May Coffee`, review the full project and request before and after frames at 860 × 560. |
 | brand-audit, brand-undo | Pin a version, confirm a second check finds two matches and offers no fixes. Separately verify one undo restores both styles and enables redo. |
 | settings, typing | Settings navigation is reachable. Typing `voice` keeps focus and shows results. |
+| update-ready, update-downloading, update-failed, update-current | At 860 × 560, follow the title bar notice to About, search for updates by keyboard and reach Cancel during a download. Check the progress bar, restart action, release notes, automatic downloads and retry after failure. Scripted snapshots use local fixtures without contacting the release service or launching an installer. |
 | sign-in-offline | With no server to reach, signing in says why it failed and can be tried again. |
 | chat, reference, workflow, escape | Start suggestions using the three shortcuts. Escape dismisses abilities while keeping the draft and focus. |
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |

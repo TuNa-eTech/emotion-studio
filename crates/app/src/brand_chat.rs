@@ -109,6 +109,10 @@ impl Job {
     }
 }
 impl Chat {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     pub(crate) fn set_brand_refs(&mut self, ids: Vec<String>) {
         self.refs = ids;
         self.message.clear();

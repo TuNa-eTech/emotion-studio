@@ -17,7 +17,7 @@ enum Job {
     /// Writes another file of a project.
     Write(PathBuf, Vec<u8>),
     /// Answers once every save before it is done.
-    Flush(mpsc::Sender<()>),
+    Flush(mpsc::Sender<bool>),
 }
 
 /// What the worker reports.
@@ -84,9 +84,14 @@ impl Saver {
 
     /// Waits until every project given so far is on disk.
     pub fn flush(&self) {
+        self.flush_checked();
+    }
+
+    /// A failed save must block an update until a write to that same file succeeds.
+    pub fn flush_checked(&self) -> bool {
         let (reply, answer) = mpsc::channel();
         self.send(Job::Flush(reply));
-        let _ = answer.recv();
+        answer.recv().unwrap_or(false)
     }
 
     /// Finishes the saves, skips the remaining thumbnails and stops.
@@ -112,6 +117,8 @@ impl Saver {
 /// Saves first; thumbnails wait until nothing else is asked for.
 fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell: impl Fn(Done)) {
     let mut undrawn = BTreeSet::new();
+    let mut failed_projects = BTreeSet::new();
+    let mut failed_files = BTreeSet::new();
     let draw = |id: String| {
         if closing.load(Ordering::Relaxed) {
             return;
@@ -145,6 +152,11 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
         match job {
             Some(Job::Save(id, project)) => {
                 let saved = library.save(&id, &project);
+                if saved.is_ok() {
+                    failed_projects.remove(&id);
+                } else {
+                    failed_projects.insert(id.clone());
+                }
                 tell(Done::Saved(saved.map_err(|e| e.to_string())));
                 undrawn.insert(id);
             }
@@ -157,6 +169,9 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
                     std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path));
                 if let Err(error) = written {
                     tracing::warn!(%error, path = %path.display(), "file not written");
+                    failed_files.insert(path);
+                } else {
+                    failed_files.remove(&path);
                 }
             }
             Some(Job::Flush(reply)) => {
@@ -164,7 +179,7 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
                 if rune::is_headless() {
                     std::mem::take(&mut undrawn).into_iter().for_each(&draw);
                 }
-                let _ = reply.send(());
+                let _ = reply.send(failed_projects.is_empty() && failed_files.is_empty());
             }
             None => return,
         }
@@ -174,6 +189,23 @@ fn run(library: &Library, jobs: &mpsc::Receiver<Job>, closing: &AtomicBool, tell
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restart_waits_for_each_failed_save_to_recover() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let mut saver = Saver::spawn(library);
+        let path = root.path().join("missing").join("draft");
+        saver.write(path.clone(), vec![1]);
+        assert!(!saver.flush_checked());
+        saver.write(root.path().join("another"), vec![2]);
+        assert!(!saver.flush_checked());
+        std::fs::create_dir(path.parent().unwrap()).unwrap();
+        saver.write(path, vec![3]);
+        assert!(saver.flush_checked());
+        saver.finish();
+        assert!(!saver.flush_checked());
+    }
 
     #[test]
     fn finishing_writes_every_save_in_order() {

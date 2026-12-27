@@ -37,6 +37,10 @@ fn snapshot(k: &Profile) -> (String, u64, u64) {
 }
 
 impl Sources {
+    pub fn busy(&self) -> bool {
+        self.job.is_some()
+    }
+
     fn merge(&self, k: &Profile) -> Result<Profile, String> {
         if self.base != Some(snapshot(k)) {
             return Err("Draft changed. Discard these samples and read the source again.".into());

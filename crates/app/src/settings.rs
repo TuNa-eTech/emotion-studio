@@ -163,6 +163,16 @@ pub const ITEMS: &[Item] = &[
         "model voice character alias default audio",
     ),
     Item(About, "Version", "build phien ban"),
+    Item(
+        About,
+        "Software updates",
+        "check for updates install new version release notes cap nhat phien ban moi",
+    ),
+    Item(
+        About,
+        "Automatic downloads",
+        "automatic updates background daily tu dong tai ve",
+    ),
     Item(About, "Licenses", "open source giay phep"),
 ];
 pub const KEYS: &[(&str, &str, &str)] = &[
@@ -562,6 +572,10 @@ mod tests {
             ("phụ đề", "Whisper"),
             ("PHU DE", "Whisper"),
             ("2k", "Resolution"),
+            ("phiên bản", "Version"),
+            ("check for updates", "Software updates"),
+            ("cập nhật", "Software updates"),
+            ("automatic downloads", "Automatic downloads"),
             ("api key", "ElevenLabs"),
             ("gemini", "Google Gemini"),
             ("keychain", "Local key storage"),
@@ -569,7 +583,7 @@ mod tests {
             ("tin cậy", "Trust this project"),
             ("cmd+k", "Find a project or run a command"),
         ] {
-            assert_eq!(results(q)[0].1, first);
+            assert_eq!(results(q).first().map(|item| item.1), Some(first), "{q}");
         }
         assert!(results("impossible-result").is_empty());
     }

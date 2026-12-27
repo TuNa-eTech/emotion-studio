@@ -2,6 +2,7 @@
 mod billing;
 mod providers;
 mod tools;
+mod updates;
 mod voice;
 mod workspace;
 use super::{

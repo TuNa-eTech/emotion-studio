@@ -33,6 +33,17 @@ Chỉ tiếp tục khi bạn tin tưởng tệp và hệ điều hành chỉ c�
 
 Mac dùng Metal và VideoToolbox để xuất H.264. Windows và Linux dùng Skia CPU để dựng khung hình và xuất MPEG-4 Part 2 với âm thanh AAC trong MP4. Các tiện ích phụ thuộc macOS như giọng hệ thống qua `say`, nhập từ Keychain và cài tự động runtime AI dành cho Mac chỉ có trên Mac.
 
+## Cập nhật trong ứng dụng
+
+Bản 0.1.1 và các phiên bản cũ hơn cần cài thủ công một lần để có chức năng này. Sau đó, bản phát hành tự kiểm tra khi mở và mỗi 24 giờ. Nếu gặp lỗi mạng, ứng dụng thử lại sau một giờ. Trong **Settings → About → Software updates**, tắt **Automatic downloads** để chỉ kiểm tra và tải khi bạn yêu cầu. Dùng **Check for updates** để kiểm tra ngay. Khi có **Update ready**, bạn có thể tiếp tục làm việc, đóng thông báo hoặc chọn thời điểm cài. Hãy lưu các bản nháp trước khi cài.
+
+- Trên macOS, chọn **Install and restart**. Ứng dụng phải nằm trong Applications hoặc Applications của người dùng, đúng tên Emotion Studio.app và có quyền ghi. Nếu thiếu quyền, dùng bộ cài từ trang chủ.
+- Trên Windows, **Install and restart** mở Setup, đợi tiến trình cũ thoát rồi cài cho tài khoản hiện tại và mở lại Studio.
+- Trên Ubuntu 24.04, chọn **Open installer**, xác nhận trong trình cài đặt hệ thống rồi mở lại Studio từ Applications. Nếu máy chưa có trình xử lý DEB, dùng [trang tải xuống](https://emotionstudio.dev/).
+- Khi chạy `cargo xtask dev`, chỉ có kiểm tra và tải thủ công. Bản phát triển không thay thế bản đang cài.
+
+Ứng dụng chỉ dùng bản stable đã công bố tại `/v1/apps/emotion-studio/releases/latest`. Gói phải đúng nền tảng, định dạng, tên, kích thước tối đa 256 MiB và khớp SHA-256 từ cả CMS lẫn `SHA256SUMS` của tag GitHub công khai. Mỗi lần cài đều đọc lại metadata và kiểm tra tệp trên đĩa. Việc thu hồi bản phát hành có thể chịu độ trễ cache của API. Nếu không thể xác minh, ứng dụng giữ nguyên phiên bản đang dùng. Đây là kiểm tra tính toàn vẹn qua hai nguồn HTTPS, bộ cài vẫn chưa có chứng thư của nhà phát hành. Giữ nguyên cấu trúc tệp của GitHub và CMS để các phiên bản cũ tiếp tục nhận bản mới.
+
 ## Kiểm tra và khôi phục
 
 - Chạy **Actions → Release → Run workflow** trên nhánh để thử. `all` kiểm tra và đóng đủ bốn gói. `native` chỉ chạy bốn job đóng gói. Có thể chọn riêng từng kiến trúc. Riêng `v0.1.0`, DMG Intel được bổ sung sau khi công bố và có tệp `.sha256` riêng để giữ nguyên `SHA256SUMS` gốc.
