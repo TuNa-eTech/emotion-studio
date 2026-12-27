@@ -119,6 +119,7 @@ fn main() -> ExitCode {
         scenes: &[("middle", |s| s.seek(75))],
         ..AppSpec::new("Emotion Studio", layout::WINDOW, Studio::new, ui::view)
     })
+    .app_id(studio::APP_ID)
     .titlebar(Titlebar::new(layout::HEADER))
     .on_quit_request(Studio::confirm_export_quit)
     .on_close(Studio::close)

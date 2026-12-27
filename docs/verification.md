@@ -69,7 +69,7 @@ appropriate authorization and a separate environment.
 | --- | --- | --- |
 | Branch push, PR to main, merge to main, or manual CI | Linux portable checks only | None |
 | Manual Verify | Full macOS workspace, golden render and Rune tests | None |
-| Manual Release, `all` on a branch | Linux CI and Verify in parallel | Two Mac DMGs, Windows installer and Linux archive as Actions artifacts |
+| Manual Release, `all` on a branch | Linux CI and Verify in parallel | Two Mac DMGs, Windows installer and Ubuntu DEB as Actions artifacts |
 | Push a `v*` tag | Same as manual Release | Publish verified packages and SHA-256 checksums on GitHub and import all four into the CMS |
 
 CI uses Linux to check formatting, architecture, Rune pins, licenses, advisories,
@@ -81,7 +81,7 @@ keeps the Linux checks enabled.
 
 Use Verify on the desired ref for native evidence. Release builds packages in
 parallel with checks. Publication waits for both checks and all package smoke
-tests, including a copy from each DMG and an install and uninstall on Windows.
+tests, including a copy from each DMG and an install and uninstall on Windows and Ubuntu.
 Only the publishing job can write release files. See the
 [release guide](cross-platform.md) for platform requirements and reruns.
 

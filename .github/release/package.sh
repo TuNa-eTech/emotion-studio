@@ -31,8 +31,7 @@ case "$PLATFORM" in
     ldd "$name/emotion-studio" | tee "$RUNNER_TEMP/libraries"
     if grep -F 'not found' "$RUNNER_TEMP/libraries"; then exit 1; fi
     "./$name/emotion-studio" --version | grep -F "$VERSION"
-    tar -czf "packages/$name.tar.gz" "$name"
-    tar -tzf "packages/$name.tar.gz"
+    bash .github/release/linux/deb.sh
     ;;
   *) exit 1 ;;
 esac

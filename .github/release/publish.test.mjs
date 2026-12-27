@@ -30,6 +30,11 @@ test('publish the Windows installer and reject the old portable ZIP in its place
   assert.throws(() => manifest(tag, portable), /windows-x64\.exe/);
 });
 
+test('publish exactly one Ubuntu installer for Linux x64', () => {
+  const files = manifest(tag, github).assets.filter(a => a.platform === 'linux-x64');
+  assert.deepEqual(files.map(f => f.filename), ['Emotion-Studio-0.1.1-linux-x64.deb']);
+});
+
 test('public CMS downloads must match the original files, including bytes', async () => {
   const input = manifest(tag, github);
   const cms = { version: '0.1.1', status: 'published', channel: 'stable',

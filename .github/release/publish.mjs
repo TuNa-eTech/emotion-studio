@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const repo = 'TuNa-eTech/emotion-studio';
 const cms = 'https://api.emotionstudio.dev';
-const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.exe', 'linux-x64': '.tar.gz', 'macos-x64': '.dmg' };
+const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.exe', 'linux-x64': '.deb', 'macos-x64': '.dmg' };
 const gh = (...args) => execFileSync('gh', [...args, '--repo', repo], { encoding: 'utf8' }).trim();
 
 function checkRef(tag) {
@@ -68,7 +68,7 @@ async function publish(tag) {
   if (!existing) {
     const description = existsSync(notes)
       ? readFileSync(notes, 'utf8')
-      : title + '\n\nBản chưa ký cho Mac Apple Silicon, Mac Intel, Windows x64 và Linux x64.';
+      : title + '\n\nBản chưa ký cho Mac Apple Silicon, Mac Intel, Windows x64 và Ubuntu 24.04 x64. Xem hướng dẫn cài đặt và mã SHA-256 trên https://emotionstudio.dev/.';
     gh('release', 'create', tag, '--draft', '--verify-tag', '--title', title, '--notes', description);
     existing = JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,databaseId,name'));
   }
