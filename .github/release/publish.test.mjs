@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { manifest, names, verifyDownloads } from './publish.mjs';
+import { manifest, names, sync, verifyDownloads } from './publish.mjs';
 
 const tag = 'v0.1.0';
 const sha = data => 'sha256:' + createHash('sha256').update(data).digest('hex');
@@ -30,4 +30,25 @@ test('public CMS downloads must match the original files, including bytes', asyn
   await assert.rejects(verifyDownloads(input, cms, () => new Response('wrong')));
   cms.assets.pop();
   await assert.rejects(verifyDownloads(input, cms, url => new Response(url.split('/').pop())));
+});
+
+test('retry the exact manifest after a disconnect or temporary error, stop on conflicts', async () => {
+  const input = manifest(tag, github);
+  let issued = 0;
+  const authorize = () => 'test-' + ++issued;
+  const request = async (url, options) => {
+    if (!options.body) return new Response(url.split('/').pop());
+    assert.deepEqual(JSON.parse(options.body), input);
+    assert.equal(options.headers.Authorization, 'Bearer test-' + issued);
+    if (issued === 1) throw new TypeError('disconnect', { cause: new Error() });
+    if (issued === 2) return new Response('retry', { status: 503 });
+    return Response.json({ version: '0.1.0', status: 'published', channel: 'stable',
+      assets: input.assets.map(({ platform, ...file }) => ({
+        platform, file: { ...file, url: 'https://api.emotionstudio.dev/' + file.filename }
+      })) });
+  };
+  await sync(input, authorize, request, () => {});
+  assert.equal(issued, 3);
+  await assert.rejects(sync(input, authorize, () => new Response('conflict', { status: 409 }), () => {}));
+  assert.equal(issued, 4);
 });

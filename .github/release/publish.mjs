@@ -10,6 +10,12 @@ const cms = 'https://api.emotionstudio.dev';
 const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.zip', 'linux-x64': '.tar.gz' };
 const gh = (...args) => execFileSync('gh', [...args, '--repo', repo], { encoding: 'utf8' }).trim();
 
+function checkRef(tag) {
+  const remote = execFileSync('gh', ['api', 'repos/' + repo + '/commits/' + tag, '--jq', '.sha'], { encoding: 'utf8' });
+  const local = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' });
+  assert.equal(remote.trim(), local.trim(), 'The release tag moved after the build started');
+}
+
 export function names(tag) {
   assert.match(tag, /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/);
   return Object.entries(formats).map(([platform, ext]) => ({
@@ -50,6 +56,7 @@ export function manifest(tag, release) {
 }
 
 async function publish(tag) {
+  checkRef(tag);
   const title = 'Emotion Studio ' + tag;
   const notes = 'docs/releases/' + tag + '.md';
   let existing;
@@ -75,9 +82,11 @@ async function publish(tag) {
       assets.push({ ...item, ...await hash(file) });
     }
     writeFileSync('packages/SHA256SUMS', sums(assets));
+    assert.equal(metadata().draft, true, 'Draft published outside the workflow');
     gh('release', 'upload', tag, '--clobber', ...assets.map(a => 'packages/' + a.filename), 'packages/SHA256SUMS');
     assert.deepEqual(manifest(tag, metadata()).assets, assets);
-    gh('release', 'edit', tag, '--draft=false', '--verify-tag');
+    checkRef(tag);
+    gh('release', 'edit', tag, '--draft=false');
   }
   const publicRelease = metadata();
   assert.equal(publicRelease.draft, false);
@@ -117,24 +126,39 @@ export async function verifyDownloads(input, release, download = fetch) {
   }
 }
 
+// Publication is idempotent. A network disconnect may happen after the D1
+// commit, so retry the identical manifest with fresh OIDC credentials.
+export async function sync(input, authorize = token, request = fetch, pause = sleep) {
+  for (const wait of [0, 5000, 15000, 30000, 60000]) {
+    await pause(wait);
+    try {
+      const res = await request(cms + '/v1/apps/emotion-studio/github-release', {
+        method: 'POST', redirect: 'error', headers: {
+          Authorization: 'Bearer ' + await authorize(), 'Content-Type': 'application/json'
+        }, body: JSON.stringify(input)
+      });
+      if (res.ok) {
+        await verifyDownloads(input, await res.json(), request);
+        return;
+      }
+      console.warn('CMS HTTP', res.status, (await res.text()).slice(0, 400));
+      if (res.status < 500 && res.status !== 429) break;
+    } catch (err) {
+      if (!(err instanceof TypeError && err.cause)) throw err;
+      console.warn('Network interrupted while publishing or checking downloads.');
+    }
+  }
+  throw new Error('CMS publication failed. Re-run failed jobs for this tag.');
+}
+
 async function main() {
   const tag = process.env.GITHUB_REF_NAME;
   assert.equal(process.env.GITHUB_REPOSITORY, repo);
   assert.equal(process.env.GITHUB_REF_TYPE, 'tag');
   names(tag);
   const input = await publish(tag);
-  for (const wait of [0, 5000, 15000, 30000, 60000]) {
-    await sleep(wait);
-    const res = await fetch(cms + '/v1/apps/emotion-studio/github-release', {
-      method: 'POST', redirect: 'error', headers: {
-        Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/json'
-      }, body: JSON.stringify(input)
-    });
-    if (res.ok) return verifyDownloads(input, await res.json());
-    console.warn('CMS HTTP', res.status, (await res.text()).slice(0, 400));
-    if (res.status < 500 && res.status !== 429) break;
-  }
-  throw new Error('CMS publication failed. Re-run failed jobs for this tag.');
+  checkRef(tag);
+  await sync(input);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();
