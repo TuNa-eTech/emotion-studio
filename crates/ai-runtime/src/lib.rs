@@ -381,8 +381,19 @@ impl Data {
 pub struct Queue {
     data: Data,
     root: PathBuf,
-    _lock: File,
+    _lock: JournalLock,
 }
+
+struct JournalLock(File);
+
+impl Drop for JournalLock {
+    fn drop(&mut self) {
+        // Between fork and exec a child may still hold a duplicate descriptor.
+        // Closing our handle alone would leave the journal locked until exec.
+        let _ = self.0.unlock();
+    }
+}
+
 const IO: &str = "AI storage unavailable. Check permissions and disk space.";
 impl Queue {
     pub fn open(root: PathBuf) -> Answer<Self> {
@@ -409,6 +420,7 @@ impl Queue {
             .map_err(|_| IO)?;
         lock.try_lock()
             .map_err(|_| "AI storage is already in use by another window.")?;
+        let lock = JournalLock(lock);
         let mut data: Data = match fs::read(root.join("jobs.json")) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|_| "Cannot read AI queue. Original data retained.")?,
@@ -683,6 +695,23 @@ mod tests {
         assert_eq!(d.job(plan + 1).unwrap().state, State::Unknown);
         assert!(d.next("p").is_none());
     }
+    #[test]
+    fn closing_the_queue_releases_its_lock_even_with_a_duplicate_handle() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("ai");
+        let first = Queue::open(path.clone()).unwrap();
+        // A concurrent fork can keep a duplicate alive until exec.
+        let duplicate = first._lock.0.try_clone().unwrap();
+        assert!(Queue::open(path.clone()).is_err());
+        drop(first);
+
+        let second = Queue::open(path.clone()).unwrap();
+        drop(duplicate);
+        assert!(Queue::open(path.clone()).is_err());
+        drop(second);
+        Queue::open(path).unwrap();
+    }
+
     #[test]
     fn restart_never_resubmits_and_keeps_results() {
         let root = tempfile::tempdir().unwrap();
