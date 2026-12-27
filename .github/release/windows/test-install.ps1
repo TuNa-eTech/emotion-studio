@@ -39,7 +39,7 @@ try {
     $pe.Dispose()
 }
 
-# Exercise GUI-subsystem stdout via pipes, with no build tools or FFmpeg on PATH.
+# Exercise the GUI executable's pipes, with no build tools or FFmpeg on PATH.
 $helper = [IO.Directory]::CreateTempSubdirectory("emotion-cli-").FullName
 $originalPath = $env:PATH
 Push-Location $helper
@@ -52,7 +52,12 @@ try {
         $_.Name -match '^(avcodec|avdevice|avfilter|avformat|avutil|swresample|swscale|postproc)-[0-9]+\.dll$'
     } | Copy-Item -Destination .
     if ((& .\studio.exe --help | Out-String) -notmatch 'studio schema') { throw 'Agent CLI failed' }
+    # The helper must read stdin and write diagnostics before any IPC or provider call.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $problem = ('x' * 131073) | & .\studio.exe ai propose --stdin 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 1 -or $problem -notmatch 'Plan exceeds 128 KiB') { throw 'Agent pipes failed' }
 } finally {
+    $PSNativeCommandUseErrorActionPreference = $true
     Pop-Location
     $env:PATH = $originalPath
     Remove-Item $helper -Recurse
