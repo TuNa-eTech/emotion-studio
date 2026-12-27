@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Test one package, or use all on a release tag to retry publication
+        description: Build packages, warm main caches, or supplement v0.1.0 with Intel
         type: choice
-        options: [all, native, macos-arm64, windows-x64, linux-x64]
+        options: [all, native, warm, macos-arm64, macos-x64, windows-x64, linux-x64, intel-v0.1.0]
         default: all
 
 concurrency:
@@ -41,6 +41,10 @@ jobs:
           if [[ $GITHUB_REF_TYPE == tag ]]; then
             git merge-base --is-ancestor HEAD origin/main
           fi
+          if [[ $TARGET == intel-v0.1.0 ]]; then
+            test "$(git rev-parse 'v0.1.0^{commit}')" = 79c2f4f8f5111b2f930f8c38ebd05eddfd989bff
+            git diff --exit-code v0.1.0 HEAD -- . ':!.github' ':!docs' ':!README.md'
+          fi
           python3 .github/release/plan.py
       - run: node --test .github/release/*.test.mjs
 
@@ -59,6 +63,12 @@ jobs:
 
   package:
     needs: plan
+    # Matrix outputs must use distinct names. Only a cold runner sets its own key.
+    outputs:
+      arm: ${{ steps.report.outputs.macos-arm64 }}
+      intel: ${{ steps.report.outputs.macos-x64 }}
+      linux: ${{ steps.report.outputs.linux-x64 }}
+      windows: ${{ steps.report.outputs.windows-x64 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
@@ -72,7 +82,7 @@ jobs:
         with:
           persist-credentials: false
       - if: runner.os == 'macOS'
-        run: brew install pkg-config ffmpeg x264 x265 opus nasm ninja
+        run: brew install pkg-config nasm ninja
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -87,34 +97,57 @@ jobs:
         run: ./.github/release/windows.ps1
       - shell: bash
         run: rustup toolchain install || rustup show
+      # A tag can restore a main cache but cannot read a sibling tag's cache.
+      # Restore before stamping versions. Never cache a workspace executable.
       - uses: Swatinem/rust-cache@v2
+        id: rust
         with:
-          key: dist-${{ matrix.platform }}
-          cache-on-failure: true
+          shared-key: dist-${{ matrix.platform }}-${{ hashFiles('Cargo.toml') }}-${{ runner.os == 'Windows' && hashFiles('.github/release/windows.ps1') || 'native' }}
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch' }}
       - if: runner.os == 'macOS'
-        uses: actions/cache@v6
+        id: rune
+        uses: actions/cache/restore@v6
         with:
           path: ~/.cargo/bin/rune
           key: rune-cli-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.rune-pin.json') }}
       - if: runner.os == 'macOS'
         run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
+      - uses: actions/cache/save@v6
+        if: runner.os == 'macOS' && github.ref == 'refs/heads/main' && steps.rune.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/rune
+          key: ${{ steps.rune.outputs.cache-primary-key }}
+      - name: Report cache state
+        id: report
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.rust.outputs.cache-hit }}
+        run: |
+          echo "### $PLATFORM" >> "$GITHUB_STEP_SUMMARY"
+          echo "Rust dependency cache exact match: ${CACHE_HIT:-false}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $CACHE_HIT != true ]]; then echo "$PLATFORM=cold" >> "$GITHUB_OUTPUT"; fi
       - name: Check Windows agent startup and process termination
-        if: runner.os == 'Windows'
+        if: runner.os == 'Windows' && (inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true')
         run: cargo test --locked --profile dist -p emotion-agent --lib
       - name: Compile tagged version
+        if: inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true'
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == Windows ]]; then py=python; else py=python3; fi
           "$py" .github/release/plan.py --stamp "$VERSION"
           cargo build --locked --profile dist -p emotion-studio
+          echo "Compile time: ${SECONDS}s" >> "$GITHUB_STEP_SUMMARY"
       - name: Test exported video and audio against the native FFmpeg build
-        if: runner.os != 'macOS'
+        if: runner.os != 'macOS' && (inputs.target != 'warm' || steps.rust.outputs.cache-hit != 'true')
         shell: bash
         run: cargo test --locked --profile dist -p emotion-render --lib media_tests::golden::golden_motion_and_sync -- --exact
       - name: Package and smoke test
+        if: inputs.target != 'warm'
         shell: bash
         run: bash .github/release/package.sh
       - uses: actions/upload-artifact@v7
+        if: inputs.target != 'warm'
         with:
           name: package-${{ matrix.platform }}
           path: packages/*
@@ -142,3 +175,40 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/release/publish.mjs
+
+  supplement:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.target == 'intel-v0.1.0'
+    needs: [plan, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: package-macos-x64
+          path: packages
+      - name: Append the Intel DMG without altering existing assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/release/supplement.mjs
+
+  refresh:
+    # Tag runs cannot write a cache visible to the next tag. Ask main to fill
+    # missing entries after successful publication, without importing tag files.
+    needs: [package, publish]
+    if: >-
+      github.event_name == 'push' && github.ref_type == 'tag' &&
+      (needs.package.outputs.arm == 'cold' || needs.package.outputs.intel == 'cold' ||
+       needs.package.outputs.linux == 'cold' || needs.package.outputs.windows == 'cold')
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    steps:
+      - name: Warm missing dependency caches from trusted main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run release.yml --repo "$GITHUB_REPOSITORY" --ref main -f target=warm

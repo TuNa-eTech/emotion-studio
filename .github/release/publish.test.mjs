@@ -12,7 +12,9 @@ const sums = assets.map(a => a.digest.slice(7) + '  ' + a.name + '\n').join('');
 const github = { tag_name: tag, prerelease: false, assets: [...assets, { name: 'SHA256SUMS', digest: sha(sums) }] };
 
 test('only the complete, checksummed release can reach the CMS', () => {
-  assert.equal(manifest(tag, github).assets.length, 3);
+  assert.equal(manifest(tag, github).assets.length, 4);
+  assert.equal(manifest(tag, github).assets.at(-1).filename, 'Emotion-Studio-0.1.0-macos-x64.dmg');
+  assert.throws(() => manifest(tag, { ...github, assets: github.assets.filter(a => !a.name.endsWith('-macos-x64.dmg')) }));
   assert.throws(() => manifest('v0.1.1', github));
   assert.throws(() => manifest(tag, { ...github, assets: github.assets.slice(1) }));
   const changed = structuredClone(github);

@@ -7,7 +7,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const repo = 'TuNa-eTech/emotion-studio';
 const cms = 'https://api.emotionstudio.dev';
-const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.zip', 'linux-x64': '.tar.gz' };
+const formats = { 'macos-arm64': '.dmg', 'windows-x64': '.zip', 'linux-x64': '.tar.gz', 'macos-x64': '.dmg' };
 const gh = (...args) => execFileSync('gh', [...args, '--repo', repo], { encoding: 'utf8' }).trim();
 
 function checkRef(tag) {
@@ -23,7 +23,7 @@ export function names(tag) {
   }));
 }
 
-async function hash(stream) {
+export async function hash(stream) {
   const digest = createHash('sha256');
   let size = 0;
   for await (const chunk of stream) {
@@ -68,7 +68,7 @@ async function publish(tag) {
   if (!existing) {
     const description = existsSync(notes)
       ? readFileSync(notes, 'utf8')
-      : title + '\n\nBản chưa ký cho Mac Apple Silicon, Windows x64 và Linux x64.';
+      : title + '\n\nBản chưa ký cho Mac Apple Silicon, Mac Intel, Windows x64 và Linux x64.';
     gh('release', 'create', tag, '--draft', '--verify-tag', '--title', title, '--notes', description);
     existing = JSON.parse(gh('release', 'view', tag, '--json', 'isDraft,databaseId,name'));
   }
