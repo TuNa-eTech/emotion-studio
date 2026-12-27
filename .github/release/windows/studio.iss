@@ -35,7 +35,8 @@ RestartApplications=no
 [Messages]
 SetupWindowTitle=Emotion Studio
 WelcomeLabel1=Install Emotion Studio
-WelcomeLabel2=Version {#Version} for Windows%n%nThis installs Emotion Studio for your account and adds it to the Start menu.%n%nClose Emotion Studio before installing.
+WelcomeLabel2=Version {#Version} for Windows%n%nSetup adds Emotion Studio to your Start menu and installs it for your account only.
+ClickNext=If Emotion Studio is open, close it first. Choose Install to continue.
 ButtonNext=&Install
 FinishedHeadingLabel=Emotion Studio is ready
 FinishedLabel=Open the app now or find it in the Start menu.

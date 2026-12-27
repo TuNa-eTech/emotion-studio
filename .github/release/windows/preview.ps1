@@ -36,5 +36,11 @@ try {
 } finally {
     if ($bmp) { $bmp.Dispose() }
     if (!$setup.HasExited) { $setup.Kill($true); $setup.WaitForExit() }
-    Remove-Item $temp -Recurse -Force
+    # The bootstrapper can exit before its setup child releases the temporary EXE.
+    for ($attempt = 0; $attempt -lt 12; $attempt++) {
+        Start-Sleep -Milliseconds 250
+        Remove-Item $temp -Recurse -Force -ErrorAction SilentlyContinue
+        if (!(Test-Path $temp)) { break }
+    }
+    if (Test-Path $temp) { Write-Warning 'Preview cleanup deferred to runner teardown' }
 }
