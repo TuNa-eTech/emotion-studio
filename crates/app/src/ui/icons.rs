@@ -57,6 +57,7 @@ phosphor! {
     SEND = "arrow-up-bold";
     PENCIL = "pencil-simple";
     TERMINAL = "terminal";
+    CODE = "code";
     HISTORY = "clock-counter-clockwise";
     UNDO = "arrow-u-up-left";
     SPARKLE = "sparkle";

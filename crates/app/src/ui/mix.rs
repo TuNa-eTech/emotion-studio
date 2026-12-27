@@ -1,6 +1,6 @@
-//! The volume and the fades of the selected clip, over the toolbar.
+//! The volume, the fades and the numbers of a scene of the selected clip, over the toolbar.
 
-use emotion_project::Clip;
+use emotion_project::{Clip, Project, Prop};
 use rune::{El, col, row, text};
 use rune_kit::{Kit, Placement, Popover, Slider};
 
@@ -11,6 +11,8 @@ const LOUDEST: f32 = 2.0;
 /// The longest fade, in seconds.
 const FADE: f32 = 5.0;
 const WIDTH: f32 = 236.0;
+/// More sliders do not fit over the timeline of the smallest window.
+const NUMBERS: usize = 5;
 
 /// The clip the panel is about, as it looks while a slider moves.
 pub fn clip(s: &Studio) -> Option<&Clip> {
@@ -21,6 +23,35 @@ pub fn clip(s: &Studio) -> Option<&Clip> {
     let clip = s.selected_clip().filter(|c| !project.is_locked(&c.track))?;
     let draft = s.mixing_draft.as_ref().filter(|d| d.id == clip.id);
     Some(draft.unwrap_or(clip))
+}
+
+/// What the toolbar calls the panel.
+pub fn title(s: &Studio) -> &'static str {
+    match clip(s).and_then(|clip| clip.content.scene()) {
+        Some(_) => "Scene settings and fades",
+        None => "Volume and fades",
+    }
+}
+
+/// The numbers a clip hands to its scene, where the code says how far they can go.
+fn numbers(project: &Project, clip: &Clip) -> Vec<(String, f64, [f64; 2])> {
+    let Some((scene, props)) = clip.content.scene() else {
+        return Vec::new();
+    };
+    let source = project.scenes.get(scene).map_or("", |source| source);
+    let ranges = crate::scenes::ranges(source).into_iter();
+    let known = ranges.filter_map(|(name, range)| match props.get(&name) {
+        Some(Prop::Number(value)) => Some((name, *value, range)),
+        _ => None,
+    });
+    known.take(NUMBERS).collect()
+}
+
+/// A value between two others that is easy to read.
+fn rounded(value: f64, [least, most]: [f64; 2]) -> f64 {
+    let step = if most - least >= 20.0 { 1.0 } else { 0.05 };
+    let value = (value / step).round() * step;
+    ((value * 100.0).round() / 100.0).clamp(least, most)
 }
 
 pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
@@ -62,14 +93,34 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
             k,
         )
     };
+    let numbers = numbers(project, clip)
+        .into_iter()
+        .map(|(name, value, range)| {
+            let [least, most] = range.map(|n| n as f32);
+            let mut title = name.replace('_', " ");
+            if let Some(first) = title.get_mut(..1) {
+                first.make_ascii_uppercase();
+            }
+            let slider = Slider::new(format!("scene-{name}"), (value as f32).clamp(least, most))
+                .range(least..=most)
+                .keyboard_step(if most - least >= 20.0 { 1.0 } else { 0.05 })
+                .on_change(move |s: &mut Studio, to, done| {
+                    let to = rounded(f64::from(to), range);
+                    s.mix(done, |clip| {
+                        clip.content.set_prop(&name, Prop::Number(to));
+                    });
+                });
+            setting(slider, title, format!("{}", rounded(value, range)), k)
+        });
     let body = col()
         .gap(12.0)
+        .children(numbers)
         .children(volume)
         .child(fade("fade-in", "Fade in", 0))
         .child(fade("fade-out", "Fade out", 1));
     Popover::new("mixer")
         .anchor_key("mix")
-        .label("Volume and fades")
+        .label(title(s))
         .width(WIDTH)
         .placement(Placement::Top)
         .open(true)
@@ -79,9 +130,10 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         .build_overlay(k, over);
 }
 
-fn setting(slider: Slider, name: &'static str, value: String, k: &Kit) -> El {
+fn setting(slider: Slider, name: impl Into<String>, value: String, k: &Kit) -> El {
+    let name = name.into();
     let slider = slider
-        .label(name)
+        .label(name.clone())
         .hide_label()
         .value_text(value.clone())
         .fill()

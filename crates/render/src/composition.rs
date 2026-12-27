@@ -6,11 +6,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use emotion_project::{Clip, Content, Media, Project};
 use fframes::media::{FrameConvertOptions, ResizeVideoFrame};
 use fframes::{
-    AudioMap, Duration, DynamicMediaProvider, FFramesContext, FFramesSyncedVideoFrame, Frame,
-    Rotate, Svgr, Transform, Video, svgr,
+    AudioMap, Color, Duration, DynamicMediaProvider, FFramesContext, FFramesSyncedVideoFrame,
+    Frame, Rotate, Svgr, Transform, Video, svgr,
 };
 
 use crate::FONT;
+use crate::scene::Scenes;
 use crate::sound::audio_map;
 use crate::sources::light;
 
@@ -20,7 +21,7 @@ pub(crate) const CLIP_ID: &str = "clip:";
 /// Runs an expression with the composition of a project, its media and a scale. The sizes are spelled out here
 /// once, because fframes needs each of them at compile time.
 macro_rules! with_composition {
-    ($project:expr, $media:expr, $scale:expr, $video:ident => $body:expr) => {{
+    ($project:expr, $media:expr, $scenes:expr, $scale:expr, $video:ident => $body:expr) => {{
         use emotion_project::Size;
         const fn side(size: Size, axis: usize) -> usize {
             size.pixels()[axis] as usize
@@ -28,7 +29,7 @@ macro_rules! with_composition {
         macro_rules! of {
             ($size:path) => {{
                 let $video = $crate::Composition::<{ side($size, 0) }, { side($size, 1) }>::new(
-                    $project, $media, $scale,
+                    $project, $media, $scenes, $scale,
                 );
                 $body
             }};
@@ -53,12 +54,18 @@ pub struct Composition<const W: usize, const H: usize> {
     fonts: HashMap<String, Face>,
     /// Size of the output against the composition.
     scale: f64,
+    scenes: Arc<Scenes>,
     /// Draws the light copies of videos where there are some.
     light: AtomicBool,
 }
 
 impl<const W: usize, const H: usize> Composition<W, H> {
-    pub(crate) fn new(project: Arc<Project>, media: &DynamicMediaProvider<'_>, scale: f64) -> Self {
+    pub(crate) fn new(
+        project: Arc<Project>,
+        media: &DynamicMediaProvider<'_>,
+        scenes: Arc<Scenes>,
+        scale: f64,
+    ) -> Self {
         let names = media.images.keys().chain(media.videos.keys());
         Self {
             project,
@@ -69,6 +76,7 @@ impl<const W: usize, const H: usize> Composition<W, H> {
                 .skip(1)
                 .filter_map(|f| Some((f.file_name.clone(), Face::read(f)?)))
                 .collect(),
+            scenes,
             scale,
             light: AtomicBool::new(false),
         }
@@ -90,9 +98,46 @@ impl<const W: usize, const H: usize> Lightened for Composition<W, H> {
 
     fn has_light(&self, frame: u32) -> bool {
         self.project.visible_at(frame).any(|clip| {
-            let asset = clip.content.asset();
-            asset.is_some_and(|asset| self.files.contains(&light(asset)))
+            let mut used = clip.content.used_assets();
+            used.any(|asset| self.files.contains(&light(asset)))
         })
+    }
+}
+
+/// A composition on glass instead of its background, which is part of a type in fframes.
+pub(crate) struct Glass<V>(pub V);
+
+impl<const W: usize, const H: usize> Lightened for Glass<Composition<W, H>> {
+    fn set_light(&self, light: bool) {
+        self.0.set_light(light);
+    }
+
+    fn has_light(&self, frame: u32) -> bool {
+        self.0.has_light(frame)
+    }
+}
+
+impl<const W: usize, const H: usize> Video for Glass<Composition<W, H>> {
+    const FPS: usize = 30;
+    const WIDTH: usize = W;
+    const HEIGHT: usize = H;
+    const BACKGROUND_COLOR: Color = Color::TRANSPARENT;
+
+    fn duration(&self) -> Duration<'_> {
+        self.0.duration()
+    }
+
+    fn audio(&self) -> AudioMap<'_> {
+        self.0.audio()
+    }
+
+    fn render_frame<'a>(&'a self, frame: Frame, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
+        let clips = self.0.draw_clips(&frame, ctx);
+        svgr!(
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox={format!("0 0 {W} {H}")} width={W} height={H}>
+                {clips}
+            </svg>
+        )
     }
 }
 
@@ -111,13 +156,7 @@ impl<const W: usize, const H: usize> Video for Composition<W, H> {
     }
 
     fn render_frame<'a>(&'a self, frame: Frame, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
-        let index = frame.index as u32;
-        let clips: Svgr<'a> = self
-            .project
-            .visible_at(index)
-            .filter(|clip| clip.content.is_drawn())
-            .map(|clip| self.draw_clip(clip, &frame, ctx))
-            .collect();
+        let clips = self.draw_clips(&frame, ctx);
         svgr!(
             <svg xmlns="http://www.w3.org/2000/svg" viewBox={format!("0 0 {W} {H}")} width={W} height={H}>
                 <rect width={W} height={H} fill={self.project.background.as_str()} />
@@ -128,6 +167,14 @@ impl<const W: usize, const H: usize> Video for Composition<W, H> {
 }
 
 impl<const W: usize, const H: usize> Composition<W, H> {
+    fn draw_clips<'a>(&'a self, frame: &Frame, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
+        let clips = self.project.visible_at(frame.index as u32);
+        clips
+            .filter(|clip| clip.content.is_drawn())
+            .map(|clip| self.draw_clip(clip, frame, ctx))
+            .collect()
+    }
+
     fn draw_clip<'a>(
         &'a self,
         clip: &'a Clip,
@@ -162,6 +209,11 @@ impl<const W: usize, const H: usize> Composition<W, H> {
             } => {
                 let size = [*x, *y, *width, *height];
                 self.draw_video(clip, asset, size, *from, frame, ctx)
+            }
+            Content::Scene { .. } => {
+                let light = self.light.load(Ordering::Relaxed);
+                let size = [W as f32, H as f32];
+                self.scenes.draw(clip, size, frame, ctx, light)
             }
             _ => draw_shape(clip, index, &self.fonts),
         };
@@ -232,7 +284,7 @@ pub(crate) fn turned<'a, 'm>(
 }
 
 /// Pixels stretched over a box, after turning them clockwise.
-fn placed<'a>(
+pub(crate) fn placed<'a>(
     pixels: Arc<fframes::usvgr::PreloadedImageData>,
     [x, y, width, height]: [f32; 4],
     turn: u32,
@@ -328,7 +380,10 @@ fn draw_shape<'a>(clip: &'a Clip, frame: u32, fonts: &'a HashMap<String, Face>) 
                 {format!("frame {frame}")}
             </text>
         ),
-        Content::Image { .. } | Content::Video { .. } | Content::Audio { .. } => {
+        Content::Image { .. }
+        | Content::Video { .. }
+        | Content::Audio { .. }
+        | Content::Scene { .. } => {
             svgr!(<g></g>)
         }
     }

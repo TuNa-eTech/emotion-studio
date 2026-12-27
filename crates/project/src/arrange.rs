@@ -259,9 +259,9 @@ fn shifted(clip: &Clip, track: &str, change: Change) -> Placement {
         track: track.into(),
         start: add(clip.start, change.start),
         duration: add(clip.duration, change.duration).max(1),
-        from: match clip.content.volume() {
-            Some(_) => add(clip.content.from(), change.from),
-            None => 0,
+        from: match clip.content.volume().is_some() || clip.content.scene().is_some() {
+            true => add(clip.content.from(), change.from),
+            false => 0,
         },
     }
 }

@@ -13,6 +13,7 @@ software-renderer = []
 
 [dependencies]
 emotion-project.workspace = true
+emotion-scenes.workspace = true
 fframes.workspace = true
 fframes_skia_renderer.workspace = true
 image.workspace = true
@@ -34,5 +35,6 @@ fframes = { workspace = true, features = ["build-portable"] }
 skia-safe = { version = "0.153.3", features = ["vulkan"] }
 
 [dev-dependencies]
+emotion-library.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true

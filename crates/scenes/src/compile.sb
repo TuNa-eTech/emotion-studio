@@ -1,0 +1,11 @@
+; What rustc may do while it compiles the scenes of a project: read the system and the engine, and
+; write to the project's cache. `include_bytes!` must not reach the person's files.
+(version 1)
+(allow default)
+(deny network*)
+(deny file-write*)
+(deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/var/folders"))
+(allow file-read-metadata)
+(allow file-read* process-exec (subpath (param "ENGINE")))
+(allow file-read* file-write* (subpath (param "WORK")))
+(allow file-write* (literal "/dev/null") (literal "/dev/dtracehelper"))

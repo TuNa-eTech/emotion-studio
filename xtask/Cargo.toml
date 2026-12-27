@@ -8,9 +8,12 @@ publish.workspace = true
 workspace = true
 
 # Multi-step development tasks: `cargo xtask` (alias in .cargo/config.toml). Keep it light: it
-# must build in seconds and never depend on Rune, fframes or the app crates.
+# must build in seconds and never depend on Rune, fframes or the app crates. The two here are light.
 [dependencies]
 anyhow.workspace = true
+emotion-project.workspace = true
+emotion-scenes.workspace = true
+sha2.workspace = true
 serde_json.workspace = true
 xshell = "0.2"
 

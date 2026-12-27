@@ -687,6 +687,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "emotion-engine"
+version = "0.1.0"
+dependencies = [
+ "emotion-project",
+ "emotion-render",
+ "emotion-scenes",
+ "fframes",
+ "rustix",
+ "serde_json",
+]
+
+[[package]]
 name = "emotion-library"
 version = "0.1.0"
 dependencies = [
@@ -718,7 +730,9 @@ dependencies = [
 name = "emotion-render"
 version = "0.1.0"
 dependencies = [
+ "emotion-library",
  "emotion-project",
+ "emotion-scenes",
  "fframes",
  "fframes_skia_renderer",
  "image",
@@ -727,6 +741,18 @@ dependencies = [
  "skia-safe",
  "tempfile",
  "ttf-parser",
+]
+
+[[package]]
+name = "emotion-scenes"
+version = "0.1.0"
+dependencies = [
+ "emotion-project",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -741,6 +767,7 @@ dependencies = [
  "emotion-library",
  "emotion-project",
  "emotion-render",
+ "emotion-scenes",
  "fs2",
  "indexmap",
  "nix",
@@ -4554,8 +4581,11 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "emotion-project",
+ "emotion-scenes",
  "png 0.18.1",
  "serde_json",
+ "sha2",
  "tempfile",
  "xshell",
 ]

@@ -370,6 +370,9 @@ fn write_plan(
     if path.is_symlink() || tools::load(folder)? != initial {
         return Err(changed.into());
     }
+    if doc.scenes != initial.scenes {
+        emotion_library::write_scenes(folder, &doc.scenes).map_err(|_| io)?;
+    }
     tmp.persist(path).map_err(|_| io)?;
     Ok(
         json!({"status":"applied","details":plan.lines,"selection":plan.selection,

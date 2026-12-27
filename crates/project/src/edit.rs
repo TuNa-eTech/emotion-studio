@@ -1,6 +1,10 @@
 //! Every change to a document is an [`Edit`]: the user's and, later, the agent's.
 
-use crate::{Asset, Clip, Content, Cover, DocumentError, Post, Project, Size, Track, asset};
+use std::sync::Arc;
+
+use crate::{
+    Asset, Clip, Content, Cover, DocumentError, Post, Project, Size, Track, asset, is_scene_name,
+};
 
 /// Where a clip moves or is trimmed to.
 #[derive(Clone, Debug, PartialEq)]
@@ -82,6 +86,11 @@ pub enum Edit {
     SetCover(Option<Cover>),
     /// Replaces the title and description for posting the video.
     SetPost(Post),
+    /// Replaces the code of a scene. `None` removes it. Clips that show it stay.
+    SetScene {
+        name: String,
+        source: Option<Arc<str>>,
+    },
 }
 
 /// Why an edit was refused. The document is then unchanged.
@@ -213,7 +222,7 @@ impl Project {
                 if let Some(clip) = self.uses(&asset).find(|c| self.is_locked(&c.track)) {
                     return Err(EditError::Locked(clip.track.clone()));
                 }
-                self.clips.retain(|c| c.content.asset() != Some(&asset));
+                self.clips.retain(|c| !c.content.uses(&asset));
                 if let Some(cover) = &mut self.cover {
                     cover.layers.retain(|l| l.content.asset() != Some(&asset));
                 }
@@ -244,6 +253,18 @@ impl Project {
                 self.cover = cover;
             }
             Edit::SetPost(post) => self.post = post,
+            Edit::SetScene { name, source } => {
+                if !is_scene_name(&name) {
+                    return Err(DocumentError::SceneName(name).into());
+                }
+                if let Some(track) = self.locks_scene(&name) {
+                    return Err(EditError::Locked(track.into()));
+                }
+                match source {
+                    Some(source) => self.scenes.insert(name, source),
+                    None => self.scenes.remove(&name),
+                };
+            }
         }
         if removing && !self.groups.is_empty() {
             let live: std::collections::HashSet<_> = self.clips.iter().map(|c| &c.id).collect();
@@ -254,6 +275,14 @@ impl Project {
         }
         self.settle();
         Ok(())
+    }
+
+    /// The locked track with a clip that shows a scene.
+    pub(crate) fn locks_scene(&self, name: &str) -> Option<&str> {
+        let shows = |c: &&Clip| c.content.scene().is_some_and(|(scene, _)| scene == name);
+        let mut clips = self.clips.iter().filter(shows);
+        let clip = clips.find(|c| self.is_locked(&c.track))?;
+        Some(&clip.track)
     }
 
     fn editable_clip(&self, id: &str) -> Result<usize, EditError> {

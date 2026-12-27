@@ -15,7 +15,7 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 
 ```json
 {
-  "version": 5,
+  "version": 6,
   "title": "Name of the project",
   "size": "16:9",
   "fps": 30,
@@ -74,4 +74,49 @@ Times are whole frames; seconds × `fps` = frames. Positions and sizes are pixel
 - `Video`: the fields of `Image`, `from` (frames of the file skipped before the first one shown) and `volume` (1 is the file's own, 0 to 2).
 - `Audio`: `asset`, `from`, `volume`.
 
+- `Scene`: runs code from `src/scenes`. `scene` (the file's name without `.rs`), `x`, `y` (top left corner), `width`, `height`, `from` (frames of the scene skipped before the first one shown, 0 if left out) and `props` (what the code gets: numbers, words, `true` or `false`). See [Scenes](#scenes).
+
 For `Video` and `Audio`, `from` + the clip's `duration` must not go past the `frames` of the asset. To cut a clip in two, the second part gets the first one's `from` plus the first one's `duration`.
+
+## Scenes
+
+The project is a Rust crate that uses fframes. `project.json` says when and where a scene shows, and `src/scenes/NAME.rs` draws it. Use a scene for what the other contents cannot do: shaders, charts, many moving parts, text that moves letter by letter, 3D-like motion. Prefer the other contents for plain titles, shapes and media, because the person can edit those directly.
+
+```rust
+//! Bars that grow one after the other.
+//!
+//! count: 3..40
+use emotion_engine::prelude::*;
+
+pub fn draw<'a>(scene: &Scene<'a>, _ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {
+    let color = scene.text("color", "#66efcf");
+    let count = scene.number("count", 12.0).max(1.0) as u32;
+    let step = scene.width / count as f32;
+    let bars: Svgr<'a> = (0..count)
+        .map(|n| {
+            let grown = ((scene.seconds() - n as f32 * 0.05) / 0.6).clamp(0.0, 1.0);
+            let height = scene.height * (0.2 + 0.7 * n as f32 / count as f32) * grown;
+            svgr!(
+                <rect x={n as f32 * step} y={scene.height - height} width={step * 0.7}
+                      height={height} rx="8" fill={color} />
+            )
+        })
+        .collect();
+    svgr!(<g>{bars}</g>)
+}
+```
+
+```json
+{ "Scene": { "scene": "bars", "x": 0, "y": 0, "width": 1920, "height": 1080, "props": { "color": "#66efcf", "count": 12 } } }
+```
+
+- A name has only `a` to `z`, digits and `_`, and starts with a letter. The file must have `pub fn draw` exactly as above. A file without it can hold code that others use with `use super::NAME::*;`.
+- `scene.width` and `scene.height` are the canvas. It is transparent and starts at 0, 0. It has the shape of the clip's box and is as large as fits into the composition: 1920 × 1080 for a box over all of a `16:9` video, 1080 × 1080 for any square box in it. Lay out by these two, never by fixed numbers. What is drawn outside does not show.
+- `scene.seconds()` counts from the start of the scene, `scene.progress()` goes from 0 to 1, `scene.duration` is in frames, and `scene.frame` is the fframes frame for `animate` and `timeline!`.
+- `scene.number`, `scene.text` and `scene.flag` read `props`, with a value to use when one is left out. Put what the person may want to change into `props`: they then change it without code. A color in the prop `color` gets a color picker. A line such as `//! count: 3..40` at the top of the file gives a number a slider.
+- `scene.image(ctx, "photo")` and `scene.video(ctx, "clip", seconds)` give the picture of the asset whose id is in that prop, for `<image href={..} width=".." height=".." />`. They return `None` if there is none.
+- The same frame must always give the same picture. Do not read files, the clock, the network or random numbers, and do not panic. Seed your own random numbers.
+- The only crates are `emotion_engine`, `fframes` and the standard library. Do not change `Cargo.toml`, `src/main.rs` or `src/scenes/mod.rs`: Studio writes them. Sound belongs in `Audio` clips.
+- `studio skill fframes-video api` explains `svgr!`, animations and shaders. Skip what it says about `Video`, `AudioMap`, media folders and commands.
+- `studio check` compiles the scenes and shows errors with their lines. Then look at `studio still FRAME`.
+- Code that shows on a locked track belongs to the person: leave it alone.

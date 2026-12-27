@@ -1,6 +1,9 @@
 //! What a clip draws: where it is, how it moves and how it grows.
 
-use crate::{Content, Size};
+use crate::{Content, Prop, Props, Size};
+
+/// What a scene calls the color the person can pick.
+const COLOR: &str = "color";
 
 impl Size {
     pub const ALL: [Self; 4] = [Self::Landscape, Self::Portrait, Self::Square, Self::Feed];
@@ -47,7 +50,8 @@ impl Content {
         match self {
             Self::Rect { width, height, .. }
             | Self::Image { width, height, .. }
-            | Self::Video { width, height, .. } => {
+            | Self::Video { width, height, .. }
+            | Self::Scene { width, height, .. } => {
                 *width = tenths(*width * by[0]);
                 *height = tenths(*height * by[1]);
             }
@@ -71,6 +75,10 @@ impl Content {
                 Some(fill)
             }
             Self::Glow { color, .. } => Some(color),
+            Self::Scene { props, .. } => match props.get(COLOR) {
+                Some(Prop::Text(color)) => Some(color),
+                _ => None,
+            },
             Self::Image { .. } | Self::Video { .. } | Self::Audio { .. } => None,
         }
     }
@@ -81,6 +89,10 @@ impl Content {
                 fill
             }
             Self::Glow { color, .. } => color,
+            Self::Scene { props, .. } => match props.get_mut(COLOR) {
+                Some(Prop::Text(color)) => color,
+                _ => return,
+            },
             Self::Image { .. } | Self::Video { .. } | Self::Audio { .. } => return,
         };
         *color = to.into();
@@ -124,18 +136,53 @@ impl Content {
         }
     }
 
-    /// Frames of the file before the first one used.
+    /// Frames of the file or the scene before the first one used.
     pub fn from(&self) -> u32 {
         match self {
-            Self::Video { from, .. } | Self::Audio { from, .. } => *from,
+            Self::Video { from, .. } | Self::Audio { from, .. } | Self::Scene { from, .. } => *from,
             _ => 0,
         }
     }
 
     pub fn set_from(&mut self, to: u32) {
-        if let Self::Video { from, .. } | Self::Audio { from, .. } = self {
+        if let Self::Video { from, .. } | Self::Audio { from, .. } | Self::Scene { from, .. } = self
+        {
             *from = to;
         }
+    }
+
+    /// The scene it draws and what it hands to it.
+    pub fn scene(&self) -> Option<(&str, &Props)> {
+        match self {
+            Self::Scene { scene, props, .. } => Some((scene, props)),
+            _ => None,
+        }
+    }
+
+    /// What it shows or plays and all words it hands to a scene, as each can be the id of an
+    /// asset.
+    pub fn used_assets(&self) -> impl Iterator<Item = &str> {
+        let props = self
+            .scene()
+            .into_iter()
+            .flat_map(|(_, props)| props.values());
+        let words = props.filter_map(|value| match value {
+            Prop::Text(text) => Some(text.as_str()),
+            _ => None,
+        });
+        self.asset().into_iter().chain(words)
+    }
+
+    /// Hands a scene another value.
+    pub fn set_prop(&mut self, name: &str, value: Prop) {
+        if let Self::Scene { props, .. } = self {
+            props.insert(name.into(), value);
+        }
+    }
+
+    /// Whether it shows or plays an asset, or hands it to a scene.
+    pub fn uses(&self, asset: &str) -> bool {
+        self.used_assets().any(|used| used == asset)
     }
 
     /// How loud it plays, 1 being the file's own volume. `None` for what never has sound.
@@ -164,7 +211,8 @@ impl Content {
             | Self::Text { x, y, .. }
             | Self::FrameCounter { x, y, .. }
             | Self::Image { x, y, .. }
-            | Self::Video { x, y, .. } => Some((x, y)),
+            | Self::Video { x, y, .. }
+            | Self::Scene { x, y, .. } => Some((x, y)),
             Self::Audio { .. } => None,
         }
     }

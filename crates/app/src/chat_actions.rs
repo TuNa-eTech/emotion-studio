@@ -694,10 +694,26 @@ impl Studio {
             return self.work(agent, prompt, asked, before, fixes + 1, since);
         }
 
+        let new_code = self.history.project().scenes != before.scenes;
+        if let Some(mistake) = self.scenes.error.clone().filter(|_| new_code)
+            && how.is_ok()
+            && fixes < FIXES
+        {
+            let chat = self.chat.chats.now_mut();
+            chat.items.push(Item::Note(Note::Fixing));
+            chat.is_up_to_date(agent);
+            let prompt = format!(
+                "The scenes do not compile, so the person sees the code from before. Fix them.\n\n\
+                 {mistake}"
+            );
+            return self.work(agent, prompt, asked, before, fixes + 1, since);
+        }
+
         let changed = **self.history.project() != *before;
         let place = Place::of(&before, self.history.project());
         if wrong.is_some() || changed {
             // In the app's own writing, and over a document that cannot be used.
+            self.scenes.saves(&self.history.project().scenes);
             self.projects.save(self.history.project().clone());
         } else {
             // It may have said that the project is locked.

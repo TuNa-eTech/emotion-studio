@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use std::time::Duration;
 
 use emotion_library::Problem;
-use emotion_project::Project;
+use emotion_project::{Project, Scenes};
 use rune::Waker;
 
 use crate::tools;
@@ -80,6 +80,8 @@ impl Drop for Watcher {
     }
 }
 
-fn read(folder: &Path) -> Option<Vec<u8>> {
-    std::fs::read(folder.join("project.json")).ok()
+/// All that an agent edits: the document and the code of its scenes.
+fn read(folder: &Path) -> (Option<Vec<u8>>, Option<Scenes>) {
+    let document = std::fs::read(folder.join("project.json")).ok();
+    (document, emotion_library::scenes(folder).ok())
 }

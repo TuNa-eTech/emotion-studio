@@ -16,6 +16,7 @@ pub use folders::MediaFolders;
 mod history;
 mod publishing;
 mod review;
+mod scene;
 
 pub use arrange::{Gesture, Spot};
 pub use asset::{Asset, Files, Media};
@@ -23,11 +24,12 @@ pub use edit::{Edit, EditError, Placement};
 pub use history::{Author, History};
 pub use publishing::{Cover, Layer, Limit, Post};
 pub use review::ReviewError;
+pub use scene::{OURS, Prop, Props, Scenes, crate_files, is_scene_name};
 
 /// The document version this code writes. Raise it when older code would misread the file.
 /// 2 added assets, 3 added logical media folders, 4 added project-local text fonts, 5 adds the
-/// cover and the post.
-pub const VERSION: u32 = 5;
+/// cover and the post, 6 adds scenes written in Rust.
+pub const VERSION: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -53,6 +55,9 @@ pub struct Project {
     pub cover: Option<Cover>,
     #[serde(default)]
     pub post: Post,
+    /// Files of their own in the project's folder, not a part of `project.json`.
+    #[serde(skip)]
+    pub scenes: Scenes,
 }
 
 /// The frame's aspect ratio. A closed list, because fframes needs each size at compile time.
@@ -154,6 +159,21 @@ pub enum Content {
         from: u32,
         volume: f32,
     },
+    /// Draws a scene written in Rust, which has the size of the composition, into a box.
+    Scene {
+        /// Its name in [`Project::scenes`].
+        scene: String,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        /// Frames of the scene before the first one shown.
+        #[serde(default)]
+        from: u32,
+        /// What the scene asks for: colours, numbers, words and ids of assets.
+        #[serde(default)]
+        props: Props,
+    },
 }
 
 /// Why a document cannot be used.
@@ -181,6 +201,8 @@ pub enum DocumentError {
     BadFile(String),
     #[error("Invalid media folder or membership: {0}")]
     Folder(String),
+    #[error("{0:?} cannot be the name of a scene: use up to 40 of a-z, 0-9 and _")]
+    SceneName(String),
     #[error("clip {0:?} has no duration or ends too late")]
     ClipTimes(String),
 }
@@ -206,6 +228,7 @@ impl Project {
             folders: MediaFolders::default(),
             cover: None,
             post: Post::default(),
+            scenes: Scenes::new(),
         }
     }
 
@@ -235,6 +258,9 @@ impl Project {
                 }
             }
         }
+        if let Some(name) = self.scenes.keys().find(|name| !is_scene_name(name)) {
+            return Err(DocumentError::SceneName(name.clone()));
+        }
         self.folders.check(&assets)?;
         if let Some(cover) = &self.cover {
             cover.check(&assets)?;
@@ -255,6 +281,11 @@ impl Project {
             } = &clip.content
             {
                 Files::font_name(hash)?;
+            }
+            if let Content::Scene { scene, .. } = &clip.content
+                && !is_scene_name(scene)
+            {
+                return Err(DocumentError::SceneName(scene.clone()));
             }
             if let Some(asset) = clip.content.asset().filter(|a| !assets.contains(a)) {
                 return Err(DocumentError::MissingAsset {

@@ -14,7 +14,7 @@ use fframes::{Previewer, RenderOptions, usvgr};
 use fframes_skia_renderer::SkiaFrameRenderer;
 
 use crate::backend::Context;
-use crate::composition::{CLIP_ID, Lightened, with_composition};
+use crate::composition::{CLIP_ID, Glass, Lightened, with_composition};
 use crate::sound::{self, OpenSpeaker, Speaker};
 use crate::sources::{RATE, Sources};
 use crate::{Error, preview_context};
@@ -422,7 +422,7 @@ enum Next {
 }
 
 fn run(shared: &Shared, mut show: impl FnMut(Shown)) -> Result<(), Error> {
-    let mut draw = FrameRender::new()?;
+    let mut draw = FrameRender::live()?;
     loop {
         let (project, files, scale, revision) = {
             let state = shared.lock();
@@ -552,6 +552,15 @@ impl FrameRender {
         })
     }
 
+    /// For what is watched and not kept. A scene that fails shows why in its place, and one that
+    /// is not compiled yet is drawn with the code from before.
+    pub fn live() -> Result<Self, Error> {
+        Ok(Self {
+            context: preview_context()?,
+            sources: Sources::live(&Arc::default()),
+        })
+    }
+
     /// Prepares `project` and lends `f` its frames, drawn at `scale`.
     pub fn with_project<T>(
         &mut self,
@@ -560,7 +569,8 @@ impl FrameRender {
         scale: f64,
         f: impl FnOnce(&mut dyn Frames) -> Result<T, Error>,
     ) -> Result<T, Error> {
-        let sources = self.sources.of(files).load_pictures(project)?;
+        let scenes = self.sources.of(files).load_scenes(project, scale)?;
+        let sources = self.sources.load_pictures(project)?;
         let media = sources.provider(project);
         let options = RenderOptions {
             media: Some(&media),
@@ -568,11 +578,39 @@ impl FrameRender {
             scale_resolution: scale,
             ..Default::default()
         };
-        with_composition!(project.clone(), &media, scale, video => f(&mut Drawing {
+        with_composition!(project.clone(), &media, scenes.clone(), scale, video => f(&mut Drawing {
             video: &video,
             previewer: Previewer::new(&video, &options)?,
             renderer: SkiaFrameRenderer::new(&self.context),
         }))
+    }
+
+    /// Like [`Self::with_project`], on glass instead of a background, for a layer that the app
+    /// puts into its own picture.
+    pub fn with_layers<T>(
+        &mut self,
+        project: &Arc<Project>,
+        files: &Arc<Files>,
+        scale: f64,
+        f: impl FnOnce(&mut dyn Frames) -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let scenes = self.sources.of(files).load_scenes(project, scale)?;
+        let sources = self.sources.load_pictures(project)?;
+        let media = sources.provider(project);
+        let options = RenderOptions {
+            media: Some(&media),
+            override_fps: Some(project.fps as usize),
+            scale_resolution: scale,
+            ..Default::default()
+        };
+        with_composition!(project.clone(), &media, scenes.clone(), scale, video => {
+            let video = Glass(video);
+            f(&mut Drawing {
+                video: &video,
+                previewer: Previewer::new(&video, &options)?,
+                renderer: SkiaFrameRenderer::new(&self.context),
+            })
+        })
     }
 }
 

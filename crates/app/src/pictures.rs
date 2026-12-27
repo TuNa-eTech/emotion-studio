@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
-use emotion_project::{Asset, Clip, Files, Project, Size};
+use emotion_project::{Asset, Clip, Files, Project, Scenes, Size};
 use rune::Waker;
 use rune::image::Pixels;
 
@@ -17,6 +17,8 @@ struct Job {
     clips: Vec<(String, Clip)>,
     assets: Vec<Asset>,
     files: Arc<Files>,
+    /// The code of the scenes among the clips.
+    scenes: Scenes,
 }
 
 const CLIP: u32 = 72;
@@ -84,9 +86,15 @@ impl Pictures {
     pub fn want(&mut self, project: &Project, files: &Arc<Files>) {
         self.strip.get_mut().invalidate();
         let drawn = project.clips.iter().filter(|c| c.content.is_drawn());
+        // A scene looks different once new code is compiled.
+        let program = emotion_scenes::latest(&project.scenes, &files.cache);
+        let program = program.map(|program| program.key).unwrap_or_default();
         let clips: Vec<(String, Clip)> = drawn
             .map(|c| {
-                let look = emotion_render::look(c, project.size, &project.background);
+                let mut look = emotion_render::look(c, project.size, &project.background);
+                if c.content.scene().is_some() {
+                    look = format!("{look} {program}");
+                }
                 (look, c.clone())
             })
             .collect();
@@ -130,6 +138,7 @@ impl Pictures {
             clips,
             assets: project.assets.clone(),
             files: files.clone(),
+            scenes: project.scenes.clone(),
         });
         // A snapshot waits for its pictures.
         if rune::is_headless()
@@ -170,6 +179,7 @@ fn draw(job: Job) -> Vec<(String, Pixels)> {
         &job.assets,
         &job.files,
         job.fps,
+        &job.scenes,
     ) {
         Ok(pictures) => {
             let pixels = pictures
@@ -301,11 +311,7 @@ impl Strip {
         let assets = p
             .assets
             .iter()
-            .filter(|a| {
-                clips
-                    .iter()
-                    .any(|(_, c)| c.content.asset() == Some(a.id.as_str()))
-            })
+            .filter(|a| clips.iter().any(|(_, c)| c.content.uses(&a.id)))
             .cloned()
             .collect();
         let job = Job {
@@ -316,6 +322,7 @@ impl Strip {
             clips,
             assets,
             files: files.clone(),
+            scenes: p.scenes.clone(),
         };
         self.active = self.jobs.send((self.generation, job, keys)).is_ok();
     }

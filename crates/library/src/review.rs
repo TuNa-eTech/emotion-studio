@@ -54,7 +54,14 @@ pub fn review(
     let wrong = match known {
         Some(known) => project.review(known),
         // Without a document from before, only the document itself can be wrong.
-        None => project.review(&read(&before(folder)).unwrap_or_else(|_| project.clone())),
+        None => project.review(&match read(&before(folder)) {
+            // The code from before is only known to the app.
+            Ok(before) => Project {
+                scenes: project.scenes.clone(),
+                ..before
+            },
+            Err(_) => project.clone(),
+        }),
     };
     problems.extend(wrong.into_iter().map(Problem::from));
     if !problems.is_empty() {

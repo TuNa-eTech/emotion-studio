@@ -635,7 +635,11 @@ pub fn prepare(doc: &Project, d: &Draft, missing: impl Fn(&str) -> bool) -> Resu
                     return Err("Choose a Catalog preset with @".into());
                 };
                 let base = if *background { 0 } else { p.tracks.len() };
-                for (base, mut clip) in (base..).zip(layers.clone()) {
+                let mut layers = layers.clone();
+                for edit in crate::catalog::bring_code(&p, &mut layers) {
+                    push(&mut p, &mut plan, edit)?;
+                }
+                for (base, mut clip) in (base..).zip(layers) {
                     let track = p.free_ids("track").next().unwrap();
                     push(
                         &mut p,

@@ -73,6 +73,7 @@ pub struct Studio {
     /// The selected clip while its volume or a fade is being dragged.
     pub mixing_draft: Option<Clip>,
     pub pictures: Pictures,
+    pub scenes: crate::scenes::Builder,
     pub picture: NativeSurface,
     pub engine: PreviewEngine,
     pub monitor: speaker::Monitor,
@@ -202,6 +203,7 @@ impl Studio {
             chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
             mixing_draft: None,
             pictures: Pictures::spawn(),
+            scenes: crate::scenes::Builder::spawn(),
             post: Editor::open(&project.post),
             cover: Default::default(),
             history: History::new(project),
@@ -244,6 +246,8 @@ impl Studio {
         studio.chat.show(studio.read_chats());
         studio.prepare_skills(studio.chat.choice.agent);
         studio.load_review_draft();
+        studio.scenes.saves(&studio.history.project().scenes);
+        studio.want_scenes();
         studio
             .pictures
             .want(studio.history.project(), &studio.media.files);
@@ -268,6 +272,7 @@ impl Studio {
     pub fn setup(&mut self, waker: Waker) {
         self.picture.set_waker(waker.clone());
         self.pictures.set_waker(waker.clone());
+        self.scenes.set_waker(waker.clone());
         self.exporter.set_waker(waker.clone());
         self.media.importer.set_waker(waker.clone());
         let _ = self.media.posters.waker.set(waker.clone());
@@ -337,6 +342,7 @@ impl Studio {
                 redraw = true;
             }
         }
+        redraw |= self.poll_scenes();
         redraw |= self.pictures.poll();
         redraw |= self.media.posters.poll();
         redraw |= self.review.photos.poll(&mut self.review.notice);
@@ -345,6 +351,7 @@ impl Studio {
         if self.review.photos.waiting > 0 {
             tx.wake_after(Duration::from_millis(45));
         }
+        self.poll_viewer();
         if self.media.viewer.is_some() {
             tx.wake_after(Duration::from_millis(50));
             redraw = true;
@@ -381,6 +388,7 @@ impl Studio {
         }
         if now - self.looked_at >= LOOK_EVERY {
             self.looked_at = now;
+            self.follow_scene_files();
             if self.media.look_for(self.history.project()) {
                 self.media.browser.invalidate();
                 redraw = true;
@@ -650,7 +658,7 @@ impl Studio {
     }
 
     /// Whether nothing is half done that a change would pull away.
-    fn is_idle(&self) -> bool {
+    pub fn is_idle(&self) -> bool {
         self.timeline.drag.is_none() && self.canvas.drag.is_none() && !self.chat.is_working()
     }
 
@@ -674,6 +682,8 @@ impl Studio {
         if !self.on_cover() {
             self.engine.set_project(project.clone());
         }
+        self.want_scenes();
+        let project = self.history.project();
         self.media.look_for(project);
         self.pictures.want(project, &self.media.files);
         if self
@@ -712,7 +722,12 @@ impl Studio {
 
     /// Saves now, if there is something to save.
     pub fn save(&mut self) {
+        if self.unsaved {
+            // What another program wrote since must not be written over.
+            self.follow_scene_files();
+        }
         if std::mem::take(&mut self.unsaved) {
+            self.scenes.saves(&self.history.project().scenes);
             self.projects.save(self.history.project().clone());
             if rune::is_headless() {
                 self.projects.saver.flush();
@@ -869,12 +884,15 @@ impl Studio {
         self.media.browser.used = self.prefs.get("catalog-usage").unwrap_or_default();
         self.mixing_draft = None;
         self.engine.open(project.clone(), self.media.files.clone());
-        self.pictures.want(&project, &self.media.files);
         self.timeline = Timeline::new(project.fps, self.timeline.switches);
         self.canvas.leave();
         self.post = Editor::open(&project.post);
         self.cover = Default::default();
         self.history = History::new(project);
+        self.scenes.saves(&self.history.project().scenes);
+        self.want_scenes();
+        self.pictures
+            .want(self.history.project(), &self.media.files);
         self.chat.show(self.read_chats());
         self.prepare_skills(self.chat.choice.agent);
         self.review.ready = None;

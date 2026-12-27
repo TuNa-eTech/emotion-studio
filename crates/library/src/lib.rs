@@ -5,6 +5,8 @@
 //!   AGENTS.md     editing rules shared by the library
 //!   .agents/      links to bundled video editing skills
 //!   project.json   the document
+//!   Cargo.toml     the project is a crate that uses fframes
+//!   src/           its scenes written in Rust
 //!   assets/        media the project uses
 //!   .cache/        anything that can be made again, such as the thumbnail
 //! ```
@@ -25,13 +27,17 @@ pub mod dna;
 mod index;
 mod review;
 pub mod skills;
+mod source;
 pub use index::{LibraryIndex, LibraryItem};
 
 pub use review::{Problem, keep_before, review};
+pub use source::{read_scenes as scenes, write_scenes};
 
 const DOCUMENT: &str = "project.json";
 const ASSETS: &str = "assets";
 const CACHE: &str = ".cache";
+/// Where in the cache compiled scenes are.
+const PROGRAMS: &str = "scenes";
 /// How many folders deep [`Library::find`] looks, and after how many projects it stops.
 const DEPTH: usize = 5;
 const FOUND: usize = 500;
@@ -178,19 +184,15 @@ impl Library {
 
     /// Replaces the document. A crash leaves the old one or the new one, never half of it.
     pub fn save(&self, id: &str, project: &Project) -> Result<()> {
-        let path = self.folder(id).join(DOCUMENT);
+        let folder = self.folder(id);
+        let path = folder.join(DOCUMENT);
         let json = serde_json::to_vec_pretty(project).map_err(|source| Error::Json {
             path: path.clone(),
             source,
         })?;
-        let new = path.with_extension("json.new");
-        let write = || {
-            let mut file = File::create(&new)?;
-            file.write_all(&json)?;
-            file.sync_all()?;
-            fs::rename(&new, &path)
-        };
-        write().map_err(at(&path))
+        // First, as the document tells which scenes there are to show.
+        source::write_scenes(&folder, &project.scenes)?;
+        replace(&path, &json)
     }
 
     /// Copies a project with its media and returns the copy's id.
@@ -198,10 +200,7 @@ impl Library {
         let mut project = self.load(id)?;
         project.title = title.into();
         let copy = self.create(&project)?;
-        for part in [ASSETS, CACHE] {
-            let from = self.folder(id).join(part);
-            copy_folder(&from, &self.folder(&copy).join(part)).map_err(at(&from))?;
-        }
+        self.copy_parts(&self.folder(id), &copy)?;
         Ok(copy)
     }
 
@@ -247,10 +246,7 @@ impl Library {
     pub fn adopt(&self, folder: &Path) -> Result<String> {
         let project = read(&folder.join(DOCUMENT))?;
         let copy = self.make_folder()?;
-        let copied = [ASSETS, CACHE].iter().try_for_each(|part| {
-            let from = folder.join(part);
-            copy_folder(&from, &self.folder(&copy).join(part)).map_err(at(&from))
-        });
+        let copied = self.copy_parts(folder, &copy);
         // The document comes last, so a copy that is cut short is not taken for a project.
         let copied = copied.and_then(|()| self.save(&copy, &project));
         if let Err(error) = copied {
@@ -259,6 +255,27 @@ impl Library {
             return Err(error);
         }
         Ok(copy)
+    }
+
+    /// Copies everything but the document. Code that is not a scene is the person's own.
+    fn copy_parts(&self, from: &Path, copy: &str) -> Result<()> {
+        let to = self.folder(copy);
+        for part in [ASSETS, CACHE, source::SOURCE] {
+            let from = from.join(part);
+            // Code is compiled and drawn, so a link must not bring in other files.
+            let links = part != source::SOURCE;
+            copy_folder(&from, &to.join(part), links).map_err(at(&from))?;
+        }
+        // Programs are compiled again from the code, never taken from a folder of somebody else.
+        let programs = to.join(CACHE).join(PROGRAMS);
+        if programs.is_dir() {
+            fs::remove_dir_all(&programs).map_err(at(&programs))?;
+        }
+        let from = from.join(source::MANIFEST);
+        if from.symlink_metadata().is_ok_and(|facts| facts.is_file()) {
+            fs::copy(&from, to.join(source::MANIFEST)).map_err(at(&from))?;
+        }
+        Ok(())
     }
 
     /// Copies a file into a project's assets, unless the same content is already there. It is named
@@ -333,6 +350,20 @@ fn at(path: &Path) -> impl Fn(io::Error) -> Error {
     }
 }
 
+/// Replaces a file. A crash leaves the old one or the new one, never half of it.
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".new");
+    let new = path.with_file_name(name);
+    let write = || {
+        let mut file = File::create(&new)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        fs::rename(&new, path)
+    };
+    write().map_err(at(path))
+}
+
 /// Tells files apart by what is in them.
 pub fn fingerprint(path: &Path) -> io::Result<String> {
     let mut file = File::open(path)?;
@@ -364,11 +395,15 @@ fn read(path: &Path) -> Result<Project> {
     project.check()?;
     // So far every older version reads as it is.
     project.version = VERSION;
+    if let Some(folder) = path.parent() {
+        project.scenes = source::read_scenes(folder)?;
+    }
     Ok(project)
 }
 
-/// Copies files and folders. A missing `from` is an empty one.
-fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
+/// Copies files and folders. A missing `from` is an empty one. With `links`, a link to a file is
+/// copied as that file, else it is left out.
+fn copy_folder(from: &Path, to: &Path, links: bool) -> io::Result<()> {
     fs::create_dir_all(to)?;
     let items = match fs::read_dir(from) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -378,8 +413,8 @@ fn copy_folder(from: &Path, to: &Path) -> io::Result<()> {
         let item = item?;
         let (from, to) = (item.path(), to.join(item.file_name()));
         if item.file_type()?.is_dir() {
-            copy_folder(&from, &to)?;
-        } else {
+            copy_folder(&from, &to, links)?;
+        } else if links || item.file_type()?.is_file() {
             fs::copy(&from, &to)?;
         }
     }
@@ -413,7 +448,16 @@ mod tests {
         files.sort();
         assert_eq!(
             files,
-            [".agents", ".cache", "AGENTS.md", "assets", "project.json"]
+            [
+                ".agents",
+                ".cache",
+                ".gitignore",
+                "AGENTS.md",
+                "Cargo.toml",
+                "assets",
+                "project.json",
+                "src"
+            ]
         );
     }
 
@@ -583,7 +627,7 @@ mod tests {
         library.save(&id, &project).unwrap();
         // An app that would drop them must not open the file.
         let head: Head = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        assert_eq!(head.version, 5);
+        assert_eq!(head.version, VERSION);
         let copy = library.duplicate(&id, "Copy").unwrap();
         let adopted = library.adopt(&library.folder(&id)).unwrap();
         for id in [id, copy, adopted] {

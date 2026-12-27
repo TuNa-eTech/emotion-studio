@@ -142,6 +142,7 @@ impl Project {
             folders: Default::default(),
             cover: None,
             post: Default::default(),
+            scenes: Default::default(),
         }
     }
 }

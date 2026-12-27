@@ -223,7 +223,7 @@ impl Studio {
         }
         if clips
             .iter()
-            .any(|c| c.content.asset().is_some_and(|a| self.media.is_missing(a)))
+            .any(|c| c.content.used_assets().any(|a| self.media.is_missing(a)))
         {
             self.review.notice = Some("Locate the source media before pasting".into());
             return;

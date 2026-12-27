@@ -12,6 +12,7 @@ mod pictures;
 mod poster;
 mod preview;
 mod probe;
+mod scene;
 mod sound;
 mod sources;
 
@@ -26,6 +27,7 @@ pub use probe::{Probe, is_picture, probe};
 
 pub type Error = fframes::FFramesRendererError;
 
+pub use scene::{Scene, SceneSet, install_scenes};
 pub use sound::{OpenSpeaker, PEAKS, Speaker, peaks};
 pub use sources::{RATE, check_fonts};
 
