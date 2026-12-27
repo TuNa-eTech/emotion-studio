@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-test('only stable tags select all three packages for publishing', () => {
+test('only stable tags select all four packages for publishing', () => {
   const dir = mkdtempSync(join(tmpdir(), 'plan-'));
   try {
     const file = join(dir, 'out');
@@ -19,7 +19,30 @@ test('only stable tags select all three packages for publishing', () => {
     const [matrix, version] = readFileSync(file, 'utf8').split('\n');
     assert.equal(version, 'version=1.2.30');
     assert.deepEqual(JSON.parse(matrix.slice(7)).include.map(x => x.platform).sort(),
-      ['linux-x64', 'macos-arm64', 'windows-x64']);
+      ['linux-x64', 'macos-arm64', 'macos-x64', 'windows-x64']);
+    assert.equal(JSON.parse(matrix.slice(7)).include.find(p => p.platform === 'macos-x64').os, 'macos-15-intel');
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test('Intel top-up and cache warmup are main-only manual actions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'operation-'));
+  try {
+    const file = join(dir, 'out');
+    const plan = (target, ref, event) => spawnSync('python3', ['.github/release/plan.py'], {
+      env: { ...process.env, TARGET: target, GITHUB_EVENT_NAME: event, GITHUB_REF: ref,
+        GITHUB_REF_TYPE: 'branch', GITHUB_OUTPUT: file }
+    });
+    for (const target of ['intel-v0.1.0', 'warm']) {
+      assert.notEqual(plan(target, 'refs/heads/other', 'workflow_dispatch').status, 0);
+      assert.notEqual(plan(target, 'refs/heads/main', 'push').status, 0);
+      assert.equal(plan(target, 'refs/heads/main', 'workflow_dispatch').status, 0);
+    }
+    const entries = readFileSync(file, 'utf8').split('\n').filter(x => x.startsWith('matrix='))
+      .map(x => JSON.parse(x.slice(7)).include.map(row => row.platform));
+    assert.deepEqual(entries[0], ['macos-x64']);
+    assert.equal(entries[1].length, 4);
   } finally {
     rmSync(dir, { recursive: true });
   }

@@ -82,12 +82,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: quick
+          save-if: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          cache-bin: false
       - name: Documentation checks
         if: needs.scope.outputs.mode == 'docs'
         env:
           DOCS_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
         run: cargo run --locked -p xtask -- verify --base "$DOCS_BASE"
-      - uses: actions/cache@v6
+      - uses: actions/cache/restore@v6
+        id: rune
         if: needs.scope.outputs.mode != 'docs'
         with:
           path: ~/.cargo/bin/rune
@@ -95,6 +98,11 @@ jobs:
       - name: Install rune CLI at the revision in .rune-pin.json
         if: needs.scope.outputs.mode != 'docs'
         run: command -v rune || cargo install --locked --git https://github.com/anomalyco/rune --rev "$(jq -r .rev .rune-pin.json)" rune-cli
+      - uses: actions/cache/save@v6
+        if: github.ref == 'refs/heads/main' && needs.scope.outputs.mode != 'docs' && steps.rune.outputs.cache-hit != 'true'
+        with:
+          path: ~/.cargo/bin/rune
+          key: ${{ steps.rune.outputs.cache-primary-key }}
       - run: rune pins check
         if: needs.scope.outputs.mode != 'docs'
       - name: Licences (no GPL encoders), advisories, sources

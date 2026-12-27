@@ -3,8 +3,11 @@ set -euo pipefail
 name="Emotion-Studio-$VERSION-$PLATFORM"
 mkdir -p packages
 case "$PLATFORM" in
-  macos-arm64)
-    test "$(uname -m)" = arm64
+  macos-arm64|macos-x64)
+    arch=arm64
+    if [[ "$PLATFORM" == macos-x64 ]]; then arch=x86_64; fi
+    test "$(uname -m)" = "$arch"
+    lipo -verify_arch "$arch" target/dist/emotion-studio
     PATH="$GITHUB_WORKSPACE/.github/macos-bundle:$PATH" rune bundle \
       --manifest-path crates/app/Cargo.toml --bin-path target/dist/emotion-studio \
       --build-version "$GITHUB_RUN_NUMBER" --out-dir dist
@@ -12,7 +15,8 @@ case "$PLATFORM" in
     unzip -p dist/*.app.zip '*/Contents/Resources/licenses/webpki-roots.txt' |
       cmp - crates/app/assets/licenses/webpki-roots.txt
     unzip -q dist/*.app.zip -d "$RUNNER_TEMP/check"
-    "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio --version | grep -F "$VERSION"
+    lipo -verify_arch "$arch" "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio
+    "$RUNNER_TEMP/check/"*.app/Contents/MacOS/emotion-studio --version | grep -Fx "emotion-studio $VERSION"
     cp dist/*.dmg "packages/$name.dmg"
     ;;
   windows-x64)

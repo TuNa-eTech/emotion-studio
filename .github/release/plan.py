@@ -7,6 +7,7 @@ from pathlib import Path
 
 RUNNERS = {
     "macos-arm64": "macos-15",
+    "macos-x64": "macos-15-intel",
     "linux-x64": "ubuntu-24.04",
     "windows-x64": "windows-2025",
 }
@@ -30,8 +31,13 @@ def stamp(version):
 
 def plan():
     target = os.environ.get("TARGET", "all")
+    if target in ("intel-v0.1.0", "warm"):
+        if (os.environ.get("GITHUB_EVENT_NAME"), os.environ.get("GITHUB_REF")) != ("workflow_dispatch", "refs/heads/main"):
+            raise ValueError("Run this operation manually on main")
+        if target == "intel-v0.1.0":
+            target = "macos-x64"
     platforms = [{"platform": p, "os": runner} for p, runner in RUNNERS.items()
-                 if target in ("all", "native", p)]
+                 if target in ("all", "native", "warm", p)]
     version = re.search(r'\[workspace\.package\]\s+version = "([^"]+)"',
                         Path("Cargo.toml").read_text())[1]
     if os.environ["GITHUB_REF_TYPE"] == "tag":

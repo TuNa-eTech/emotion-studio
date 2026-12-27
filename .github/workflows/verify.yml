@@ -25,6 +25,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: check
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Workspace, golden video and Rune interactions
         run: cargo run --locked -p xtask -- verify --full
       - uses: actions/upload-artifact@v7

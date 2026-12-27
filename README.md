@@ -2,7 +2,7 @@
 
 App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKovalenko/fframes) lo phần dựng hình và xuất file, [Rune](https://github.com/anomalyco/rune) lo phần giao diện.
 
-> **Đây là bản thử.** Có gói tải về cho Mac Apple Silicon, Windows x64 và Linux x64. Xem [yêu cầu hệ thống và giới hạn](docs/cross-platform.md).
+> **Đây là bản thử.** Có gói tải về cho Mac Apple Silicon, Mac Intel, Windows x64 và Linux x64. Xem [yêu cầu hệ thống và giới hạn](docs/cross-platform.md).
 
 ## Làm được gì
 
