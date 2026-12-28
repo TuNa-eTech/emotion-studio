@@ -174,6 +174,7 @@ mod tests {
             let folder = path.clone();
             thread::spawn(move || {
                 let query = Query {
+                    draft: None,
                     folder: folder.clone(),
                     args: vec![arg.into()],
                     body: "x".repeat(LIMIT as usize),

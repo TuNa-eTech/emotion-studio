@@ -7,17 +7,53 @@ use crate::{
 use emotion_agent::{Agent, Missing};
 use rune_kit::CopyButton;
 fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
+    if agent == Agent::Emotion {
+        let mut words = match s.chat.found(agent) {
+            Some(Found::Missing(Missing::Broken(why))) => why.clone(),
+            Some(Found::Ready(_)) => "Ready".into(),
+            _ => "Checking…".into(),
+        };
+        if let Some(a) = &s.account.wallet.access {
+            words.push_str(&format!(" · {}", super::billing::plan(a)));
+        }
+        if let Some(list) = &s.chat.emotion.models {
+            if let Some(q) = &list.quota {
+                words.push_str(&format!(
+                    " · {} messages left",
+                    q.limit.saturating_sub(q.used.saturating_add(q.held))
+                ))
+            }
+            for m in &list.models {
+                words.push_str(&format!(
+                    "\n{} · Up to {} credits per message",
+                    m.name,
+                    crate::account::cloud::credits(m.ceiling_credits)
+                ));
+            }
+        }
+        let label = if matches!(s.chat.found(agent), Some(Found::Missing(_))) {
+            s.chat.emotion.button
+        } else {
+            "Check again"
+        };
+        let check = Button::new(label)
+            .variant(ButtonVariant::Outline)
+            .on_press(Studio::emotion_action)
+            .build(k)
+            .key("check-emotion");
+        return setting(s, "Emotion", small(words, k).w_full().wrap(), check, k);
+    }
     let (state, command) = match s.chat.found(agent) {
         Some(Found::Looking) => ("Checking…".to_owned(), None),
         None => ("Not checked yet".to_owned(), None),
         Some(Found::Ready(_)) => ("Ready".to_owned(), None),
         Some(Found::Missing(Missing::NotInstalled)) => (
             "Not installed. Run in Terminal:".into(),
-            Some(agent.install()),
+            agent.cli().map(|cli| cli.install),
         ),
         Some(Found::Missing(Missing::SignedOut)) => (
             "Not signed in. Run in Terminal:".into(),
-            Some(agent.sign_in()),
+            agent.cli().map(|cli| cli.sign_in),
         ),
         Some(Found::Missing(Missing::Broken(why))) => (format!("Not responding ({why})"), None),
     };
@@ -41,7 +77,7 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
                     .help("Copy command")
                     .copied_help("Copied")
                     .build(k)
-                    .key(format!("copy-command-{}", agent.program())),
+                    .key(format!("copy-command-{}", agent.id())),
             )
     });
     let state = col()
@@ -62,7 +98,7 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
     )
     .on_press(move |s: &mut Studio| s.chat.look_again(agent))
     .build(k)
-    .key(format!("check-{}", agent.program()));
+    .key(format!("check-{}", agent.id()));
     setting(s, agent.name(), state, check, k)
 }
 

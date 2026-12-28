@@ -9,6 +9,8 @@
 pub mod cloud;
 #[cfg(test)]
 mod joined;
+#[cfg(all(test, unix))]
+mod measure;
 #[cfg(any(test, debug_assertions))]
 mod simulator;
 pub mod wallet;

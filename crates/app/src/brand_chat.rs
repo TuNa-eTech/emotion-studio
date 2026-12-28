@@ -1,7 +1,7 @@
 //! Tool-free scoped turns. Incoming text can propose a patch, never commit one.
 mod changes;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 mod view;
 pub(crate) use view::describe;
 pub use view::panel;
@@ -25,9 +25,11 @@ type Result<T> = std::result::Result<T, String>;
 const CHANGED: &str = "The kit, target or message changed. Review again.";
 #[derive(Default)]
 pub struct Chat {
-    id: String,
-    editor: bool,
-    choice: Choice,
+    pub(crate) failed_charge: Option<crate::emotion::Charge>,
+    pub(crate) id: String,
+    pub(crate) editor: bool,
+    pub(crate) choice: Choice,
+    pub(crate) unpicked: bool,
     composer: TextEdit,
     goal: Option<&'static str>,
     refs: Vec<String>,
@@ -40,11 +42,21 @@ pub struct Chat {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct Transcript {
+    #[serde(default)]
+    draft: String,
+    #[serde(default)]
+    agent: Option<Agent>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
     id: String,
     history: Vec<Exchange>,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Exchange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge: Option<crate::emotion::Charge>,
     agent: Agent,
     question: String,
     answer: String,
@@ -77,6 +89,7 @@ struct Request {
     audit: bool,
 }
 struct Job {
+    receipt: crate::emotion::Receipt,
     request: Request,
     run: Run,
     _scratch: tempfile::TempDir,
@@ -91,11 +104,13 @@ impl Job {
                     self.text.push_str(&part)
                 }
                 Event::Ended(result) => {
-                    return Some(
-                        result.map_err(|_| {
+                    return Some(result.map_err(|_| {
+                        if self.request.agent == Agent::Emotion {
+                            "Emotion couldn’t complete the answer. Your draft was kept.".into()
+                        } else {
                             "Agent unavailable. Check CLI settings and sign-in.".into()
-                        }),
-                    );
+                        }
+                    }));
                 }
                 Event::Session(_) | Event::Thinking(_) | Event::Context { .. } => {}
                 _ => {
@@ -228,6 +243,7 @@ impl Chat {
             return Err("Empty answer. Your message was kept.".into());
         }
         self.history.push(Exchange {
+            charge: None,
             agent: r.agent,
             question: r.question.clone(),
             answer: if prose.is_empty() {
@@ -263,6 +279,7 @@ impl Studio {
             id: k.id.clone(),
             editor: self.brand.editor,
             choice: self.chat.choice.clone(),
+            unpicked: true,
             ..Default::default()
         };
         if !Writing::available(chat.choice.agent) {
@@ -271,6 +288,13 @@ impl Studio {
         if !chat.editor {
             match self.brand_store().read_chat::<Transcript>(&chat.id) {
                 Ok(t) if t.id == chat.id || (t.id.is_empty() && t.history.is_empty()) => {
+                    chat.unpicked = t.id.is_empty();
+                    chat.composer = TextEdit::new(t.draft);
+                    if let Some(a) = t.agent.filter(|a| Writing::available(*a)) {
+                        chat.choice.agent = a;
+                        chat.choice.set_model(t.model);
+                        chat.choice.set_effort(t.effort);
+                    }
                     chat.history = t.history
                 }
                 _ => {
@@ -280,6 +304,7 @@ impl Studio {
             }
         }
         self.brand.chat = chat;
+        self.default_writing_agent();
     }
     pub fn brand_chat_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
         if !self.brand.show_chat || event.key != Key::Escape {
@@ -343,6 +368,7 @@ impl Studio {
         saved.as_ref() == Ok(&r.kit)
     }
     fn review_brand_message(&mut self) {
+        self.brand.chat.failed_charge = None;
         let c = &self.brand.chat;
         if c.approval.is_some() || c.job.is_some() || c.proposal.is_some() {
             return;
@@ -385,28 +411,80 @@ impl Studio {
             self.brand.chat.message = "Cannot prepare an isolated folder.".into();
             return;
         };
-        let waker = self.chat.waker();
+
         let writing = Writing {
             agent: r.agent,
             model: r.model.clone(),
             prompt: r.prompt.clone(),
             rules: changes::RULES,
         };
-        if let Some(run) = writing.run(scratch.path(), self.chat.tools(), move || {
-            if let Some(w) = &waker {
-                w();
+        if r.agent == Agent::Emotion && !self.save_brand_draft() {
+            return;
+        }
+        let (run, receipt) = match self.run_writing_chat(
+            writing,
+            emotion_harness::wire::Feature::Brand,
+            scratch.path(),
+        ) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.brand.chat.message = e;
+                return;
             }
-        }) {
-            self.brand.chat.job = Some(Job {
-                request: r,
-                run,
-                _scratch: scratch,
-                text: String::new(),
-            })
-        } else {
-            self.brand.chat.message = "Text-only agent required.".into()
+        };
+        self.brand.chat.job = Some(Job {
+            request: r,
+            run,
+            receipt,
+            _scratch: scratch,
+            text: String::new(),
+        });
+        self.wait_for_writing();
+    }
+    pub(crate) fn settle_brand(&mut self, id: &str, bill: Option<&emotion_harness::wire::Turn>) {
+        if let Some(cost) = self
+            .brand
+            .chat
+            .failed_charge
+            .as_mut()
+            .filter(|c| c.id == id)
+        {
+            cost.update(bill);
+        }
+        if let Some(charge) = self
+            .brand
+            .chat
+            .history
+            .iter_mut()
+            .filter_map(|i| i.charge.as_mut())
+            .find(|c| c.id == id)
+        {
+            charge.update(bill);
+            self.save_brand_draft();
         }
     }
+    fn save_brand_draft(&mut self) -> bool {
+        let chat = &self.brand.chat;
+        if chat.editor {
+            return true;
+        }
+        if let Err(e) = self.brand_store().write_chat(
+            &chat.id,
+            &Transcript {
+                id: chat.id.clone(),
+                history: chat.history.clone(),
+                draft: chat.composer.text.clone(),
+                agent: Some(chat.choice.agent),
+                effort: chat.choice.saved_effort(),
+                model: chat.choice.saved_model().map(str::to_string),
+            },
+        ) {
+            self.brand.chat.message = e;
+            return false;
+        }
+        true
+    }
+
     pub fn poll_brand_chat(&mut self) -> bool {
         let Some(job) = self.brand.chat.job.as_mut() else {
             return false;
@@ -415,24 +493,26 @@ impl Studio {
             return false;
         };
         let job = self.brand.chat.job.take().expect("running brand turn");
-        let result = result.and_then(|()| {
-            if !self.current_brand_message(&job.request) {
-                return Err(CHANGED.into());
-            }
-            self.brand.chat.complete(job.request, &job.text)?;
-            let chat = &self.brand.chat;
-            if !chat.editor {
-                self.brand_store().write_chat(
-                    &chat.id,
-                    &Transcript {
-                        id: chat.id.clone(),
-                        history: chat.history.clone(),
-                    },
-                )?;
-            }
-            Ok(())
-        });
+        let receipt = self.writing_receipt(job.receipt);
+        let mut charge = None;
+        let result = receipt
+            .and_then(|cost| {
+                charge = cost;
+                result
+            })
+            .and_then(|()| {
+                if !self.current_brand_message(&job.request) {
+                    return Err(CHANGED.into());
+                }
+                self.brand.chat.complete(job.request, &job.text)?;
+                if let Some(last) = self.brand.chat.history.last_mut() {
+                    last.charge = charge.take();
+                }
+                self.save_brand_draft();
+                Ok(())
+            });
         if let Err(e) = result {
+            self.brand.chat.failed_charge = charge;
             self.brand.chat.message = e
         }
         true

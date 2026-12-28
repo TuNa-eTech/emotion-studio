@@ -206,7 +206,13 @@ impl Studio {
             dna: Default::default(),
             dna_chat: Default::default(),
             dna_editor: Default::default(),
-            chat: Chat::new(prefs.get(CHAT).unwrap_or_default(), waker.clone()),
+            chat: {
+                let choice = prefs.get(CHAT);
+                let saved = choice.is_some();
+                let mut chat = Chat::new(choice.unwrap_or_default(), waker.clone());
+                chat.selected_agent = saved;
+                chat
+            },
             mixing_draft: None,
             pictures: Pictures::spawn(),
             scenes: crate::scenes::Builder::spawn(),
@@ -390,6 +396,9 @@ impl Studio {
         redraw |= self.poll_finder();
         redraw |= self.poll_downloads(tx);
         redraw |= self.poll_chat();
+        if self.chat.emotion.recovery_pending() {
+            tx.wake_after(Duration::from_secs(10));
+        }
         redraw |= self.poll_ai(tx);
         redraw |= self.poll_account(now, tx);
         redraw |= self.poll_managed(now, tx);

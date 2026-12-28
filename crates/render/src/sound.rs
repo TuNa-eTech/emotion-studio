@@ -238,10 +238,15 @@ pub fn peaks(path: &Path) -> Result<Vec<u8>, Error> {
     let sound = PreloadedAudioData::decode_raw_file_stereo(Some(RATE), &path.to_path_buf())?;
     let (left, right) = sound.channels();
     let size = (RATE / PEAKS) as usize;
-    let loudest = |part: &[f32]| part.iter().fold(0.0_f32, |max, s| max.max(s.abs()));
+
     let parts = left.chunks(size).zip(right.chunks(size));
-    let peaks = parts.map(|(l, r)| (loudest(l).max(loudest(r)).min(1.0) * 255.0).round() as u8);
+    let peaks = parts.map(|(l, r)| peak(l.iter().chain(r).copied()));
     Ok(peaks.collect())
+}
+
+/// Full-scale peak for one waveform bucket across all channels.
+pub fn peak(samples: impl Iterator<Item = f32>) -> u8 {
+    (samples.fold(0.0_f32, |max, s| max.max(s.abs())).min(1.0) * 255.).round() as u8
 }
 
 /// How far behind the sound a frame was shown.

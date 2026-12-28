@@ -48,7 +48,8 @@ fn action(label: &str, id: &str, k: &Kit, press: impl Fn(&mut Studio, &mut Tx) +
         .build(k)
         .key(id.to_owned())
 }
-pub fn start(k: &Kit) -> El {
+pub fn start(agent: emotion_agent::Agent, k: &Kit) -> El {
+    let native = agent == emotion_agent::Agent::Emotion;
     let mut list = col()
         .w_full()
         .grow(1.)
@@ -63,15 +64,29 @@ pub fn start(k: &Kit) -> El {
                 .color(k.c.text_base),
         )
         .child(
-            small("Describe the edit. Your agent chooses the tools.", k)
-                .wrap()
-                .align(rune::Align::Center)
-                .pb(4.),
+            small(
+                if native {
+                    "Tell Emotion what to change."
+                } else {
+                    "Describe the edit. Your agent chooses the tools."
+                },
+                k,
+            )
+            .wrap()
+            .align(rune::Align::Center)
+            .pb(4.),
         );
     for (sign, label) in [
         ('@', "Reference a clip or file"),
         ('#', "Choose an ability"),
-        ('/', "Run a workflow"),
+        (
+            '/',
+            if native {
+                "View tools"
+            } else {
+                "Run a workflow"
+            },
+        ),
     ] {
         list = list.child(
             Button::new(label)
@@ -334,6 +349,10 @@ fn picker(s: &Studio, m: Menu, k: &Kit) -> El {
         if selected {
             b = b.fill(k.c.pressed)
         }
+        if item.tag == "Unavailable" {
+            list.push(b.opacity(0.6));
+            continue;
+        }
         list.push(
             b.on_press(move |s: &mut Studio, tx: &mut Tx| s.pick_row(start, item.clone(), tx)),
         );
@@ -589,6 +608,33 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         return Some(picker(s, m, k));
     }
     if let Some(m) = &local.outgoing {
+        if s.chat.choice.agent == emotion_agent::Agent::Emotion {
+            let ceiling = s.emotion_entry().map_or_else(
+                || "the model limit".into(),
+                |m| {
+                    format!(
+                        "{} credits",
+                        crate::account::cloud::credits(m.ceiling_credits)
+                    )
+                },
+            );
+            let words = if s.needs_consent() {
+                format!(
+                    "Our service forwards your message, attached pictures, project text, timing, scene code, frames Emotion looks at, instructions and tool results to our chosen AI provider. Our service does not keep this content. You pay for actual use, up to {ceiling} per message."
+                )
+            } else {
+                format!("Emotion may edit this project and use up to {ceiling}.")
+            };
+            let review = scroll().child(detail(words, k)).child(detail(m.told(), k));
+            let buttons = row()
+                .w_full()
+                .child(key("Go back", "deny-agent", k, |s, _| s.cancel_outgoing()))
+                .child(rune::el().grow(1.))
+                .child(action("Send", "allow-agent", k, |s, _| {
+                    s.allow_agent_turn()
+                }));
+            return Some(section("Send to Emotion?", k).child(review).child(buttons));
+        }
         let agent = s.chat.choice.agent.name();
         let mut review = scroll().child(detail(
             format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate audio and spend Emotion credits on images or videos without another prompt."),

@@ -28,7 +28,7 @@ pub use probe::{Probe, is_picture, probe};
 pub type Error = fframes::FFramesRendererError;
 
 pub use scene::{Scene, SceneSet, install_scenes};
-pub use sound::{OpenSpeaker, PEAKS, Speaker, peaks};
+pub use sound::{OpenSpeaker, PEAKS, Speaker, peak, peaks};
 pub use sources::{RATE, check_fonts};
 
 #[cfg(all(target_os = "macos", not(feature = "software-renderer")))]

@@ -127,7 +127,11 @@ impl Studio {
                 return;
             }
             self.chat.local.outgoing = Some(message);
-            if !split && self.project_trusted() && self.projects.verify_trust_folder() {
+            if !split
+                && !self.needs_consent()
+                && self.project_trusted()
+                && self.projects.verify_trust_folder()
+            {
                 return self.allow_agent_turn();
             }
         }
@@ -135,6 +139,14 @@ impl Studio {
     }
 
     pub fn allow_agent_turn(&mut self) {
+        if self.chat.local.outgoing.is_some() && self.needs_consent() {
+            let Some(path) = self.emotion_consent() else {
+                return self.local_error("Sign in before sending.");
+            };
+            if crate::account::wallet::atomic(&path, &true).is_err() {
+                return self.local_error("Couldn’t save your choice. Try again.");
+            }
+        }
         let Some(message) = self.chat.local.outgoing.take() else {
             return;
         };
@@ -241,6 +253,13 @@ impl Studio {
 
     /// Asks for a turn again that did not end well. It is approved like any message. If the turn
     /// may have cost money already, the person is asked first.
+    pub fn can_continue(&self, asked: usize) -> bool {
+        self.chat.choice.agent == Agent::Emotion
+            && self.account.wallet.session.as_ref().is_some_and(|api| {
+                self.chat.chats.now().interrupted.get(&asked.to_string())
+                    == Some(&emotion_ai_core::digest(api.scope.as_bytes()))
+            })
+    }
     pub fn retry_turn(&mut self, asked: usize, agreed: bool) {
         if self.chat.is_working() || self.chat.local.outgoing.is_some() {
             return self.local_error("Review the pending agent request first.");
@@ -253,6 +272,34 @@ impl Studio {
         let (Some(turn), Some(Item::You(message))) = (turn, chat.items.get(asked)) else {
             return;
         };
+        if self.can_continue(asked) {
+            if !agreed {
+                self.chat.billing = Some(asked);
+                return;
+            }
+            if turn.end != chat.items.len()
+                || self.needs_consent()
+                || !message.dna_available(&self.dna_store())
+                || !self.projects.verify_trust_folder()
+            {
+                return self.local_error("Check the project and account before continuing.");
+            }
+            let message = message.clone();
+            self.chat.billing = None;
+            self.finish_writing();
+            self.cancel_canvas();
+            self.timeline.cancel_drag();
+            let base = self.history.project().clone();
+            let chat = self.chat.chats.now_mut();
+            let index = chat.items.len();
+            let prompt = message.for_agent(&base, chat.catch_up(Agent::Emotion, index), true);
+            chat.continued.insert(index);
+            chat.items.push(Item::You(message));
+            self.save_chats();
+            self.work(Agent::Emotion, prompt, index, base, 0, Instant::now());
+            self.wait_for_agent();
+            return;
+        }
         if !agreed && chat.may_bill(turn) {
             self.chat.billing = Some(asked);
             return;
@@ -339,6 +386,7 @@ impl Studio {
 
     pub fn stop_agent(&mut self) {
         if let Some(working) = &self.chat.working {
+            self.chat.emotion.stopping = true;
             if working.watcher.finished() {
                 self.end_turn(Err(Failure::Stopped));
             } else {
@@ -382,6 +430,9 @@ impl Studio {
     }
 
     pub(crate) fn prepare_skills(&self, agent: Agent) {
+        if agent.cli().is_none() {
+            return;
+        }
         if let Err(error) = self
             .projects
             .library()
@@ -395,6 +446,7 @@ impl Studio {
         if self.chat.choice.agent != agent {
             self.give_back_queue();
         }
+        self.chat.selected_agent = true;
         self.chat.choice.agent = agent;
         self.prepare_skills(agent);
         self.chat.check_selected_agent();
@@ -512,7 +564,11 @@ impl Studio {
         let chat = self.chat.chats.now_mut();
         let asked = chat.items.len();
         chat.begin_scope(&message);
-        let prompt = message.prompt(&project, chat.catch_up(agent, asked));
+        let prompt = message.for_agent(
+            &project,
+            chat.catch_up(agent, asked),
+            agent == Agent::Emotion,
+        );
         chat.items.push(Item::You(message));
         self.chat.away = false;
         self.save_chats();
@@ -540,39 +596,46 @@ impl Studio {
         if let Err(error) = emotion_library::keep_before(&folder, &before) {
             tracing::warn!(%error, "the agent cannot compare with the document before");
         }
-        let command = match tools::install() {
-            Ok(dir) => {
-                let path = dir.path().to_owned();
-                self.ai.bridge = Some(crate::ai::bridge::Bridge::open(dir, folder.clone()));
-                path
-            }
-            Err(error) => {
-                tracing::warn!(%error, "the agent gets no commands");
-                std::env::temp_dir().join("studio-tools-unavailable")
-            }
-        };
-        let (model, effort) = self.chat.model();
-        let (model, effort) = (model.and_then(|m| m.id.clone()), effort.map(Into::into));
-        let chat = self.chat.chats.now();
-        let turn = Turn {
-            agent,
-            document: folder.join("project.json"),
-            folder: folder.clone(),
-            command: (tools::NAME.into(), command),
-            rules: RULES.into(),
-            prompt: prompt.clone(),
-            model,
-            effort,
-            session: chat.session(agent).map(|session| session.id.clone()),
-        };
         let waker = self.chat.waker();
-        let watcher = Watcher::spawn(folder, before.clone(), waker.clone());
-        let run = Run::start(&turn, self.chat.tools(), move || {
-            if let Some(waker) = &waker {
-                waker();
+        let watcher = Watcher::spawn(folder.clone(), before.clone(), waker.clone());
+        let wake = move || {
+            if let Some(w) = &waker {
+                w()
             }
-        });
+        };
+        self.chat.emotion.stopping = false;
+        let run = if agent == Agent::Emotion {
+            self.native_run(folder, &before, &prompt, asked, wake)
+        } else {
+            let command = match tools::install() {
+                Ok(dir) => {
+                    let path = dir.path().to_owned();
+                    self.ai.bridge = Some(crate::ai::bridge::Bridge::open(dir, folder.clone()));
+                    path
+                }
+                Err(error) => {
+                    tracing::warn!(%error, "the agent gets no commands");
+                    std::env::temp_dir().join("studio-tools-unavailable")
+                }
+            };
+            let (model, effort) = self.chat.model();
+            let (model, effort) = (model.and_then(|m| m.id.clone()), effort.map(Into::into));
+            let chat = self.chat.chats.now();
+            let turn = Turn {
+                agent,
+                document: folder.join("project.json"),
+                folder: folder.clone(),
+                command: (tools::NAME.into(), command),
+                rules: RULES.into(),
+                prompt: prompt.clone(),
+                model,
+                effort,
+                session: chat.session(agent).map(|session| session.id.clone()),
+            };
+            Run::start(&turn, self.chat.tools(), wake)
+        };
         self.chat.working = Some(Working {
+            snapshot: Instant::now(),
             agent,
             run,
             watcher,
@@ -587,7 +650,7 @@ impl Studio {
 
     /// Takes in what the agent did. Returns whether something on screen changed.
     pub fn poll_chat(&mut self) -> bool {
-        let mut news = self.poll_local() | self.chat.poll_found();
+        let mut news = self.poll_local() | self.chat.poll_found() | self.poll_emotion();
         let Some(working) = &mut self.chat.working else {
             let queued = !self.chat.queue.is_empty();
             if queued {
@@ -609,11 +672,21 @@ impl Studio {
         // The time it takes is on screen.
         let seconds = working.since.elapsed().as_secs();
         news |= std::mem::replace(&mut working.seconds, seconds) != seconds;
+        let snapshot = working.agent == Agent::Emotion
+            && !events.is_empty()
+            && (working.snapshot.elapsed().as_secs() >= 1
+                || events.iter().any(|e| matches!(e, Event::Asks(_))));
+        if snapshot {
+            working.snapshot = Instant::now();
+        }
         if let Some(project) = seen {
             self.take(project);
         }
         for event in events {
             self.hear(event);
+        }
+        if snapshot && self.chat.is_working() {
+            self.save_chats();
         }
         news
     }
@@ -657,12 +730,15 @@ impl Studio {
         }
     }
 
-    fn end_turn(&mut self, how: Result<(), Failure>) {
+    fn end_turn(&mut self, mut how: Result<(), Failure>) {
         let Some(mut working) = self.chat.working.take() else {
             return;
         };
         self.chat.asking = None;
         let last = working.watcher.finish();
+        if working.agent == Agent::Emotion {
+            self.settle_placements();
+        }
         self.chat.chats.now_mut().end_steps();
         let wrong = if how == Err(Failure::SessionGone)
             && self.chat.chats.now().session(working.agent).is_some()
@@ -675,6 +751,7 @@ impl Studio {
         if wrong.is_none()
             && new_code
             && how.is_ok()
+            && working.agent != Agent::Emotion
             && working.fixes < FIXES
             && self.scenes.working
         {
@@ -711,6 +788,7 @@ impl Studio {
 
         let chat = self.chat.chats.now_mut();
         if let (Some(wrong), Ok(())) = (&wrong, &how)
+            && agent != Agent::Emotion
             && fixes < FIXES
         {
             chat.items.push(Item::Note(Note::Fixing));
@@ -724,6 +802,7 @@ impl Studio {
 
         if let Some(mistake) = self.scenes.error.clone().filter(|_| new_code)
             && how.is_ok()
+            && agent != Agent::Emotion
             && fixes < FIXES
         {
             let chat = self.chat.chats.now_mut();
@@ -737,6 +816,44 @@ impl Studio {
         }
 
         let changed = **self.history.project() != *before;
+        let mut charge = None;
+        let mut refused = false;
+        if agent == Agent::Emotion
+            && let Some(client) = self
+                .chat
+                .emotion
+                .result
+                .take()
+                .and_then(|rx| rx.try_recv().ok())
+        {
+            let scope = client.account();
+            if let Some(reason) = client.refusal {
+                refused = true;
+                if let Some(words) = crate::emotion::refusal(&reason) {
+                    how = Err(Failure::Other(words))
+                }
+                self.refresh_emotion();
+            }
+            if let Some(turn) = client.turn {
+                if client.limited || how.is_err() {
+                    self.chat
+                        .chats
+                        .now_mut()
+                        .interrupted
+                        .insert(asked.to_string(), scope);
+                }
+                charge = Some(crate::emotion::Charge {
+                    confirming: client.bill.is_some(),
+                    id: turn.id.clone(),
+                    ceiling: turn.ceiling_credits,
+                    amount: None,
+                    estimated: false,
+                });
+                if let Some(rx) = client.bill {
+                    self.chat.emotion.pending.push((turn.id, rx))
+                }
+            }
+        }
         let place = Place::of(&before, self.history.project());
         if wrong.is_some() || changed {
             // In the app's own writing, and over a document that cannot be used.
@@ -754,16 +871,17 @@ impl Studio {
         // Retain a failed review request for explicit retry alongside later queued messages.
         if !went_well
             && let Some(Item::You(message)) = chat.items.get(asked)
-            && message.0.iter().any(|r| {
-                r.attachments.iter().any(|a| {
-                    matches!(
-                        a,
-                        crate::request::Attachment::Mark(_)
-                            | crate::request::Attachment::Dna(_)
-                            | crate::request::Attachment::Timeline(_)
-                    )
-                })
-            })
+            && (refused
+                || message.0.iter().any(|r| {
+                    r.attachments.iter().any(|a| {
+                        matches!(
+                            a,
+                            crate::request::Attachment::Mark(_)
+                                | crate::request::Attachment::Dna(_)
+                                | crate::request::Attachment::Timeline(_)
+                        )
+                    })
+                }))
         {
             self.chat.queue.push_front(message.clone());
         }
@@ -773,6 +891,9 @@ impl Studio {
                 self.chat.set_found(agent, missing);
             }
             let note = match failure {
+                Failure::Stopped if agent == Agent::Emotion && !self.chat.emotion.stopping => {
+                    Note::Interrupted
+                }
                 Failure::Stopped => Note::Stopped,
                 Failure::SignedOut => Note::SignedOut(agent),
                 Failure::Refused(what) => Note::Refused(what),
@@ -786,7 +907,10 @@ impl Studio {
         if changed {
             chat.items.push(Item::Note(Note::Changed));
         }
+        #[cfg(test)]
+        crate::emotion::cut("chat");
         chat.outcomes.push(Outcome {
+            charge,
             items: asked..chat.items.len(),
             seconds: since.elapsed().as_secs(),
             place,
@@ -849,7 +973,7 @@ impl Studio {
 
     pub fn read_chats(&self) -> Chats {
         let folder = self.projects.library().folder(&self.projects.open);
-        Chats::read(std::fs::read(folder.join(FILE)).ok())
+        Chats::load(&folder)
     }
 
     pub fn save_chats(&mut self) {
@@ -868,10 +992,10 @@ impl Studio {
             .collect::<Vec<_>>();
         let n = queued.len();
         now.waiting.splice(..0, queued);
-        let serialized = serde_json::to_vec(&self.chat.chats);
+        let serialized = self.chat.chats.encode();
         self.chat.chats.now_mut().waiting.drain(..n);
         match serialized {
-            Ok(json) => self.projects.save_beside(FILE, json),
+            Ok(json) => self.projects.save_beside(Chats::FILE, json),
             Err(error) => tracing::warn!(%error, "the conversation was not saved"),
         }
     }
@@ -888,6 +1012,3 @@ impl Studio {
         }
     }
 }
-
-/// Beside the document. It stays with the project but is no part of it.
-const FILE: &str = "chat.json";

@@ -52,6 +52,10 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
                     &style,
                     k,
                 ));
+            if let Some(charge) = &item.charge {
+                transcript =
+                    transcript.child(muted(charge.label(), k).key(format!("brand-cost-{index}")));
+            }
         }
         body = body.child(transcript);
     } else {
@@ -63,11 +67,17 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
         body = body.child(muted(hint, k));
     }
     if !chat.message.is_empty() {
-        body = body.child(
-            muted(&chat.message, k)
-                .role("status")
-                .key("brand-chat-status"),
-        )
+        body = body
+            .children(
+                chat.failed_charge
+                    .as_ref()
+                    .map(|c| muted(c.label(), k).key("writing-failed-charge")),
+            )
+            .child(
+                muted(&chat.message, k)
+                    .role("status")
+                    .key("brand-chat-status"),
+            )
     }
     if let Some(job) = &chat.job {
         return body
@@ -84,7 +94,9 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
     }
     if let Some(r) = &chat.approval {
         let ready = s.chat.found(r.agent);
+        let notice = s.writing_notice(r.model.as_deref());
         let note = match ready {
+            Some(Found::Ready(_)) if r.agent == Agent::Emotion => notice.as_str(),
             Some(Found::Looking) => "Checking agent…",
             Some(Found::Ready(_)) => {
                 "Your CLI may send this text to its service and use your account allowance. No media or editor tools are attached."
@@ -97,19 +109,28 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
                 format!(
                     "{} / {}",
                     r.agent.name(),
-                    r.model.as_deref().unwrap_or("Default model")
+                    s.approved_model(&chat.choice, r.model.as_deref())
                 ),
                 k,
             ))
             .child(
                 col()
                     .w_full()
-                    .max_h(220.)
+                    .max_h(if r.agent == Agent::Emotion {
+                        140.
+                    } else {
+                        220.
+                    })
                     .scroll(ScrollSpec::default())
                     .key("brand-prompt")
                     .child(message(&r.prompt, k)),
             )
-            .child(muted(note, k))
+            .child(muted(note, k).key("writing-notice"))
+            .children(
+                (r.agent == Agent::Emotion)
+                    .then(|| crate::ui::dna_chat::availability(s, k))
+                    .flatten(),
+            )
             .child(
                 row()
                     .gap(8.)
@@ -166,6 +187,9 @@ pub fn panel(s: &Studio, width: f32, k: &Kit) -> El {
         );
     }
     let agent = chat.choice.agent;
+    if agent == Agent::Emotion {
+        body = body.children(crate::ui::dna_chat::availability(s, k));
+    }
 
     let model = match s.chat.found(agent) {
         Some(Found::Ready(ready)) => chat
@@ -389,21 +413,22 @@ fn message(content: &str, k: &Kit) -> El {
 }
 
 fn agents(s: &mut Studio, tx: &mut Tx) {
+    s.chat.emotion.requested = true;
     let menu = PopupMenu::new().items(Agent::ALL.map(|agent| {
         let label = if Writing::available(agent) {
             agent.name()
         } else {
             "Antigravity (requires tools)"
         };
-        PopupItem::new(agent.program(), label)
+        PopupItem::new(agent.id(), label)
             .checked(s.brand.chat.choice.agent == agent)
             .enabled(Writing::available(agent))
     }));
     tx.popup_menu(menu, "brand-agent", |s: &mut Studio, picked, _| {
-        if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.program()) == picked)
+        if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.id()) == picked)
             && Writing::available(agent)
-            && agent != s.brand.chat.choice.agent
         {
+            s.brand.chat.unpicked = false;
             s.brand.chat.choice.agent = agent;
             s.brand.chat.fresh = true;
         }
@@ -412,6 +437,9 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
 
 fn models(s: &mut Studio, tx: &mut Tx) {
     let agent = s.brand.chat.choice.agent;
+    if agent == Agent::Emotion {
+        return crate::ui::dna_chat::emotion_models(s, tx, false);
+    }
     if !Writing::available(agent) {
         return;
     }

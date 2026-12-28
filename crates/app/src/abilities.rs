@@ -79,6 +79,36 @@ catalog! {
 }
 
 impl Ability {
+    pub fn native(self) -> &'static str {
+        match self {
+            Self::Cover => "Use edit_project for cover only and look with cover true if available.",
+            Self::SocialPost => {
+                "Use edit_project for the post title and description only. Check the length."
+            }
+            Self::Storyboard => {
+                "Use run_tool with storyboard, one line per scene and duration in frames. Preserve the script and timing."
+            }
+            Self::Music => {
+                "Use generate for music. Match mood, duration and placement. The music step only changes volume."
+            }
+            Self::SoundEffects => {
+                "Use generate for sound effects, matching each event with at_ms and duration_ms."
+            }
+            Self::Voiceover => {
+                "Use generate list and voices for narration or dialogue. Honor the voice and timing. Use run_tool speak for a requested local voice. Emotion speech needs the person's quote approval in Voiceover."
+            }
+            Self::Captions => {
+                "Use run_tool captions for SRT or VTT and transcribe for local transcription. For provider transcription or alignment use generate propose. Respect pinned styles."
+            }
+            Self::CreateImage => {
+                "Use generate visual then image with authorized references. Save to Media. Place only on explicit request."
+            }
+            Self::CreateVideo => {
+                "Use generate visual then video. Keep source and audio choices. Place only on explicit request."
+            }
+            Self::Multicam | Self::RemoveBackground | Self::CleanAudio => self.spec().instruction,
+        }
+    }
     pub fn instruction(self) -> String {
         let spec = self.spec();
         format!(

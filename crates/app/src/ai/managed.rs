@@ -601,6 +601,12 @@ impl Studio {
     }
     pub fn poll_managed(&mut self, now: f64, tx: &mut Tx) -> bool {
         let mut changed = self.poll_input(tx);
+        changed |= self.sync_media_account();
+        changed |= self.poll_form(now, tx);
+        changed | self.drive_generation(now, |at| tx.wake_at(at))
+    }
+    pub(crate) fn sync_media_account(&mut self) -> bool {
+        let mut changed = false;
         let identity = self
             .account
             .wallet
@@ -658,10 +664,10 @@ impl Studio {
                 }
             }
             self.ai.managed = next;
+            self.settle_placements();
             changed = true;
         }
-        changed |= self.poll_form(now, tx);
-        changed | self.drive_generation(now, |at| tx.wake_at(at))
+        changed
     }
     pub(crate) fn drive_generation(&mut self, now: f64, mut wake: impl FnMut(f64)) -> bool {
         let mut changed = false;

@@ -151,6 +151,7 @@ fn simulated_cli_runs_in_scratch_and_a_stopped_result_cannot_commit() {
     .run(scratch.path(), &tools, || {})
     .unwrap();
     let mut job = Job {
+        receipt: None,
         request,
         run,
         _scratch: scratch,
@@ -206,4 +207,116 @@ fn restart_can_detect_when_a_conversation_could_not_be_saved() {
     assert!(!chat.save(&store));
     store.publish(&mut profile).unwrap();
     assert!(chat.save(&store));
+}
+
+#[test]
+fn future_chat_dna_remains_read_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let (_, mut profile) = setup();
+    store.publish(&mut profile).unwrap();
+    let id = profile.id;
+    let data = json!({"id":id,"agent":"future-agent","draft":"","exchanges":[]});
+    store.write_chat(&id, &data).unwrap();
+    let mut chat = Chat::read(&store, &id, Choice::default());
+    assert!(chat.read_failed);
+    assert!(chat.save(&store));
+    assert_eq!(store.read_chat::<serde_json::Value>(&id).unwrap(), data);
+}
+
+#[test]
+fn emotion_choice_carries_over_in_dna() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let (_, mut profile) = setup();
+    store.publish(&mut profile).unwrap();
+    let mut choice = Choice::default();
+    choice.agent = Agent::Emotion;
+    let chat = Chat::read(&store, &profile.id, choice);
+    assert_eq!(chat.choice.agent, Agent::Emotion);
+}
+
+pub(crate) fn begin_emotion(s: &mut Studio) -> serde_json::Value {
+    let (_, mut p) = setup();
+    s.dna_store().save(&mut p).unwrap();
+    s.dna.current = Some(p);
+    s.dna.proposal = None;
+    s.reset_dna_chat();
+    assert_eq!(s.dna_chat.choice.agent, Agent::Emotion);
+    s.dna_chat.composer = TextEdit::new("Create a rule");
+    s.review_dna_message();
+    let req = s.dna_chat.approval.as_ref().unwrap();
+    let messages =
+        json!([{"role":"system","content":changes::RULES},{"role":"user","content":req.prompt}]);
+    s.send_dna_message();
+    assert!(s.dna_chat.job.is_some());
+    messages
+}
+
+pub(crate) fn confirming(s: &Studio) -> bool {
+    s.dna_chat
+        .failed_charge
+        .as_ref()
+        .is_some_and(|c| c.label() == "Finishing the charge…")
+}
+pub(crate) fn verify_emotion(s: &mut Studio, mode: &str) -> bool {
+    let success = !s.dna_chat.history.is_empty();
+    if success {
+        assert_eq!(s.dna.proposal.is_some(), mode != "emotion-plain");
+        let saved = s.dna_store().read_chat::<File>(&s.dna_chat.id).unwrap();
+        assert_eq!(
+            saved.exchanges[0].charge.as_ref().unwrap().amount,
+            Some(1240)
+        );
+        #[derive(Deserialize, Serialize)]
+        struct Old {
+            agent: Agent,
+            scope: Option<String>,
+            references: Vec<String>,
+            question: String,
+            raw: String,
+            variants: Vec<bool>,
+            fresh: bool,
+            draft: u64,
+            revision: u64,
+        }
+        let old: Old =
+            serde_json::from_value(serde_json::to_value(&saved.exchanges[0]).unwrap()).unwrap();
+        let read: Exchange = serde_json::from_value(serde_json::to_value(old).unwrap()).unwrap();
+        assert!(read.charge.is_none());
+    } else {
+        assert!(s.dna.proposal.is_none());
+        assert_eq!(s.dna_chat.composer.text, "Create a rule");
+        if mode != "emotion-comments" {
+            assert_eq!(
+                s.dna_chat.failed_charge.as_ref().map(|c| c.label()),
+                (mode != "emotion-one").then(|| "1,240 credits".to_owned())
+            );
+        }
+        assert!(!s.dna_chat.message.is_empty());
+        s.reset_dna_chat();
+        assert_eq!(s.dna_chat.composer.text, "Create a rule");
+    }
+    success
+}
+
+#[cfg(unix)]
+pub(crate) fn joined_charge(s: &Studio) -> Option<u64> {
+    let chat = &s.dna_chat;
+    if chat.history.is_empty() {
+        assert!(chat.message.contains("used all 1 Emotion"));
+        assert!(chat.failed_charge.is_none());
+        None
+    } else {
+        Some(
+            chat.history
+                .last()
+                .unwrap()
+                .charge
+                .as_ref()
+                .unwrap()
+                .amount
+                .unwrap(),
+        )
+    }
 }

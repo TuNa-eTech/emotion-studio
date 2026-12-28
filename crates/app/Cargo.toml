@@ -14,6 +14,8 @@ base64 = "0.22"
 aws-lc-rs = { version = "1.20", default-features = false, features = ["non-fips"] }
 zeroize = "1"
 emotion-agent.workspace = true
+emotion-harness.workspace = true
+image.workspace = true
 emotion-library.workspace = true
 emotion-project.workspace = true
 emotion-render.workspace = true

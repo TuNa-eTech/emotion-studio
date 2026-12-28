@@ -19,10 +19,15 @@ pub(crate) fn register(
     let folder = library.folder(open);
     let changed = "The document changed. Finish editing and check this result again.";
     let failed = "Couldn’t save the result. Check disk space and permissions.";
+    let _guard = emotion_harness::publication(&folder).map_err(|_| failed)?;
     let live = history.project().clone();
+    let disk = library.load(open).map_err(|_| changed)?;
+    if disk != *live && before.is_none() {
+        return Err(changed.into());
+    }
     let baseline = before.as_deref().unwrap_or(&live);
     let mut base = (**baseline).clone();
-    let mut next = (*live).clone();
+    let mut next = disk.clone();
     let mut edits = vec![];
     for asset in assets {
         if let Some(old) = next.asset(&asset.id) {
@@ -45,7 +50,7 @@ pub(crate) fn register(
     serde_json::to_writer_pretty(&mut tmp, &next).map_err(|_| failed)?;
     tmp.as_file().sync_all().map_err(|_| failed)?;
     let path = folder.join("project.json");
-    if path.is_symlink() || library.load(open).map_err(|_| changed)? != *live {
+    if path.is_symlink() || library.load(open).map_err(|_| changed)? != disk {
         return Err(changed.into());
     }
     if before.is_some() {
@@ -75,4 +80,74 @@ pub(crate) fn register(
             .map_err(|_| changed)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn delivery_and_publication_share_a_critical_section() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Library::open(root.path()).unwrap();
+        let mut seed = 725u32;
+        for i in 0..32 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let mut doc = Project::new("Before");
+            let asset = |id: &str| Asset {
+                id: id.into(),
+                file: format!("{id}.png"),
+                name: id.into(),
+                media: emotion_project::Media::Image {
+                    width: 32,
+                    height: 32,
+                },
+            };
+            doc.assets.push(asset("known"));
+            let id = library.create(&doc).unwrap();
+            let folder = library.folder(&id);
+            let mut before = Arc::new(doc.clone());
+            let mut history = History::new(before.clone());
+            let (_, edits) = crate::media_actions::adding(&doc, "known", None, 0).unwrap();
+            for edit in edits {
+                doc.apply(edit).unwrap();
+            }
+            doc.settle();
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::scope(|scope| {
+                let lib = &library;
+                let project = &id;
+                scope.spawn(move || {
+                    if i == 0 {
+                        rx.recv().unwrap()
+                    } else {
+                        std::thread::sleep(std::time::Duration::from_micros((seed % 500).into()));
+                    }
+                    register(
+                        lib,
+                        project,
+                        project,
+                        &mut history,
+                        Some(&mut before),
+                        &[asset("late")],
+                    )
+                    .unwrap();
+                });
+                if i != 0 {
+                    std::thread::sleep(std::time::Duration::from_micros(
+                        ((seed >> 16) % 500).into(),
+                    ));
+                }
+                let _lock = emotion_harness::publication(&folder).unwrap();
+                doc.assets = library.load(&id).unwrap().assets;
+                if i == 0 {
+                    tx.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                emotion_library::save_project(&folder, &doc).unwrap();
+            });
+            let saved = library.load(&id).unwrap();
+            assert!(saved.asset("late").is_some());
+            assert_eq!(saved.uses("known").count(), 1);
+        }
+    }
 }

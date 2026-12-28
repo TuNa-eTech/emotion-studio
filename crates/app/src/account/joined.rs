@@ -11,10 +11,11 @@ use std::{cell::Cell, path::PathBuf, sync::Arc};
 
 const ORIGIN: &str = "http://localhost:9487";
 
-fn browser(server: &Server, email: &str, code: &str) {
-    let token = otp(server, email);
+fn browser(server: &Server, email: &str, code: &str, site: &str) {
+    let origin = &server.origin;
+    let token = otp(server, email, site);
     let user_code =
-        ureq::http::Uri::try_from(format!("{ORIGIN}/auth/device?user_code={code}")).unwrap();
+        ureq::http::Uri::try_from(format!("{origin}/auth/device?user_code={code}")).unwrap();
     let (status, _) = read(
         server
             .agent
@@ -27,8 +28,8 @@ fn browser(server: &Server, email: &str, code: &str) {
     let (status, _) = read(
         server
             .agent
-            .post(format!("{ORIGIN}/auth/device/approve"))
-            .header("Origin", "http://localhost:5021")
+            .post(format!("{origin}/auth/device/approve"))
+            .header("Origin", site)
             .header("Authorization", format!("Bearer {}", token.as_str()))
             .send_json(json!({"userCode":code})),
     )
@@ -37,12 +38,13 @@ fn browser(server: &Server, email: &str, code: &str) {
     server.revoke(&token);
 }
 
-fn otp(server: &Server, email: &str) -> Token {
+fn otp(server: &Server, email: &str, site: &str) -> Token {
+    let origin = &server.origin;
     let send = |path: &str, data: Value| {
         let r = server
             .agent
-            .post(format!("{ORIGIN}/auth/{path}"))
-            .header("Origin", "http://localhost:5021");
+            .post(format!("{origin}/auth/{path}"))
+            .header("Origin", site);
         let (status, data) = read(r.send_json(data)).expect("development browser request");
         assert_eq!(status, 200, "{path}");
         data
@@ -63,6 +65,10 @@ fn otp(server: &Server, email: &str) -> Token {
 }
 
 fn local() -> (Arc<Session>, String) {
+    local_at(ORIGIN, "http://localhost:5021")
+}
+
+pub(super) fn local_at(origin: &str, site: &str) -> (Arc<Session>, String) {
     let home = PathBuf::from(
         std::env::var_os("EMOTION_STUDIO_JOINED_TEST").expect("disposable test home"),
     );
@@ -81,7 +87,7 @@ fn local() -> (Arc<Session>, String) {
     );
     assert!(std::env::var_os("EMOTION_STUDIO_AI_FIXTURE").is_none());
     let server = Server::chosen();
-    assert_eq!(server.origin, ORIGIN);
+    assert_eq!(server.origin, origin);
     let who = std::env::var("EMOTION_STUDIO_TEST_USER").expect("disposable user");
     assert!(
         who.bytes()
@@ -93,7 +99,7 @@ fn local() -> (Arc<Session>, String) {
         let done = Cell::new(false);
         sign_in(&server, &rx, &|event| {
             match event {
-                Event::Page { code, .. } => browser(&server, &email, &code),
+                Event::Page { code, .. } => browser(&server, &email, &code, site),
                 Event::SignedIn { email: actual } => done.set(actual == email),
                 _ => panic!("device authorization failed"),
             }
@@ -243,7 +249,7 @@ fn private_inputs_and_owner_only_download() {
     let (api, _) = local();
     let other_email = "desktop-exact@localhost.test";
     let server = Server::chosen();
-    let token = otp(&server, other_email);
+    let token = otp(&server, other_email, "http://localhost:5021");
     let other = Session::verify(Server::chosen(), token.clone(), other_email).unwrap();
     assert!(other.scope != api.scope);
     let balance = api.get::<Access>("ai/access").unwrap().available_credits;
@@ -409,3 +415,61 @@ fn interrupt(reference: bool) {
     );
     println!("Stopped after durable intent and before POST. Authenticated lookup absent, no hold.");
 }
+
+#[test]
+#[ignore = "requires isolated development API with the simulated Emotion model"]
+fn emotion_message_ledger() {
+    use crate::emotion::{Client, Renderer};
+    use emotion_agent::{Event, Run};
+    let (api, _) = local();
+    let before: Access = api.get("ai/access").unwrap();
+    let entry = api
+        .agent_models()
+        .unwrap()
+        .models
+        .into_iter()
+        .find(|e| e.id == "emotion-1")
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let lib = emotion_library::Library::open(dir.path()).unwrap();
+    let id = lib
+        .create(&emotion_project::Project::new("Example"))
+        .unwrap();
+    let req = emotion_harness::Request::new(
+        lib.folder(&id),
+        lib.load(&id).unwrap(),
+        "Read this project.".into(),
+    );
+    let mut client = Client::new(api.clone(), entry, None);
+    let (send, recv) = std::sync::mpsc::channel();
+    let run = Run::native(
+        || {},
+        move |link| {
+            let result = emotion_harness::run(link, &mut client, &mut Renderer::new(&req), req);
+            send.send(client.bill).unwrap();
+            result
+        },
+    );
+    let turn = recv
+        .recv_timeout(std::time::Duration::from_secs(90))
+        .unwrap()
+        .unwrap()
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .unwrap();
+    assert!(run.events().any(|e| matches!(e, Event::Started(_))));
+    assert!(turn.calls >= 2);
+    let after: Access = api.get("ai/access").unwrap();
+    let entries: Vec<Entry> = api.get("credits/entries?limit=20").unwrap();
+    assert_eq!(
+        before.available_credits - after.available_credits,
+        turn.charged_credits.unwrap()
+    );
+    assert_eq!(after.held_credits, before.held_credits);
+    assert_eq!(
+        after.available_credits as i64,
+        entries.iter().map(|e| e.amount).sum::<i64>()
+    );
+}
+
+#[cfg(unix)]
+mod acceptance;

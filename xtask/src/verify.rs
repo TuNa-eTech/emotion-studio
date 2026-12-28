@@ -13,7 +13,8 @@ const AGENT: &str = "emotion-agent";
 const LIB: &str = "emotion-library";
 const SCENES: &str = "emotion-scenes";
 const ENGINE: &str = "emotion-engine";
-const PORTABLE: &[&str] = &[CORE, RUNTIME, AGENT, PROJECT, LIB, SCENES, "xtask"];
+const HARNESS: &str = "emotion-harness";
+const PORTABLE: &[&str] = &[HARNESS, CORE, RUNTIME, AGENT, PROJECT, LIB, SCENES, "xtask"];
 /// Tests that compile scenes. They need the folder that `cargo xtask engine` makes.
 const SCENE_TESTS: [&str; 2] = [
     "test --locked -p emotion-render --test scenes -- --ignored",
@@ -23,7 +24,8 @@ const SCENE_TESTS: [&str; 2] = [
 // Allowed direct workspace dependencies, including dev/build dependencies.
 fn allowed(name: &str) -> Result<&'static [&'static str]> {
     Ok(match name {
-        APP => &[AGENT, CORE, RUNTIME, LIB, PROJECT, RENDER, SCENES],
+        HARNESS => &[AGENT, PROJECT, LIB],
+        APP => &[HARNESS, AGENT, CORE, RUNTIME, LIB, PROJECT, RENDER, SCENES],
         // The library is only for its tests.
         RENDER => &[PROJECT, SCENES, LIB],
         LIB | SCENES => &[PROJECT],
@@ -113,6 +115,8 @@ impl Impact {
             } else if path.starts_with("xtask/") {
                 self.ui |= path.contains("ui_verify");
                 (2, &["xtask"])
+            } else if path.starts_with("crates/harness/") {
+                (4, &[HARNESS, AGENT, LIB, PROJECT])
             } else if path.starts_with("crates/ai-") || path.starts_with("crates/agent/") {
                 self.ui = true;
                 (4, &[CORE, RUNTIME, AGENT, APP])
@@ -179,6 +183,9 @@ impl Impact {
                 (4, &[])
             };
         self.risk = self.risk.max(risk);
+        if packages.iter().any(|p| matches!(*p, LIB | AGENT | PROJECT)) {
+            self.packages.insert(HARNESS);
+        }
         self.packages.extend(packages);
     }
 }
@@ -346,6 +353,17 @@ pub fn run(args: &[String]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn harness_is_portable_and_uses_only_the_project_ports() {
+        assert!(PORTABLE.contains(&HARNESS));
+        assert_eq!(allowed(HARNESS).unwrap(), &[AGENT, PROJECT, LIB]);
+        let mut i = Impact::default();
+        i.add("crates/harness/src/lib.rs");
+        assert!(i.packages.contains(HARNESS));
+        assert_eq!(i.risk, 4);
+        execute("architecture").unwrap();
+    }
 
     #[test]
     fn risk_and_suites_accumulate() {

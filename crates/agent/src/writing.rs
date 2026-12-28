@@ -13,7 +13,8 @@ pub struct Writing {
 
 impl Writing {
     pub fn available(agent: Agent) -> bool {
-        matches!(agent, Agent::Claude | Agent::Codex)
+        // Emotion uses the native harness without a project, tools or a previous session.
+        matches!(agent, Agent::Claude | Agent::Codex | Agent::Emotion)
     }
 
     pub fn run(
@@ -97,7 +98,7 @@ impl Writing {
                 }
             }
             // Plan mode still exposes file reads. Never fall back to the editing adapter.
-            Agent::Antigravity => return None,
+            Agent::Antigravity | Agent::Emotion => return None,
         };
         if let Some(model) = self.model {
             start.args.push(format!("--model={model}"));
@@ -122,9 +123,12 @@ mod tests {
                 model: Some("example".into()),
             }
             .start();
-            assert_eq!(launch.is_some(), Writing::available(agent));
+            assert_eq!(
+                launch.is_some(),
+                Writing::available(agent) && agent.cli().is_some()
+            );
             let Some(launch) = launch else {
-                assert_eq!(agent, Agent::Antigravity);
+                assert!(matches!(agent, Agent::Antigravity | Agent::Emotion));
                 continue;
             };
             assert!(launch.input.contains("Private message"));

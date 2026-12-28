@@ -477,3 +477,144 @@ fn decode_status<T: DeserializeOwned>(
     }
     serde_json::from_slice(&data).map_err(|_| UNEXPECTED.into())
 }
+
+use emotion_harness::{
+    Stop,
+    wire::{self, Trouble},
+};
+use std::time::Duration;
+
+fn accepted(reply: super::Reply) -> Result<ureq::Body, Trouble> {
+    let response = reply.map_err(|_| Trouble::Lost)?;
+    if response.status().is_success() {
+        return Ok(response.into_body());
+    }
+    let status = response.status().as_u16();
+    // A missing or invalid error envelope does not prove the call never ran.
+    let mut refusal: wire::Refusal = response
+        .into_body()
+        .with_config()
+        .limit(65536)
+        .read_json()
+        .map_err(|_| Trouble::Lost)?;
+    if status == 401 {
+        refusal.error.code = wire::Code::Unauthorized;
+    }
+    if status != 404 && refusal.error.code == wire::Code::NotFound {
+        return Err(Trouble::Lost);
+    }
+    refusal.error.message.clear();
+    refusal.error.details.retain(|k, v| match k.as_str() {
+        "limit" | "requiredCredits" | "availableCredits" => v.is_u64(),
+        "resetsAt" => v.as_str().is_some_and(|s| {
+            s.len() <= 35
+                && s.bytes()
+                    .all(|c| c.is_ascii_digit() || b"-:TZ.+".contains(&c))
+        }),
+        _ => false,
+    });
+    Err(Trouble::Refused(refusal.error))
+}
+fn record<T: DeserializeOwned>(reply: super::Reply) -> Result<T, Trouble> {
+    accepted(reply)?
+        .with_config()
+        .limit(1024 * 1024)
+        .read_json()
+        .map_err(|_| Trouble::Lost)
+}
+fn segment(value: &str) -> Result<&str, Trouble> {
+    checked(value).map_err(|_| Trouble::Lost)
+}
+
+impl Session {
+    pub fn agent_models(&self) -> Result<wire::Models, Trouble> {
+        record(
+            self.server
+                .agent
+                .get(self.url("agent/models"))
+                .header(
+                    "Authorization",
+                    self.auth().map_err(|_| Trouble::Stopped)?.as_str(),
+                )
+                .call(),
+        )
+    }
+    pub fn open_turn(&self, open: &wire::Open) -> Result<wire::Turn, Trouble> {
+        record(
+            self.server
+                .agent
+                .post(self.url("agent/turns"))
+                .header(
+                    "Authorization",
+                    self.auth().map_err(|_| Trouble::Stopped)?.as_str(),
+                )
+                .send_json(open),
+        )
+    }
+    pub fn agent_call(
+        self: &Arc<Self>,
+        id: &str,
+        key: &str,
+        call: &wire::Call,
+        stop: &Stop<'_>,
+        tell: &mut dyn FnMut(wire::Piece),
+    ) -> Result<wire::Answer, Trouble> {
+        let route = format!("agent/turns/{}/calls/{}", segment(id)?, segment(key)?);
+        let api = self.clone();
+        let call = call.clone();
+        wire::connect(
+            move || {
+                let body = accepted(
+                    api.server
+                        .agent
+                        .post(api.url(&route))
+                        .config()
+                        .timeout_global(Some(Duration::from_secs(660)))
+                        .timeout_connect(Some(Duration::from_secs(15)))
+                        .timeout_send_body(Some(Duration::from_secs(60)))
+                        .timeout_recv_response(Some(Duration::from_secs(40)))
+                        .build()
+                        .header(
+                            "Authorization",
+                            api.auth().map_err(|_| Trouble::Stopped)?.as_str(),
+                        )
+                        .send_json(call),
+                )?;
+                Ok(body.into_reader())
+            },
+            stop,
+            Duration::from_secs(30),
+            tell,
+        )
+    }
+    pub fn agent_fate(&self, id: &str, key: &str) -> Result<wire::Fate, Trouble> {
+        let route = format!("agent/turns/{}/calls/{}", segment(id)?, segment(key)?);
+        let fate: wire::Fate = record(
+            self.server
+                .agent
+                .get(self.url(&route))
+                .header(
+                    "Authorization",
+                    self.auth().map_err(|_| Trouble::Stopped)?.as_str(),
+                )
+                .call(),
+        )?;
+        if fate.key != key || fate.turn.id != id {
+            return Err(Trouble::Lost);
+        }
+        Ok(fate)
+    }
+    pub fn finish_turn(&self, id: &str, outcome: wire::Outcome) -> Result<wire::Turn, Trouble> {
+        let route = format!("agent/turns/{}/finish", segment(id)?);
+        record(
+            self.server
+                .agent
+                .post(self.url(&route))
+                .header(
+                    "Authorization",
+                    self.auth().map_err(|_| Trouble::Stopped)?.as_str(),
+                )
+                .send_json(wire::Close { outcome }),
+        )
+    }
+}

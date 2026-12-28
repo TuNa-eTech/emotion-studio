@@ -139,11 +139,16 @@ pub fn latest(scenes: &Scenes, cache: &Path) -> Option<Program> {
 
 /// Compiles the scenes, unless that has been done.
 pub fn build(scenes: &Scenes, cache: &Path) -> Result<Program, Error> {
-    let engine = Engine::find().ok_or(Error::NoEngine)?;
-    build_with(engine, scenes, cache)
+    build_until(scenes, cache, || false)
 }
 
-pub(crate) fn build_with(engine: &Engine, scenes: &Scenes, cache: &Path) -> Result<Program, Error> {
+/// As for build, but stop waiting for the cache and kill rustc on cancellation.
+pub fn build_until(
+    scenes: &Scenes,
+    cache: &Path,
+    stopped: impl Fn() -> bool,
+) -> Result<Program, Error> {
+    let engine = Engine::find().ok_or(Error::NoEngine)?;
     let key = key(engine, scenes);
     if let Some(program) = program(engine, cache, key.clone()) {
         return Ok(program);
@@ -153,7 +158,16 @@ pub(crate) fn build_with(engine: &Engine, scenes: &Scenes, cache: &Path) -> Resu
     let home = home.canonicalize()?;
     // The command line tool can compile the same project at the same time.
     let lock = File::create(home.join("lock"))?;
-    lock.lock()?;
+    loop {
+        if stopped() {
+            return Err(io::Error::from(io::ErrorKind::Interrupted).into());
+        }
+        match lock.try_lock() {
+            Ok(()) => break,
+            Err(fs::TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(20)),
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
     if let Some(program) = program(engine, cache, key.clone()) {
         return Ok(program);
     }
@@ -162,7 +176,7 @@ pub(crate) fn build_with(engine: &Engine, scenes: &Scenes, cache: &Path) -> Resu
     let work = home.join("work");
     write_crate(&work, scenes)?;
     let new = home.join("film.new");
-    compile(engine, &work, &new)?;
+    compile(engine, &work, &new, &stopped)?;
 
     let folder = home.join(&key);
     fs::create_dir_all(&folder)?;
@@ -206,12 +220,17 @@ fn prune(home: &Path) {
     }
 }
 
-fn compile(engine: &Engine, work: &Path, output: &Path) -> Result<(), Error> {
+fn compile(
+    engine: &Engine,
+    work: &Path,
+    output: &Path,
+    stopped: &dyn Fn() -> bool,
+) -> Result<(), Error> {
     let mut last = Error::Failed("there is no linker".into());
     for linker in engine.linkers() {
         let _ = fs::remove_file(output);
         let mut command = rustc(engine, work, output, *linker);
-        let result = run(&mut command, LIMIT)?;
+        let result = run(&mut command, LIMIT, stopped)?;
         if result.status.success() && output.is_file() {
             return Ok(());
         }
@@ -311,7 +330,7 @@ struct Ended {
     said: String,
 }
 
-fn run(command: &mut Command, limit: Duration) -> io::Result<Ended> {
+fn run(command: &mut Command, limit: Duration, stopped: &dyn Fn() -> bool) -> io::Result<Ended> {
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -330,10 +349,15 @@ fn run(command: &mut Command, limit: Duration) -> io::Result<Ended> {
         if let Some(status) = child.try_wait()? {
             break status;
         }
-        if started.elapsed() > limit {
+        let cancelled = stopped();
+        if cancelled || started.elapsed() > limit {
             child.kill()?;
             child.wait()?;
-            return Err(io::Error::from(io::ErrorKind::TimedOut));
+            return Err(io::Error::from(if cancelled {
+                io::ErrorKind::Interrupted
+            } else {
+                io::ErrorKind::TimedOut
+            }));
         }
         std::thread::sleep(Duration::from_millis(2));
     };
@@ -421,10 +445,17 @@ mod tests {
     }
 
     #[test]
+    fn stop_interrupts_a_compiler_process() {
+        let mut sleep = Command::new("sleep");
+        let result = run(sleep.arg("30"), LIMIT, &|| true);
+        assert!(matches!(result,Err(e) if e.kind()==io::ErrorKind::Interrupted));
+    }
+
+    #[test]
     fn what_never_ends_is_stopped() {
         let started = Instant::now();
         let mut sleep = Command::new("sleep");
-        let result = run(sleep.arg("30"), Duration::from_millis(50));
+        let result = run(sleep.arg("30"), Duration::from_millis(50), &|| false);
         assert!(result.is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
     }

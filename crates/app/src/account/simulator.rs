@@ -10,6 +10,7 @@ use std::{
     time::Duration,
 };
 
+mod agent;
 const IMAGE: &str = "00000000-0000-4000-a000-000000000020";
 const CHECKOUT: &str = "00000000-0000-4000-a000-000000000030";
 const APP: &str = "/v1/me/apps/emotion-studio";
@@ -37,6 +38,16 @@ fn png() -> Vec<u8> {
 
 #[derive(Default)]
 pub(super) struct Log {
+    opens: Vec<String>,
+    #[cfg(test)]
+    features: Vec<String>,
+    #[cfg(test)]
+    writing: Vec<Value>,
+    calls: usize,
+    #[cfg(test)]
+    call_keys: Vec<String>,
+    finishes: usize,
+    closed: bool,
     video: Vec<u8>,
     submissions: Vec<Value>,
     attempts: usize,
@@ -72,13 +83,49 @@ impl Mock {
                     if let Ok((method, route, body)) = read(&stream) {
                         let mut seen = log.lock().unwrap();
                         let response = answer(&origin, mode, &method, &route, &body, &mut seen);
+                        drop(seen);
                         if let Some((status, mime, bytes)) = response {
+                            if mime == "text/event-stream" && mode == "emotion-no-headers" {
+                                std::thread::spawn(move || {
+                                    std::thread::sleep(Duration::from_secs(3));
+                                    drop(stream)
+                                });
+                                continue;
+                            }
+                            if mime == "text/event-stream"
+                                && matches!(mode, "emotion-comments" | "emotion-silent")
+                            {
+                                let log = log.clone();
+                                std::thread::spawn(move || {
+                                    let _ = write!(
+                                        stream,
+                                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n"
+                                    );
+                                    for _ in 0..400 {
+                                        if mode == "emotion-comments"
+                                            && stream.write_all(b": keepalive\n\n").is_err()
+                                        {
+                                            log.lock().unwrap().closed = true;
+                                            break;
+                                        }
+                                        std::thread::sleep(Duration::from_millis(100));
+                                    }
+                                });
+                                continue;
+                            }
                             let _ = write!(
                                 stream,
                                 "HTTP/1.1 {status} Reply\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                                 bytes.len()
                             );
-                            let _ = stream.write_all(&bytes);
+                            if mime == "text/event-stream" {
+                                for part in bytes.chunks(17) {
+                                    let _ = stream.write_all(part);
+                                    std::thread::sleep(Duration::from_millis(1));
+                                }
+                            } else {
+                                let _ = stream.write_all(&bytes);
+                            }
                         }
                     }
                 } else {
@@ -119,6 +166,9 @@ fn answer(
         );
     }
     let route = path.strip_prefix(APP)?;
+    if route.starts_with("/agent/") {
+        return agent::answer(mode, method, route, data, seen);
+    }
     if mode == "legacy" && route.starts_with("/ai/") {
         return json(404, json!({}));
     }
@@ -168,6 +218,12 @@ fn answer(
                 access["periodCredits"] = release.into();
                 access["topUpCredits"] = 0.into();
                 access["heldCredits"] = if settled { 0 } else { 320000 }.into();
+            }
+            if mode == "emotion-low" {
+                access["availableCredits"] = 1200.into();
+            }
+            if mode == "emotion-spent" {
+                access["plan"] = "trial".into();
             }
             if mode == "free" {
                 access["plan"] = "free".into();
@@ -496,6 +552,20 @@ fn make_video(path: &std::path::Path, color: &str, seconds: u32) {
 #[cfg(debug_assertions)]
 pub(super) fn preview() -> Option<super::Account> {
     let mode = match std::env::var("EMOTION_STUDIO_AI_FIXTURE").ok()?.as_str() {
+        "emotion-cut" => "emotion-cut",
+        "emotion-restart" => "emotion-restart",
+        "emotion-ability" => "emotion-ability",
+        "emotion-review" => "emotion-review",
+        "emotion-ready" => "emotion-ready",
+        "emotion-length" => "emotion-length",
+        "emotion-free" => "emotion-free",
+        "emotion-low" => "emotion-low",
+        "emotion-spent" => "emotion-spent",
+        "emotion-question" => "emotion-question",
+        "emotion-offline" => "emotion-offline",
+        "emotion-lost" => "emotion-lost",
+        "emotion-paused" => "emotion-paused",
+        "emotion-disabled" => "emotion-disabled",
         "short" => "short",
         "failed" => "failed",
         "absent" => "absent",
@@ -519,6 +589,9 @@ pub(super) fn preview() -> Option<super::Account> {
     let mut account = fixture_account(&server);
     // The private server shuts down with the temporary session.
     let session = account.wallet.session.as_mut().unwrap();
+    if matches!(mode, "emotion-cut" | "emotion-restart") {
+        Arc::get_mut(session).unwrap().scope = "restart-simulator".into();
+    }
     Arc::get_mut(session).unwrap().simulator = Some(server.log);
     Some(account)
 }
@@ -1425,6 +1498,16 @@ mod tests {
         let plan = || place.prepare(&original).unwrap();
         reserve(&mut row, media, &original, plan()).unwrap();
         row.save(&ctx).unwrap();
+        // A dropped native draft may already include unrelated edits.
+        let mut native = row.clone();
+        let clip = plan().selection[0].clone();
+        native.pending_placement.as_mut().unwrap().native_clip = Some(clip.clone());
+        let mut changed = (*original).clone();
+        changed.title = "Later edit".into();
+        assert!(reconcile(&mut native, &changed).unwrap());
+        assert!(native.placed.is_empty());
+        reserve(&mut native, media, &original, plan()).unwrap();
+        native.pending_placement.as_mut().unwrap().native_clip = Some(clip);
         // No persisted document after a failed CLI temporary write.
         let mut row = ctx.records().unwrap().pop().unwrap();
         assert!(!reconcile(&mut row, &ctx.library.load(&ctx.project).unwrap()).unwrap());
@@ -1436,6 +1519,13 @@ mod tests {
         // Simulate a lost IPC acknowledgement and another request after restart.
         let mut row = ctx.records().unwrap().pop().unwrap();
         let disk = ctx.library.load(&ctx.project).unwrap();
+        let mut published = disk.clone();
+        published.title = "Another change after placement".into();
+        native.save(&ctx).unwrap();
+        let mut native = ctx.records().unwrap().pop().unwrap();
+        assert!(reconcile(&mut native, &published).unwrap());
+        assert_eq!(native.placed, std::slice::from_ref(media));
+        assert!(reserve(&mut native, media, &original, plan()).is_err());
         assert!(reconcile(&mut row, &disk).unwrap());
         assert!(!reconcile(&mut row, &disk).unwrap());
         assert!(reserve(&mut row, media, &original, plan()).is_err());

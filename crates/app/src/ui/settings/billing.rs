@@ -4,13 +4,13 @@ use crate::{
     account::{
         State,
         cloud::credits,
-        wallet::{Access, Action, Offers, Wallet},
+        wallet::{Access, Action, Offers, Wallet, date},
     },
     ui::brand::accent,
 };
 use rune_kit::{ControlSize, TextInput};
 
-fn plan(a: &Access) -> &'static str {
+pub(super) fn plan(a: &Access) -> &'static str {
     match a.plan.as_str() {
         "pro" => "Pro",
         "trial" => "Trial",
@@ -330,10 +330,6 @@ fn top_up(w: &Wallet, o: &Offers, k: &Kit) -> El {
     pane.child(purchase_note(o, k))
 }
 
-fn date(value: &str) -> &str {
-    value.get(..10).unwrap_or("—")
-}
-
 fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
     let mut pane = panel(k).key("wallet-details");
     let mut head = row()
@@ -375,7 +371,7 @@ fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
     }
     if let Some(end) = &a.period_end {
         pane = pane.child(label(
-            format!("Unused monthly credits expire on {} UTC.", date(end)),
+            format!("Unused monthly credits expire on {} UTC.", date(end, true)),
             k,
         ));
     }
@@ -389,14 +385,20 @@ fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
     }
     for q in &a.quotas {
         let left = q.limit.saturating_sub(q.used.saturating_add(q.held));
-        let reset = q
-            .resets_at
-            .as_ref()
-            .map_or(String::new(), |t| format!(" Resets {} UTC.", date(t)));
+        let reset = q.resets_at.as_ref().map_or(String::new(), |t| {
+            format!(" Resets {} UTC.", date(t, false))
+        });
         pane = pane.child(label(
             format!(
                 "{left} of {} {} requests left. {} used, {} held.{reset}",
-                q.limit, q.kind, q.used, q.held
+                q.limit,
+                if q.kind == "chat" {
+                    "Emotion messages"
+                } else {
+                    &q.kind
+                },
+                q.used,
+                q.held
             ),
             k,
         ));
@@ -445,7 +447,7 @@ fn history(w: &Wallet, k: &Kit) -> El {
                 .gap(8.)
                 .child(
                     label(
-                        format!("{}  {source} {reason}{job}", date(&entry.created_at)),
+                        format!("{}  {source} {reason}{job}", date(&entry.created_at, true)),
                         k,
                     )
                     .min_w(0.)

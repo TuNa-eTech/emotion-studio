@@ -326,10 +326,30 @@ impl Studio {
                     .chat
                     .attachments
                     .contains(&Attachment::Tool(AgentTool::Ability(a)));
-                let hint = context.hint(a, config, &self.chat.choice.access);
+                let blocked = !selected
+                    && self.chat.choice.agent == emotion_agent::Agent::Emotion
+                    && matches!(
+                        a,
+                        Ability::CreateImage
+                            | Ability::CreateVideo
+                            | Ability::Music
+                            | Ability::SoundEffects
+                    )
+                    && !self.offers_media();
+                let hint = if blocked {
+                    Some("Set up media generation in Settings first.".into())
+                } else {
+                    context.hint(a, config, &self.chat.choice.access)
+                };
                 Row {
                     title: spec.name.into(),
-                    tag: if selected { "Added" } else { "" },
+                    tag: if blocked {
+                        "Unavailable"
+                    } else if selected {
+                        "Added"
+                    } else {
+                        ""
+                    },
                     detail: hint.unwrap_or_else(|| spec.description.into()),
                     action: Action::Ability(a),
                 }
@@ -561,6 +581,9 @@ impl Studio {
         true
     }
     pub fn pick_row(&mut self, start: usize, row: Row, tx: &mut Tx) {
+        if row.tag == "Unavailable" {
+            return;
+        }
         if let Action::Page(page) = row.action {
             self.chat.local.page = page;
             self.chat.marked = 0;

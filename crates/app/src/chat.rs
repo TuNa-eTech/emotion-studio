@@ -21,60 +21,57 @@ const CATCH_UP: usize = 16_000;
 /// How much of what a failed step said is kept.
 const OUTPUT: usize = 2_000;
 
-/// The conversations of a project, as they are saved. Never empty.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Chats {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub workflows: Vec<crate::workflow::Workflow>,
-    all: Vec<Conversation>,
-    open: usize,
-    /// Previous saves kept this at project level. Move it into the open chat on read.
-    #[serde(default, skip_serializing)]
-    waiting: Vec<Request>,
-}
-
-impl Default for Chats {
-    fn default() -> Self {
-        Self {
-            all: vec![Conversation::default()],
-            workflows: vec![],
-            open: 0,
-            waiting: Vec::new(),
-        }
-    }
-}
+mod persistence;
+pub use persistence::Chats;
+use persistence::Entry;
 
 impl Chats {
-    /// Reads what was saved. Conversations are not worth an error that keeps a project shut.
-    pub fn read(json: Option<Vec<u8>>) -> Self {
-        let saved = json.and_then(|json| match serde_json::from_slice::<Self>(&json) {
-            Ok(chats) => Some(chats),
-            Err(error) => {
-                tracing::warn!(%error, "the conversations cannot be read");
-                None
-            }
-        });
-        let mut chats = saved
-            .filter(|chats| chats.open < chats.all.len())
-            .unwrap_or_default();
-        let old = std::mem::take(&mut chats.waiting);
-        chats.now_mut().waiting.extend(old);
-        chats
+    pub(crate) fn index(&self) -> usize {
+        self.open
     }
-
+    pub(crate) fn slot(&self, index: usize) -> Option<&Conversation> {
+        self.all.get(index)?.known()
+    }
+    pub(crate) fn slot_mut(&mut self, index: usize) -> Option<&mut Conversation> {
+        match self.all.get_mut(index)? {
+            Entry::Known(c) => Some(c),
+            _ => None,
+        }
+    }
+    pub fn settle(&mut self, id: &str, bill: Option<&emotion_harness::wire::Turn>) {
+        for entry in &mut self.all {
+            if let Entry::Known(chat) = entry {
+                for c in chat
+                    .outcomes
+                    .iter_mut()
+                    .filter_map(|o| o.charge.as_mut())
+                    .filter(|c| c.id == id)
+                {
+                    c.confirming = false;
+                    if let Some(bill) = bill {
+                        c.amount = bill.charged_credits;
+                        c.estimated = bill.estimated;
+                    }
+                }
+            }
+        }
+    }
     pub fn now(&self) -> &Conversation {
-        &self.all[self.open]
+        self.all[self.open].known().expect("open chat")
     }
 
     pub fn now_mut(&mut self) -> &mut Conversation {
-        &mut self.all[self.open]
+        let Entry::Known(chat) = &mut self.all[self.open] else {
+            unreachable!("open chat")
+        };
+        chat
     }
 
     /// Titles with their place, the newest first. Empty ones are left out.
     pub fn titles(&self) -> Vec<(usize, String)> {
         let titles = self.all.iter().enumerate().rev();
         titles
-            .filter_map(|(index, chat)| Some((index, chat.title()?)))
+            .filter_map(|(index, chat)| Some((index, chat.known()?.title()?)))
             .collect()
     }
 
@@ -83,7 +80,7 @@ impl Chats {
     }
 
     pub fn open(&mut self, index: usize) {
-        if index < self.all.len() {
+        if matches!(self.all.get(index), Some(Entry::Known(_))) {
             self.open = index;
         }
     }
@@ -95,12 +92,15 @@ impl Chats {
         next.waiting.clear();
         next.branch = true;
         self.open = self.all.len();
-        self.all.push(next);
+        self.all.push(Entry::Known(Box::new(next)));
     }
 
     /// Starts an empty conversation, or goes to the one there is.
     pub fn start(&mut self) {
-        let empty = self.all.iter().position(|chat| {
+        let empty = self.all.iter().position(|entry| {
+            let Some(chat) = entry.known() else {
+                return false;
+            };
             chat.items.is_empty()
                 && chat.dna_draft.is_none()
                 && !chat.skip_dna
@@ -113,13 +113,19 @@ impl Chats {
         });
         self.open = empty.unwrap_or(self.all.len());
         if empty.is_none() {
-            self.all.push(Conversation::default());
+            self.all.push(Entry::default());
         }
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Conversation {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub interrupted: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub continued: BTreeSet<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dna_draft: Option<emotion_library::dna::Selection>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -148,6 +154,8 @@ pub struct Conversation {
     pub outcomes: Vec<Outcome>,
     /// How each agent that took part goes on.
     sessions: BTreeMap<Agent, Session>,
+    #[serde(flatten)]
+    extra: BTreeMap<String, serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -176,6 +184,7 @@ pub enum Note {
     /// The turn changed the project.
     Changed,
     Stopped,
+    Interrupted,
     /// The document was wrong, so the agent was asked to fix it.
     Fixing,
     /// It stayed wrong, and the last good one was kept.
@@ -475,6 +484,9 @@ impl Conversation {
     }
 
     pub fn may_bill(&self, turn: std::ops::Range<usize>) -> bool {
+        if self.outcome(&turn).is_some_and(|o| o.charge.is_some()) {
+            return true;
+        }
         let mut items = self.items.get(turn).into_iter().flatten();
         items.any(|item| matches!(item, Item::Step(step, _) if may_bill(step)) ||
             matches!(item,Item::You(message) if message.0.iter().any(|r|r.generation.is_some())))
@@ -500,7 +512,9 @@ impl Conversation {
 pub struct Choice {
     #[serde(deserialize_with = "read_access")]
     pub access: Options,
+    #[serde(deserialize_with = "persistence::agent")]
     pub agent: Agent,
+    #[serde(deserialize_with = "persistence::models")]
     models: BTreeMap<Agent, (Option<String>, Option<String>)>,
 }
 
@@ -524,6 +538,9 @@ fn read_access<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Options, D::Err
 }
 
 impl Choice {
+    pub fn saved_effort(&self) -> Option<String> {
+        self.models.get(&self.agent)?.1.clone()
+    }
     pub fn saved_model(&self) -> Option<&str> {
         self.models.get(&self.agent)?.0.as_deref()
     }
@@ -560,6 +577,7 @@ pub enum Found {
 
 /// An agent at work.
 pub struct Working {
+    pub snapshot: std::time::Instant,
     pub agent: Agent,
     pub run: Run,
     pub watcher: Watcher,
@@ -587,6 +605,7 @@ pub struct Asking {
 
 /// State of the chat panel.
 pub struct Chat {
+    pub emotion: crate::emotion::State,
     pub local: Local,
     pub chats: Chats,
     pub composer: TextEdit,
@@ -596,6 +615,8 @@ pub struct Chat {
     pub working: Option<Working>,
     pub asking: Option<Asking>,
     pub choice: Choice,
+    pub selected_agent: bool,
+    finding_programs: bool,
     found: BTreeMap<Agent, Found>,
     pub pending_models: Option<Agent>,
     /// Groups of steps and long messages that are unfolded, by their first item.
@@ -626,6 +647,7 @@ impl Chat {
         }
         let eleven = crate::services::Panel::new();
         Self {
+            emotion: Default::default(),
             local: Local {
                 key: rune::TextEdit::default().secure(),
                 needs_key: choice.access.eleven && !eleven.stored,
@@ -640,6 +662,8 @@ impl Chat {
             working: None,
             asking: None,
             choice,
+            selected_agent: false,
+            finding_programs: false,
             found: BTreeMap::new(),
             pending_models: None,
             unfolded: BTreeSet::new(),
@@ -688,7 +712,12 @@ impl Chat {
 
     /// Whether a message can be sent, if only to wait for the turn to end.
     pub fn takes_messages(&self) -> bool {
-        self.is_working() || self.missing().is_none()
+        self.is_working()
+            || if self.choice.agent == Agent::Emotion {
+                matches!(self.found(Agent::Emotion), Some(Found::Ready(_)))
+            } else {
+                self.missing().is_none()
+            }
     }
 
     pub fn found(&self, agent: Agent) -> Option<&Found> {
@@ -725,6 +754,10 @@ impl Chat {
     }
 
     pub fn look_again(&mut self, agent: Agent) {
+        if agent == Agent::Emotion {
+            self.emotion.requested = true;
+            return;
+        }
         if matches!(self.found(agent), Some(Found::Looking)) {
             return;
         }
@@ -762,6 +795,27 @@ impl Chat {
     }
 
     /// Where the agents are. Looks now if nobody did.
+    pub fn writing_programs(&mut self) -> Option<bool> {
+        if let Some(tools) = self.tools.get() {
+            return Some(
+                [Agent::Claude, Agent::Codex]
+                    .into_iter()
+                    .any(|a| tools.program(a).is_some()),
+            );
+        }
+        if !self.finding_programs {
+            self.finding_programs = true;
+            let tools = self.tools.clone();
+            let wake = self.waker();
+            std::thread::spawn(move || {
+                tools.get_or_init(Tools::find);
+                if let Some(w) = wake {
+                    w()
+                }
+            });
+        }
+        None
+    }
     pub fn tools(&self) -> &Tools {
         self.tools.get_or_init(Tools::find)
     }
@@ -865,6 +919,7 @@ mod tests {
         // Without a record every message of the person begins a turn.
         assert_eq!(chat.turns(None), [0..2, 2..6, 7..9]);
         let outcome = Outcome {
+            charge: None,
             items: 0..6,
             seconds: 65,
             place: None,
@@ -1010,3 +1065,6 @@ mod offline_tests {
         assert_eq!(c.now().waiting.len(), 1);
     }
 }
+
+#[cfg(test)]
+mod persistence_tests;
