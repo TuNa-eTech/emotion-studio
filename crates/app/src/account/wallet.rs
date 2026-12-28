@@ -66,9 +66,21 @@ pub struct Access {
     pub expired_credits: u64,
     #[serde(default)]
     pub manual_credits: u64,
+    pub has_polar_credits: Option<bool>,
     pub period_end: Option<String>,
     pub quotas: Vec<Quota>,
 }
+impl Access {
+    pub fn can_generate(&self) -> bool {
+        self.enabled
+            && match self.plan.as_str() {
+                "pro" | "trial" => true,
+                "free" => self.manual_credits > 0 && self.available_credits > 0,
+                _ => false,
+            }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Quota {
@@ -418,10 +430,7 @@ impl Wallet {
 
     pub fn speech_enabled(&self) -> bool {
         self.session.is_some()
-            && self
-                .access
-                .as_ref()
-                .is_some_and(|a| a.enabled && matches!(a.plan.as_str(), "pro" | "trial"))
+            && self.access.as_ref().is_some_and(Access::can_generate)
             && self.catalog.speech().is_some()
     }
     pub fn busy(&self) -> bool {

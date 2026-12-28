@@ -230,9 +230,10 @@ impl Studio {
         state.known = Some((api.scope.clone(), Instant::now()));
         state.models = Some(list);
         match status {
-            Availability::PlanRequired => {
-                self.unavailable("Emotion is part of Pro.".into(), "See plans")
-            }
+            Availability::PlanRequired => self.unavailable(
+                "Use granted credits or upgrade to Pro to chat with Emotion.".into(),
+                "See plans",
+            ),
             Availability::TrialDisabled => self.unavailable(
                 "Emotion isn’t available on Trial right now.".into(),
                 "See plans",

@@ -15,6 +15,7 @@ use std::{
 
 const PREFIX: &str = "/v1/me/apps/emotion-studio";
 pub const SIGN_IN: &str = "Sign in again with the same Emotion account to continue.";
+pub const NEED_CREDITS: &str = "Upgrade to Pro or use granted credits for Emotion generation.";
 pub const LEGACY: &str =
     "Emotion generation isn’t available on this server. Personal tools are still available.";
 const INVALID: &str = "Couldn’t verify the result. Check its status again.";
@@ -52,7 +53,7 @@ pub fn problem(status: u16, body: &[u8]) -> String {
         (403, "trial_disabled") => {
             "Trial is unavailable. Upgrade to Pro or use personal tools.".into()
         }
-        (403, "plan_required") => "Upgrade to Pro to use Emotion generation.".into(),
+        (403, "plan_required") => NEED_CREDITS.into(),
         (402, _) => format!(
             "Needs {} credits. You have {} and need {} more.",
             amount("requiredCredits"),

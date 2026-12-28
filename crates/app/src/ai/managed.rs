@@ -5,7 +5,10 @@ use super::{
     jobs::{self, Context, Estimate, Phase, Record},
 };
 use crate::{
-    account::{cloud::SIGN_IN, wallet::storage},
+    account::{
+        cloud::{NEED_CREDITS, SIGN_IN},
+        wallet::storage,
+    },
     chat::Item,
     studio::Studio,
     watch::Watcher,
@@ -221,12 +224,10 @@ impl Studio {
                 .clone()
                 .unwrap_or_else(|| "Refresh your account.".into())
         })?;
-        if access.plan == "free" {
-            return Err(
-                "Upgrade to Pro for Emotion generation. Personal tools remain free.".into(),
-            );
+        if access.plan == "free" && access.manual_credits == 0 {
+            return Err(format!("{NEED_CREDITS} Personal tools remain free."));
         }
-        if !access.enabled {
+        if !access.can_generate() {
             return Err("Emotion generation is unavailable for this plan.".into());
         }
         for input in inputs {
