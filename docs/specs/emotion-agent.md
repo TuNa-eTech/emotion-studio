@@ -14,7 +14,7 @@ CHAT-05 and AI-07.
 | --- | --- | --- | --- |
 | Pro with sufficient credits | One message changes several clips | Preview shows checked versions and one Undo restores the original | `emotion_studio_turns` compares the entire project after Undo. Rune `emotion-ability` adds three clips and `emotion-abilityundo` compares every saved clip with the original after one Undo at both sizes. The local Worker test `acceptance::project` checks Undo and billing. |
 | Trial with one message left | DNA and Brand send together | One succeeds and the other keeps its draft with a quota notice | `emotion_studio_turns` starts DNA and Brand against a simulator with one message left. `acceptance::trial` checks the same race against the local Worker and verifies the quota. Rune `emotion-dnaspent`, `emotion-brandspent` and `emotion-spent` cover all three chats. |
-| Free or a paused model | The person selects Emotion | Studio explains the unavailable option and leaves personal agents alone | Rune `emotion-free`, `emotion-paused` and `emotion-disabled` at both sizes |
+| Free without granted credits or a paused model | The person selects Emotion | Studio explains the unavailable option and leaves personal agents alone | Rune `emotion-free`, `emotion-paused` and `emotion-disabled` at both sizes |
 | A scene still fails after two repairs | The turn ends | The last working version stays open and the answer identifies unfinished work | `repair_or_discard`, `broken_scene_never_written`, `emotion_studio_turns` |
 | Stop, lost stream or restart | A call may have cost credits | Studio offers Continue, shows the charge after settlement and releases the hold without repeating the call | `emotion_stop_closes_comment_stream`, `emotion_dropped_connection_never_replays`, `emotion_closing_settles`, `final_history_failure_preserves_answer`. `emotion_crash_boundaries` relaunches at 12 boundaries, `emotion_studio_turns` covers uncertain openings and Continue with missing or damaged history, and `continue_repairs_tool_pairs_without_replaying_them` covers intervening edits. Rune `emotion-stop`, `emotion-lost`, `emotion-restart` and `emotion-continued` run at both sizes. |
 | One conversation uses an unknown agent | Another receives messages and is saved twice | The unreadable conversation keeps its position and contents | `future_chat_survives_messages_and_repeated_saves` |
@@ -22,8 +22,9 @@ CHAT-05 and AI-07.
 
 ## One message and one charge
 
-Pro and Trial can use Emotion. Trial shares one monthly message quota across
-project, DNA and Brand chat. The model picker shows the public name, supported
+Pro, Trial and accounts with granted credits can use Emotion. Trial shares
+one monthly message quota across project, DNA and Brand chat. After that
+quota is used, messages can still draw on granted credits. The model picker shows the public name, supported
 efforts and maximum credits for one message. Sign-in, upgrade, exhausted quota
 and temporary unavailability have separate explanations.
 
