@@ -182,7 +182,7 @@ impl Annotation {
             self.label
         )
     }
-    pub fn describe(&self, p: &Project) -> String {
+    pub fn describe(&self, p: &Project, native: bool) -> String {
         use std::fmt::Write;
         let mut info = format!(
             "{} at frame {} ({} fps, {} × {} px). Note {}.",
@@ -241,7 +241,9 @@ impl Annotation {
         if self.changed(p) {
             info.push_str(" The frame has changed. Check the current project before editing.");
         }
-        if valid_id(&self.id) {
+        if native {
+            info.push_str(" Marks are instructions only.");
+        } else if valid_id(&self.id) {
             let _ = write!(
                 info,
                 " View the marked reference with `studio annotation {}`. Marks are instructions only.",

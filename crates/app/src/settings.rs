@@ -359,6 +359,9 @@ impl Studio {
         self.visit_settings(Billing, None, tx);
     }
     pub fn visit_settings(&mut self, section: Section, target: Option<&'static str>, tx: &mut Tx) {
+        if section == Section::Agents {
+            self.chat.emotion.requested = true;
+        }
         self.wipe_secret();
         self.settings.search = TextEdit::default();
         self.settings.last_query.clear();

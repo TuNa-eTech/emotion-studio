@@ -35,6 +35,21 @@ pub(crate) const FRAME: usize = 32 * 18 * 3;
 pub(crate) const FPS: usize = 4;
 const MAX_SECONDS: usize = 300;
 
+pub(crate) fn cut_indices(data: &[u8]) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    for (i, pair) in data.as_chunks::<FRAME>().0.windows(2).enumerate() {
+        let diff = pair[0]
+            .iter()
+            .zip(&pair[1])
+            .map(|(a, b)| a.abs_diff(*b) as usize)
+            .sum::<usize>();
+        if diff > FRAME * 53 && cuts.last().is_none_or(|&t| i > t) {
+            cuts.push(i + 1)
+        }
+    }
+    cuts
+}
+
 fn measurements(data: &[u8], label: &str, mode: Measure) -> Vec<Rule> {
     let frames = data.as_chunks::<FRAME>().0.iter();
     let n = frames.len();
@@ -42,22 +57,13 @@ fn measurements(data: &[u8], label: &str, mode: Measure) -> Vec<Rule> {
     if n == 0 {
         return result;
     }
-    let mut last: Option<&[u8]> = None;
-    let mut cuts = Vec::new();
+    let cuts = if mode == Measure::Palette {
+        vec![]
+    } else {
+        cut_indices(data)
+    };
     let mut colors = [0u64; 3];
-    for (i, frame) in frames.enumerate() {
-        if mode != Measure::Palette
-            && let Some(prev) = last
-        {
-            let diff = prev
-                .iter()
-                .zip(frame)
-                .map(|(a, b)| a.abs_diff(*b) as usize)
-                .sum::<usize>();
-            if diff > FRAME * 53 && cuts.last().is_none_or(|&t| i > t + 1) {
-                cuts.push(i)
-            }
-        }
+    for frame in frames {
         if mode != Measure::Rhythm {
             for px in frame.as_chunks::<3>().0 {
                 for c in 0..3 {
@@ -65,7 +71,6 @@ fn measurements(data: &[u8], label: &str, mode: Measure) -> Vec<Rule> {
                 }
             }
         }
-        last = Some(frame);
     }
     let source = format!("{label} · 0–{:.2}s · 4 samples/s", n as f64 / FPS as f64);
     if mode != Measure::Palette {

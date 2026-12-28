@@ -108,10 +108,9 @@ impl Tools {
         let extensions = ["exe", "cmd", "bat"];
         #[cfg(unix)]
         let extensions = [""];
+        let program = agent.cli()?.program;
         std::env::split_paths(&self.path)
-            .flat_map(|folder| {
-                extensions.map(|ext| folder.join(agent.program()).with_extension(ext))
-            })
+            .flat_map(|folder| extensions.map(|ext| folder.join(program).with_extension(ext)))
             .find(|file| file.is_file())
     }
 
@@ -171,6 +170,7 @@ impl Tools {
                 }
                 codex_models(&mut command(&["app-server"])?)
             }
+            Agent::Emotion => Err(Missing::Broken("Emotion uses your account".into())),
             Agent::Antigravity => {
                 let list = all(&mut command(&["models"])?)?;
                 let models = antigravity_models(&list);

@@ -58,6 +58,8 @@ impl Replies {
 /// How a turn ended. Beside the messages, so that older versions can still read those.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outcome {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge: Option<crate::emotion::Charge>,
     /// Its place among the items, from the message that asked for it.
     pub items: Range<usize>,
     pub seconds: u64,

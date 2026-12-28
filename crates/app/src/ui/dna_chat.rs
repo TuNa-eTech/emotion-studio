@@ -57,11 +57,17 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         body = body.child(examples);
     }
     if !chat.message.is_empty() {
-        body = body.child(
-            muted(&chat.message, k)
-                .role("status")
-                .key("dna-chat-status"),
-        );
+        body = body
+            .children(
+                chat.failed_charge
+                    .as_ref()
+                    .map(|c| muted(c.label(), k).key("writing-failed-charge")),
+            )
+            .child(
+                muted(&chat.message, k)
+                    .role("status")
+                    .key("dna-chat-status"),
+            );
     }
     if let Some(job) = &chat.job {
         return body.child(
@@ -84,7 +90,9 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
     }
     if let Some(send) = &chat.approval {
         let ready = s.chat.found(send.agent);
+        let notice = s.writing_notice(send.model.as_deref());
         let note = match ready {
+            Some(Found::Ready(_)) if send.agent == Agent::Emotion => notice.as_str(),
             Some(Found::Looking) => "Checking agent…",
             Some(Found::Ready(_)) => {
                 "The agent may send this text to its service and use your allowance. No media files or editor tools are attached."
@@ -95,7 +103,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             Some(Found::Missing(Missing::SignedOut)) => "Sign in to this agent, then review again.",
             _ => "Agent unavailable. Check Settings → Chat agents.",
         };
-        let model = send.model.as_deref().unwrap_or("Default model");
+        let model = s.approved_model(&chat.choice, send.model.as_deref());
         let name = send.agent.name();
         let mut panel = tile(k)
             .w_full()
@@ -104,7 +112,12 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             .child(heading("Review message", k))
             .child(muted(format!("{name} · {model}"), k))
             .child(message(&send.question, k))
-            .child(muted(note, k))
+            .child(muted(note, k).key("writing-notice"))
+            .children(
+                (send.agent == Agent::Emotion)
+                    .then(|| crate::ui::dna_chat::availability(s, k))
+                    .flatten(),
+            )
             .child(
                 button(if chat.details {
                     "Hide context"
@@ -199,9 +212,12 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
         ));
     }
     let agent = chat.choice.agent;
+    if agent == Agent::Emotion {
+        body = body.children(crate::ui::dna_chat::availability(s, k));
+    }
     if !Writing::available(agent) {
         body=body.child(muted(
-            "Antigravity has no tool-free mode. Choose Claude or Codex here. Your Editor selection will stay the same.",
+            "Antigravity has no tool-free mode. Choose Emotion, Claude or Codex here. Your Editor selection will stay the same.",
             k,
         ));
     }
@@ -403,6 +419,9 @@ fn transcript(s: &Studio, k: &Kit) -> El {
                 &style,
                 k,
             ));
+        if let Some(charge) = &item.charge {
+            block = block.child(muted(charge.label(), k).key(format!("dna-cost-{index}")));
+        }
         for (j, variant) in item.variants.iter().enumerate() {
             let label = if *variant {
                 format!("Review variant {}", j + 1)
@@ -439,18 +458,19 @@ fn transcript(s: &Studio, k: &Kit) -> El {
 }
 
 fn agents(s: &mut Studio, tx: &mut Tx) {
+    s.chat.emotion.requested = true;
     let menu = PopupMenu::new().items(Agent::ALL.map(|agent| {
         let label = if Writing::available(agent) {
             agent.name()
         } else {
             "Antigravity (requires tools)"
         };
-        PopupItem::new(agent.program(), label)
+        PopupItem::new(agent.id(), label)
             .checked(s.dna_chat.choice.agent == agent)
             .enabled(Writing::available(agent))
     }));
     tx.popup_menu(menu, "dna-agent", |s: &mut Studio, picked, _| {
-        if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.program()) == picked) {
+        if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.id()) == picked) {
             s.dna_chat.set_agent(agent);
         }
     });
@@ -458,6 +478,9 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
 
 fn models(s: &mut Studio, tx: &mut Tx) {
     let agent = s.dna_chat.choice.agent;
+    if agent == Agent::Emotion {
+        return crate::ui::dna_chat::emotion_models(s, tx, true);
+    }
     if !Writing::available(agent) {
         return;
     }
@@ -558,4 +581,74 @@ fn goals(s: &mut Studio, tx: &mut Tx) {
             s.dna_chat.goal = GOALS.iter().copied().find(|goal| *goal == key);
         }
     });
+}
+
+pub(crate) fn availability(s: &Studio, k: &Kit) -> Option<El> {
+    let words = match s.chat.found(Agent::Emotion) {
+        Some(Found::Missing(Missing::Broken(w))) => w.as_str(),
+        Some(Found::Ready(_)) => return None,
+        _ => return Some(muted("Checking Emotion…", k)),
+    };
+    Some(
+        col().gap(6.).w_full().child(muted(words, k)).child(
+            button(s.chat.emotion.button)
+                .on_press(Studio::emotion_action)
+                .build(k)
+                .key("writing-action"),
+        ),
+    )
+}
+
+pub(crate) fn emotion_models(s: &mut Studio, tx: &mut Tx, dna: bool) {
+    s.chat.emotion.requested = true;
+    let Some(Found::Ready(ready)) = s.chat.found(Agent::Emotion) else {
+        return;
+    };
+    let choice = if dna {
+        &s.dna_chat.choice
+    } else {
+        &s.brand.chat.choice
+    };
+    let mut options = vec![];
+    let mut items = vec![];
+    for model in &ready.models {
+        let ceiling = s
+            .chat
+            .emotion
+            .models
+            .as_ref()
+            .and_then(|l| l.models.iter().find(|m| Some(&m.id) == model.id.as_ref()))
+            .map(|m| crate::account::cloud::credits(m.ceiling_credits))
+            .unwrap_or_default();
+        for effort in std::iter::once(None).chain(model.efforts.iter().cloned().map(Some)) {
+            let label = format!(
+                "{} · {} · Up to {ceiling} credits",
+                model.name,
+                effort.as_deref().unwrap_or("Default")
+            );
+            items.push(PopupItem::new(options.len().to_string(), label).checked(
+                choice.model(ready) == Some(model) && choice.effort(model) == effort.as_deref(),
+            ));
+            options.push((model.id.clone(), effort));
+        }
+    }
+    tx.popup_menu(
+        PopupMenu::new().items(items),
+        if dna { "dna-model" } else { "brand-model" },
+        move |s: &mut Studio, picked, _| {
+            let choice = if dna {
+                &mut s.dna_chat.choice
+            } else {
+                &mut s.brand.chat.choice
+            };
+            if choice.agent == Agent::Emotion
+                && let Some((model, effort)) = picked
+                    .and_then(|x| x.parse::<usize>().ok())
+                    .and_then(|i| options.get(i))
+            {
+                choice.set_model(model.clone());
+                choice.set_effort(effort.clone());
+            }
+        },
+    );
 }

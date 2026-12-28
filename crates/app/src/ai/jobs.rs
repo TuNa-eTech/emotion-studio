@@ -100,6 +100,8 @@ pub struct Delivery {
 }
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PlacementGrant {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub native_clip: Option<String>,
     pub media: String,
     pub before: String,
     pub after: String,

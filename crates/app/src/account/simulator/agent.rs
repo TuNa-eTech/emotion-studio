@@ -1,0 +1,987 @@
+use super::*;
+pub(super) fn answer(
+    mode: &str,
+    method: &str,
+    route: &str,
+    data: Value,
+    log: &mut Log,
+) -> Option<Response> {
+    let reply =
+        |status, body: Value| Some((status, "application/json", body.to_string().into_bytes()));
+    let mut turn = json!({"id":CHECKOUT,"status":"open","model":"emotion-1","feature":"chat","ceilingCredits":40000,"heldCredits":40000,"usedCredits":0,"calls":0,"estimated":false,"createdAt":"","expiresAt":""});
+    if route == "/agent/models" {
+        if matches!(mode, "emotion-offline" | "emotion-restart") {
+            return None;
+        }
+        let status = match mode {
+            "emotion-free" => "plan_required",
+            "emotion-paused" => "paused",
+            "emotion-disabled" => "trial_disabled",
+            _ => "ready",
+        };
+        let quota = if mode == "emotion-spent" || (mode == "emotion-one" && !log.opens.is_empty()) {
+            json!({"kind":"chat","used":20,"held":0,"limit":20,"resetsAt":"2027-01-01T00:00:00Z"})
+        } else {
+            Value::Null
+        };
+        return reply(
+            200,
+            json!({"status":status,"quota":quota,"models":[{"id":"emotion-1","name":"Emotion 1","isDefault":true,"vision":true,"contextTokens":200000,"maxOutputTokens":16000,"efforts":["low","medium","high"],"defaultEffort":"medium","ceilingCredits":40000}]}),
+        );
+    }
+    if route == "/agent/turns" {
+        log.opens.push(data["requestKey"].as_str()?.into());
+        #[cfg(test)]
+        log.features.push(data["feature"].as_str()?.into());
+        if mode == "emotion-one" && log.opens.len() > 1 {
+            return reply(
+                429,
+                json!({"error":{"code":"trial_quota_exhausted","message":"used","limit":20,"resetsAt":"2027-01-01"}}),
+            );
+        }
+        if (mode == "emotion-unknown" && log.opens.len() == 1)
+            || (mode == "emotion-twice" && log.opens.len() <= 2)
+        {
+            return None;
+        }
+        if let Some(code) = mode.strip_prefix("refuse-") {
+            let status = match code {
+                "insufficient_credit" => 402,
+                "trial_disabled" | "plan_required" => 403,
+                "request_key_conflict" => 409,
+                "unsupported_options" => 422,
+                "service_paused" => 503,
+                _ => 429,
+            };
+            return reply(
+                status,
+                json!({"error":{"code":code,"message":"private content","requiredCredits":8000,"availableCredits":1200,"limit":20,"resetsAt":"2027-01-01"}}),
+            );
+        }
+        return reply(200, turn);
+    }
+    if route.ends_with("/finish") {
+        log.finishes += 1;
+        if matches!(mode, "emotion-restart" | "emotion-cut") {
+            return None;
+        }
+        if (mode == "emotion-closing" && log.finishes == 1)
+            || (mode == "emotion-violation" && log.finishes <= 2)
+        {
+            turn["status"] = "closing".into()
+        } else {
+            turn["status"] = "settled".into();
+            turn["chargedCredits"] = 1240.into();
+        }
+        return reply(200, turn);
+    }
+    if method == "GET" {
+        return reply(
+            200,
+            json!({"turn":turn,"status":"done","billed":true,"key":route.rsplit('/').next()?}),
+        );
+    }
+    log.calls += 1;
+    #[cfg(test)]
+    log.call_keys.push(route.rsplit('/').next()?.into());
+    if mode == "emotion-busy" && log.calls == 1 {
+        let error = json!({"error":{"code":"provider_busy","message":"Busy","retryAfterMs":1},"billed":false,"turn":turn});
+        return Some((
+            200,
+            "text/event-stream",
+            format!("event: error\ndata: {error}\n\n").into_bytes(),
+        ));
+    }
+    if mode == "emotion-budget" && log.calls == 2 {
+        return reply(
+            402,
+            json!({"error":{"code":"turn_budget_exhausted","message":"Budget used"}}),
+        );
+    }
+
+    if mode == "emotion-lost" || (mode == "emotion-resume" && log.opens.len() == 1) {
+        return None;
+    }
+    let messages = data["messages"].as_array()?;
+    #[cfg(test)]
+    if mode == "emotion-ability" && log.calls == 1 {
+        println!(
+            "fixed bytes {}",
+            serde_json::to_vec(
+                &json!({"messages":[messages[0]],"tools":data["tools"],"toolChoice":"auto"})
+            )
+            .unwrap()
+            .len()
+        );
+    }
+    if data["toolChoice"] == "none" && mode != "emotion-violation" {
+        #[cfg(test)]
+        log.writing.push(data.clone());
+        let payload: Value = serde_json::from_str(messages[1]["content"].as_str()?).ok()?;
+        let answer = if mode == "emotion-plain" {
+            "A complete answer."
+        } else if payload.get("profile").is_some() {
+            "Cooking cue.\n```dna\n{\"proposals\":[{\"changes\":[{\"op\":\"put\",\"group\":\"Cooking cues\",\"instruction\":\"Show the thickness.\"}]}]}\n```"
+        } else {
+            "Caption suggestion.\n```brand\n{\"changes\":[{\"name\":\"Sky\",\"color\":\"#abcdef\"}]}\n```"
+        };
+        let done = json!({"turn":turn,"message":{"role":"assistant","content":answer},"finish":if mode=="emotion-length"{"length"}else{"stop"},"usage":{"inputTokens":120,"outputTokens":10,"cachedTokens":0,"estimated":false}});
+        return Some((
+            200,
+            "text/event-stream",
+            format!("event: done\ndata: {done}\n\n").into_bytes(),
+        ));
+    }
+    let first = messages
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(i, m)| {
+            m["role"] == "tool"
+                || (m["role"] == "user"
+                    && (m["content"].is_string() || *i == 0 || messages[i - 1]["role"] != "tool"))
+        })
+        .is_some_and(|(_, m)| m["role"] == "user");
+    let (name, args) = if mode == "emotion-broken" {
+        (
+            "edit_scene",
+            json!({"op":"create","name":"sample","source":"broken"}),
+        )
+    } else if matches!(
+        mode,
+        "emotion-question" | "emotion-cut" | "emotion-missing" | "emotion-truncated"
+    ) && log.opens.len() == 1
+    {
+        (
+            "ask_user",
+            json!({"questions":[{"question":"Which color?","options":["Blue","Green"]}]}),
+        )
+    } else {
+        (
+            "edit_project",
+            json!({"edits":[{"op":"project","fields":{"title":"Summer lights"}}]}),
+        )
+    };
+    let tool = |id: &str, name: &str, input: Value| json!({"id":id,"type":"function","function":{"name":name,"arguments":input.to_string()}});
+    let message = if first && matches!(mode, "emotion-media" | "emotion-place") {
+        json!({"role":"assistant","content":"","tool_calls":[tool("one","generate",json!({"action":"image","id":"1","body":{"capability":"image.generate.v1","prompt":"A sunrise"}}))]})
+    } else if matches!(mode, "emotion-media" | "emotion-place") && log.calls == 2 {
+        let result: Value =
+            serde_json::from_str(data["messages"].as_array()?.last()?["content"].as_str()?).ok()?;
+        json!({"role":"assistant","content":"","tool_calls":[tool("two","generate",json!({"action":"wait","id":result["operation"]}))]})
+    } else if mode == "emotion-place" && log.calls == 3 {
+        let result: Value =
+            serde_json::from_str(data["messages"].as_array()?.last()?["content"].as_str()?).ok()?;
+        json!({"role":"assistant","content":"","tool_calls":[tool("three","run_tool",json!({"place":{"action":"insert","operation":result["operation"],"media":result["outputs"][0]["media"],"frame":360}})),tool("four",name,args)]})
+    } else if first && matches!(mode, "emotion-ability" | "emotion-crash") {
+        json!({"role":"assistant","content":"","tool_calls":[tool("one",name,args),tool("two","run_tool",json!({"steps":[{"id":"storyboard","value":60}],"text":"Morning\nAfternoon"})),tool("three","run_tool",json!({"steps":[{"id":"title"}],"text":"Sunlight"}))]})
+    } else if first && mode == "emotion-review" {
+        json!({"role":"assistant","content":"","tool_calls":[tool("one","run_tool",json!({"steps":[{"id":"export"}]}))]})
+    } else if mode == "emotion-review" {
+        json!({"role":"assistant","content":"Review the export in Chat."})
+    } else if first && !(mode == "emotion-broken" && log.calls > 1) {
+        json!({"role":"assistant","content":"","tool_calls":[{"id":"one","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
+    } else {
+        json!({"role":"assistant","content":"Done."})
+    };
+    let done = json!({"turn":turn,"message":message,"finish":if message["tool_calls"].is_array(){"tool_calls"}else{"stop"},"usage":{"inputTokens":120,"outputTokens":10,"cachedTokens":0,"estimated":false}});
+    let partial = if mode == "emotion-crash" {
+        "event: text\ndata: {\"text\":\"Started\"}\n\n"
+    } else {
+        ""
+    };
+    Some((
+        200,
+        "text/event-stream",
+        format!("{partial}: ready\n\nevent: done\ndata: {done}\n\n").into_bytes(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::emotion::{Client, Renderer};
+    use emotion_agent::{Event, Failure, Run};
+    use emotion_harness::{Model, Request, wire::Trouble};
+    use std::{sync::mpsc, time::Instant};
+
+    pub(super) fn client(mock: &Mock) -> Client {
+        let api = mock.session();
+        let entry = api.agent_models().unwrap().models.remove(0);
+        Client::new(api, entry, None)
+    }
+    #[test]
+    fn emotion_refusals_are_safe() {
+        for mode in [
+            "refuse-insufficient_credit",
+            "refuse-plan_required",
+            "refuse-trial_disabled",
+            "refuse-request_key_conflict",
+            "refuse-unsupported_options",
+            "refuse-trial_quota_exhausted",
+            "refuse-rate_limited",
+            "refuse-service_paused",
+        ] {
+            let server = Mock::start(mode);
+            let mut c = client(&server);
+            let Err(Trouble::Refused(r)) = c.open() else {
+                panic!("expected refusal")
+            };
+            assert!(!format!("{r:?}").contains("private content"));
+            assert_eq!(
+                serde_json::to_value(r.code).unwrap(),
+                mode.trim_start_matches("refuse-")
+            );
+            if mode == "refuse-insufficient_credit" {
+                assert!(crate::emotion::refusal(&r).unwrap().contains("8,000"))
+            }
+            if mode == "refuse-trial_quota_exhausted" {
+                assert!(crate::emotion::refusal(&r).unwrap().contains("1 January"))
+            }
+            assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+        }
+    }
+    fn play(mode: &'static str) -> (Vec<Event>, Mock) {
+        let mock = Mock::start(mode);
+        let mut c = client(&mock);
+        let dir = tempfile::tempdir().unwrap();
+        let lib = emotion_library::Library::open(dir.path()).unwrap();
+        let id = lib
+            .create(&emotion_project::Project::new("Before"))
+            .unwrap();
+        let req = Request::new(lib.folder(&id), lib.load(&id).unwrap(), "Rename".into());
+        let (tx, rx) = mpsc::channel();
+        let run = Run::native(
+            || {},
+            move |link| {
+                let result = emotion_harness::run(link, &mut c, &mut Renderer::new(&req), req);
+                tx.send(c.bill).unwrap();
+                result
+            },
+        );
+        let start = Instant::now();
+        if matches!(mode, "emotion-comments" | "emotion-no-headers") {
+            while mock.log.lock().unwrap().calls == 0 {
+                assert!(start.elapsed().as_secs() < 5);
+                std::thread::sleep(Duration::from_millis(5))
+            }
+            std::thread::sleep(Duration::from_millis(250));
+            let stopped = Instant::now();
+            run.stop();
+            while mode == "emotion-comments" && !mock.log.lock().unwrap().closed {
+                assert!(stopped.elapsed().as_secs() < 6);
+                std::thread::sleep(Duration::from_millis(10))
+            }
+        }
+        let bill = rx
+            .recv_timeout(Duration::from_secs(38))
+            .unwrap()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(6))
+            .unwrap();
+        assert_eq!(bill.charged_credits, Some(1240));
+        let events = run.events().collect::<Vec<_>>();
+        if matches!(mode, "emotion-closing" | "emotion-unknown") {
+            assert_eq!(lib.load(&id).unwrap().title, "Summer lights");
+            assert_eq!(events.last(), Some(&Event::Ended(Ok(()))));
+        }
+        (events, mock)
+    }
+    #[test]
+    fn emotion_unknown_open_reuses_one_key_and_split_stream_edits() {
+        let (_, mock) = play("emotion-unknown");
+        let log = mock.log.lock().unwrap();
+        assert_eq!(log.opens.len(), 2);
+        assert_eq!(log.opens[0], log.opens[1]);
+        assert_eq!(log.calls, 2);
+    }
+    #[test]
+    fn emotion_closing_settles() {
+        assert_eq!(play("emotion-closing").1.log.lock().unwrap().finishes, 2)
+    }
+    #[test]
+    fn emotion_stop_before_headers() {
+        let start = Instant::now();
+        let (events, mock) = play("emotion-no-headers");
+        assert!(start.elapsed() < Duration::from_secs(1));
+        assert_eq!(events.last(), Some(&Event::Ended(Err(Failure::Stopped))));
+        assert_eq!(mock.log.lock().unwrap().calls, 1);
+    }
+    #[test]
+    fn emotion_stop_closes_comment_stream() {
+        assert_eq!(
+            play("emotion-comments").0.last(),
+            Some(&Event::Ended(Err(Failure::Stopped)))
+        );
+    }
+    #[test]
+    fn emotion_dropped_connection_never_replays() {
+        assert_eq!(play("emotion-lost").1.log.lock().unwrap().calls, 1)
+    }
+    #[test]
+    fn emotion_silence_checks_fate() {
+        let start = Instant::now();
+        assert_eq!(play("emotion-silent").1.log.lock().unwrap().calls, 1);
+        assert!(start.elapsed() >= Duration::from_secs(30));
+    }
+}
+
+#[cfg(test)]
+mod studio_tests {
+    use super::*;
+    use crate::{chat::Found, studio::Studio};
+    use emotion_agent::Agent;
+
+    #[test]
+    fn emotion_source_video_before_placement() {
+        use emotion_harness::Editor;
+        let root = tempfile::tempdir().unwrap();
+        let lib = emotion_library::Library::open(root.path().join("library")).unwrap();
+        let mut doc = emotion_project::Project::new("Preview");
+        let id = lib.create(&doc).unwrap();
+        let video = root.path().join("blue.mp4");
+        make_video(&video, "blue", 1);
+        let asset = crate::importer::import(&lib, &id, doc.fps, &video, None).unwrap();
+        doc.assets.push(asset.clone());
+        let (_, handle) = crate::ai::bridge::Bridge::native(lib.folder(&id), None, false);
+        let picture = handle.asset(&doc, &asset.id, 0.5).unwrap();
+        let image = image::load_from_memory(&picture.bytes).unwrap().to_rgb8();
+        let pixel = image.get_pixel(image.width() / 2, image.height() / 2);
+        assert!(pixel[2] > 180 && pixel[0] < 80);
+        assert!(handle.asset(&doc, &asset.id, 2.).is_err());
+        assert!(doc.clips.is_empty());
+    }
+    fn until(s: &mut Studio, done: impl Fn(&Studio) -> bool) {
+        let start = std::time::Instant::now();
+        while !done(s) {
+            assert!(start.elapsed() < Duration::from_secs(10));
+            s.poll_scenes();
+            s.poll_bridge();
+            s.poll_chat();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn writing_chats(s: &mut Studio) {
+        use crate::{brand_chat::tests as brand, dna_chat::tests as dna};
+        for mode in [
+            "emotion-ready",
+            "emotion-plain",
+            "emotion-length",
+            "emotion-violation",
+            "emotion-lost",
+            "emotion-comments",
+            "emotion-one",
+        ] {
+            let server = Mock::start(mode);
+            s.account = fixture_account(&server);
+            s.choose_agent(Agent::Emotion);
+            s.refresh_emotion();
+            s.poll_chat();
+            until(s, |s| s.emotion_entry().is_some());
+            assert!(s.first_emotion());
+            let a = dna::begin_emotion(s);
+            assert!(!s.first_emotion());
+            let b = brand::begin_emotion(s);
+            if mode == "emotion-comments" {
+                until(s, |_| server.log.lock().unwrap().calls == 2);
+                s.close_dna_chat();
+                brand::stop_emotion(s);
+            }
+            let start = std::time::Instant::now();
+            let mut confirming = false;
+            loop {
+                s.poll_dna_chat();
+                s.poll_brand_chat();
+                s.poll_emotion();
+                confirming |= dna::confirming(s) && brand::confirming(s);
+                if s.dna_chat.job.is_none()
+                    && !s.brand.chat.busy()
+                    && s.chat.emotion.pending.is_empty()
+                    && server.log.lock().unwrap().finishes
+                        >= if mode == "emotion-one" { 1 } else { 2 }
+                {
+                    break;
+                }
+                assert!(start.elapsed() < Duration::from_secs(10), "{mode}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if mode == "emotion-one" {
+                until(
+                    s,
+                    |s| matches!(s.chat.found(Agent::Emotion),Some(Found::Missing(emotion_agent::Missing::Broken(text))) if text.contains("all 20")),
+                );
+            }
+            if mode == "emotion-violation" {
+                assert!(confirming);
+            }
+            let success = usize::from(dna::verify_emotion(s, mode))
+                + usize::from(brand::verify_emotion(s, mode));
+            assert_eq!(
+                success,
+                match mode {
+                    "emotion-ready" | "emotion-plain" => 2,
+                    "emotion-one" => 1,
+                    _ => 0,
+                },
+                "{mode}"
+            );
+            let editor = (mode == "emotion-plain").then(|| brand::editor_emotion(s));
+            let log = server.log.lock().unwrap();
+            assert!(
+                log.features.contains(&"dna".to_string())
+                    && log.features.contains(&"brand".to_string())
+            );
+            assert_eq!(
+                log.calls,
+                match mode {
+                    "emotion-one" => 1,
+                    "emotion-plain" => 3,
+                    _ => 2,
+                }
+            );
+            if let Some(expected) = editor {
+                assert_eq!(log.writing.last().unwrap()["messages"], expected);
+            }
+            if mode == "emotion-ready" {
+                drop(log);
+                let api = server.session();
+                let bill = api
+                    .finish_turn(CHECKOUT, emotion_harness::wire::Outcome::Stopped)
+                    .unwrap();
+                for feature in [
+                    emotion_harness::wire::Feature::Dna,
+                    emotion_harness::wire::Feature::Brand,
+                ] {
+                    let dna = feature == emotion_harness::wire::Feature::Dna;
+                    let (id, field) = if dna {
+                        (&s.dna_chat.id, "exchanges")
+                    } else {
+                        (&s.brand.chat.id, "history")
+                    };
+                    let read = || {
+                        if dna {
+                            s.dna_store().read_chat::<Value>(id).unwrap()
+                        } else {
+                            s.brand_store().read_chat::<Value>(id).unwrap()
+                        }
+                    };
+                    let mut file = read();
+                    file[field][0]["charge"]["amount"] = Value::Null;
+                    file["future"] = true.into();
+                    if dna {
+                        s.dna_store().write_chat(id, &file).unwrap()
+                    } else {
+                        s.brand_store().write_chat(id, &file).unwrap()
+                    }
+                    assert!(s.save_recovered_cost(feature, id, &bill));
+                    file[field][0]["charge"]["amount"] = 1240.into();
+                    assert_eq!(read(), file);
+                }
+                let log = server.log.lock().unwrap();
+                for expected in [a, b] {
+                    assert!(
+                        log.writing
+                            .iter()
+                            .any(|data| data["messages"] == expected && data["tools"] == json!([]))
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn emotion_crash_boundaries() {
+        if let Ok(origin) = std::env::var("EMOTION_CRASH_CHILD") {
+            assert!(origin.starts_with("http://127.0.0.1:"));
+            let server = Mock {
+                origin,
+                log: Default::default(),
+            };
+            let mut s = Studio::new();
+            s.account = fixture_account(&server);
+            s.choose_agent(Agent::Emotion);
+            let phase = std::env::var("EMOTION_TEST_CUT").unwrap();
+            if matches!(phase.as_str(), "recover" | "full") {
+                let path = s
+                    .projects
+                    .library()
+                    .folder(&s.projects.open)
+                    .join("chat.json");
+                if phase == "full" {
+                    std::fs::rename(&path, path.with_extension("original")).unwrap();
+                    std::fs::create_dir(&path).unwrap();
+                }
+                until(&mut s, |s| {
+                    s.chat
+                        .chats
+                        .now()
+                        .outcomes
+                        .first()
+                        .and_then(|o| o.charge.as_ref())
+                        .is_some_and(|c| c.amount == Some(1240))
+                });
+                if phase == "full" {
+                    for _ in 0..60 {
+                        s.poll_chat();
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                    s.projects.saver.flush();
+                    std::fs::remove_dir(&path).unwrap();
+                    std::fs::rename(path.with_extension("original"), &path).unwrap();
+                }
+                assert!(s.can_continue(0));
+                assert!(!s.chat.is_working());
+                s.projects.saver.flush();
+                return;
+            }
+            until(&mut s, |s| s.emotion_entry().is_some());
+            s.chat.composer = rune::TextEdit::new("Rename".to_owned());
+            s.send();
+            s.allow_agent_turn();
+            until(&mut s, |s| !s.chat.is_working());
+            panic!("Crash boundary not reached");
+        }
+        for point in [
+            "before-journal",
+            "journal",
+            "open-answer",
+            "opened",
+            "before-call",
+            "stream",
+            "done",
+            "between",
+            "save",
+            "published",
+            "finish",
+            "chat",
+        ] {
+            let server = Mock::start("emotion-crash");
+            let home = tempfile::tempdir().unwrap();
+            let root = home.path();
+            let child = |phase: &str| {
+                std::process::Command::new(std::env::current_exe().unwrap())
+                    .env("HOME", root)
+                    .env("LOCALAPPDATA", root)
+                    .env("XDG_DATA_HOME", root)
+                    .env("RUNE_PREFS_DIR", root.join("prefs"))
+                    .env("EMOTION_STUDIO_LIBRARY", root.join("projects"))
+                    .env("EMOTION_CRASH_CHILD", &server.origin)
+                    .env("EMOTION_TEST_CUT", phase)
+                    .args([
+                        "--exact",
+                        "account::simulator::agent::studio_tests::emotion_crash_boundaries",
+                        "--nocapture",
+                    ])
+                    .status()
+                    .unwrap()
+            };
+            assert_eq!(child(point).code(), Some(73), "{point}");
+            let library = emotion_library::Library::open(root.join("projects")).unwrap();
+            let doc = library.load(&library.list().unwrap()[0].id).unwrap();
+            doc.check().unwrap();
+            assert_eq!(
+                doc.title,
+                if matches!(point, "published" | "finish" | "chat") {
+                    "Summer lights"
+                } else {
+                    "Demo"
+                },
+                "{point}"
+            );
+            if point == "before-journal" {
+                assert!(server.log.lock().unwrap().opens.is_empty());
+                continue;
+            }
+            let calls = server.log.lock().unwrap().calls;
+            if point == "opened" {
+                assert!(child("full").success());
+                assert_eq!(server.log.lock().unwrap().finishes, 2);
+            }
+            assert!(child("recover").success(), "{point}");
+            let log = server.log.lock().unwrap();
+            assert!(log.finishes > 0);
+            assert_eq!(calls, log.calls);
+            assert!(log.opens.iter().all(|k| k == &log.opens[0]));
+            assert_eq!(
+                log.call_keys
+                    .iter()
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len(),
+                calls
+            );
+        }
+    }
+
+    #[test]
+    fn emotion_studio_turns() {
+        // Isolate the desktop constructor and its preferences in a child process.
+        let Some(home) = std::env::var_os("EMOTION_TEST_CHAT_HOME") else {
+            let dir = tempfile::tempdir().unwrap();
+            let home = dir.path();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .env("HOME", home)
+                .env("LOCALAPPDATA", home)
+                .env("XDG_DATA_HOME", home)
+                .env("EMOTION_TEST_CHAT_HOME", home)
+                .env("EMOTION_STUDIO_ENGINE", home.join("missing-engine"))
+                .env("RUNE_PREFS_DIR", home.join("prefs"))
+                .env("EMOTION_STUDIO_LIBRARY", home.join("projects"))
+                .args([
+                    "--exact",
+                    "account::simulator::agent::studio_tests::emotion_studio_turns",
+                    "--nocapture",
+                ])
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        };
+        let home = std::path::PathBuf::from(home);
+        assert_eq!(std::env::home_dir().unwrap(), home);
+        assert!(
+            crate::services::vault::app_dir()
+                .unwrap()
+                .starts_with(&home)
+        );
+        assert_eq!(
+            std::env::var_os("EMOTION_STUDIO_LIBRARY").unwrap(),
+            home.join("projects")
+        );
+        assert_eq!(
+            std::env::var_os("RUNE_PREFS_DIR").unwrap(),
+            home.join("prefs")
+        );
+        let mut s = Studio::new();
+        assert!(emotion_scenes::Engine::find().is_none());
+        {
+            use emotion_harness::{Model, wire::Feature};
+            let server = Mock::start("emotion-ready");
+            let mut bad = super::tests::client(&server);
+            bad.track(&home, Feature::Chat, 0, 0);
+            assert!(bad.prepare(&emotion_harness::key()).is_err());
+            assert!(server.log.lock().unwrap().opens.is_empty());
+            let mut records = vec![];
+            for (name, feature) in [
+                (".creative-dna", Feature::Dna),
+                (".brand-kits", Feature::Brand),
+            ] {
+                let dir = s.projects.library().root().join(name);
+                std::fs::create_dir_all(&dir).unwrap();
+                let mut client = super::tests::client(&server);
+                client.track(&dir, feature, 0, 0);
+                client.prepare(&emotion_harness::key()).unwrap();
+                client.open().unwrap();
+                records.push(dir.join(".cache/emotion"));
+            }
+            s.account = fixture_account(&server);
+            until(&mut s, |_| {
+                records.iter().all(|d| {
+                    std::fs::read_dir(d)
+                        .unwrap()
+                        .flatten()
+                        .all(|e| e.path().extension().is_none_or(|s| s != "turn"))
+                })
+            });
+            let log = server.log.lock().unwrap();
+            assert_eq!((log.opens.len(), log.calls, log.finishes), (2, 0, 2));
+        }
+        for (slot, mode) in [
+            (999, "emotion-ready"),
+            (0, "emotion-ready"),
+            (0, "refuse-plan_required"),
+        ] {
+            use emotion_harness::{Model, wire::Feature};
+            let server = Mock::start(mode);
+            let root = s.projects.library().folder(&s.projects.open);
+            let mut client = super::tests::client(&server);
+            client.track(&root, Feature::Dna, slot, 0);
+            client.prepare(&emotion_harness::key()).unwrap();
+            let path = std::fs::read_dir(root.join(".cache/emotion"))
+                .unwrap()
+                .flatten()
+                .find(|e| e.path().extension().is_some_and(|e| e == "turn"))
+                .unwrap()
+                .path();
+            drop(client);
+            let mut data: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            data["open"]["feature"] = "chat".into();
+            std::fs::write(&path, data.to_string()).unwrap();
+            s.chat
+                .chats
+                .now_mut()
+                .keys
+                .insert("0".into(), "replacement".into());
+            s.account = fixture_account(&server);
+            until(&mut s, |_| !path.exists());
+            let log = server.log.lock().unwrap();
+            assert_eq!(log.opens.len(), 1);
+            assert_eq!(log.finishes, usize::from(mode == "emotion-ready"));
+        }
+        writing_chats(&mut s);
+        for source in [None, Some("fn draw() {}"), Some("broken")] {
+            let server = Mock::start("emotion-ready");
+            let mut client = super::tests::client(&server);
+            let mut project = emotion_project::Project::new("Before");
+            if let Some(source) = source {
+                project.scenes.insert("demo".into(), source.into());
+            }
+            let library = s.projects.library();
+            let id = library.create(&project).unwrap();
+            let req = emotion_harness::Request::new(
+                library.folder(&id),
+                library.load(&id).unwrap(),
+                "Rename".into(),
+            );
+            let run = emotion_agent::Run::native(
+                || {},
+                move |l| {
+                    emotion_harness::run(
+                        l,
+                        &mut client,
+                        &mut crate::emotion::Renderer::new(&req),
+                        req,
+                    )
+                },
+            );
+            until(&mut s, |_| {
+                run.events()
+                    .any(|e| matches!(e, emotion_agent::Event::Ended(Ok(()))))
+            });
+            assert_eq!(
+                s.projects.library().load(&id).unwrap().title,
+                "Summer lights"
+            );
+        }
+        for mode in [
+            "emotion-ready",
+            "emotion-ability",
+            "emotion-review",
+            "emotion-busy",
+            "emotion-budget",
+            "emotion-twice",
+            "emotion-resume",
+            "emotion-question",
+            "emotion-missing",
+            "emotion-truncated",
+            "emotion-broken",
+            "refuse-insufficient_credit",
+            "emotion-comments",
+            "emotion-media",
+            "emotion-place",
+        ] {
+            let server = Mock::start(mode);
+            s.account = Default::default();
+            s.poll_emotion();
+            s.account = fixture_account(&server);
+            if mode == "emotion-place" {
+                let id = s
+                    .projects
+                    .library()
+                    .create(&emotion_project::Project::demo())
+                    .unwrap();
+                s.open_project(&id);
+            }
+            if matches!(mode, "emotion-place" | "emotion-media") {
+                s.sync_media_account();
+            }
+            s.choose_agent(Agent::Emotion);
+            s.new_chat();
+            s.refresh_emotion();
+            s.poll_chat();
+            until(&mut s, |s| {
+                matches!(s.chat.found(Agent::Emotion), Some(Found::Ready(_)))
+            });
+            let before = s.history.project().clone();
+            s.chat.composer = rune::TextEdit::new(
+                if mode == "emotion-place" {
+                    "Generate and insert at 12 seconds"
+                } else {
+                    "Rename"
+                }
+                .to_owned(),
+            );
+            s.send();
+            assert!(s.needs_consent());
+            assert!(server.log.lock().unwrap().opens.is_empty());
+            if mode == "emotion-ready" {
+                s.refresh_emotion();
+                s.poll_emotion();
+                assert!(s.emotion_entry().is_some());
+            }
+            s.allow_agent_turn();
+            assert!(s.chat.is_working());
+            assert!(!s.needs_consent());
+
+            if mode == "emotion-place" {
+                for i in 0..1200 {
+                    s.poll_bridge();
+                    s.poll_chat();
+                    s.drive_generation(i as f64, |_| {});
+                    if !s.chat.is_working() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(server.log.lock().unwrap().submissions.len(), 1);
+                assert_eq!(s.history.project().title, "Summer lights");
+                let ctx = s.cloud_context().unwrap();
+                let row = ctx.records().unwrap().pop().unwrap();
+                assert!(row.pending_placement.is_none());
+                assert_eq!(row.placed.len(), 1);
+                assert!(
+                    s.history
+                        .project()
+                        .uses(&row.placed[0])
+                        .any(|clip| clip.start == 360)
+                );
+                s.undo();
+                assert_eq!(s.history.project().title, before.title);
+                assert_eq!(s.history.project().clips, before.clips);
+                assert!(s.history.project().asset(&row.placed[0]).is_some());
+            }
+            if mode == "emotion-media" {
+                until(&mut s, |_| {
+                    let log = server.log.lock().unwrap();
+                    log.calls == 2 && log.submissions.len() == 1
+                });
+                assert!(s.chat.is_working());
+                let start = std::time::Instant::now();
+                s.stop_agent();
+                until(&mut s, |s| !s.chat.is_working());
+                assert!(start.elapsed() < Duration::from_secs(1));
+                for i in 0..500 {
+                    s.drive_generation(i as f64, |_| {});
+                    if s.history.project().assets.len() > before.assets.len() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert_eq!(s.history.project().assets.len(), before.assets.len() + 1);
+                assert_eq!(server.log.lock().unwrap().submissions.len(), 1);
+            }
+            if matches!(mode, "emotion-missing" | "emotion-truncated") {
+                until(&mut s, Studio::questions_left);
+                let id = s
+                    .chat
+                    .chats
+                    .now()
+                    .session(Agent::Emotion)
+                    .unwrap()
+                    .id
+                    .clone();
+                s.stop_agent();
+                until(&mut s, |s| !s.chat.is_working());
+                let path = s
+                    .projects
+                    .library()
+                    .folder(&s.projects.open)
+                    .join(".cache/emotion")
+                    .join(format!("{id}.json"));
+                if mode == "emotion-missing" {
+                    std::fs::remove_file(path).unwrap()
+                } else {
+                    let mut bytes = std::fs::read(&path).unwrap();
+                    bytes.truncate(bytes.len() / 2);
+                    std::fs::write(path, bytes).unwrap();
+                }
+                assert!(s.can_continue(0));
+                s.retry_turn(0, false);
+                assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+                s.retry_turn(0, true);
+                until(&mut s, |s| !s.chat.is_working());
+                assert_eq!(server.log.lock().unwrap().opens.len(), 2);
+                assert_eq!(s.history.project().title, "Summer lights");
+                assert_ne!(s.chat.chats.now().session(Agent::Emotion).unwrap().id, id);
+                s.undo();
+                continue;
+            }
+            if mode == "emotion-twice" {
+                until(&mut s, |s| {
+                    s.chat
+                        .chats
+                        .now()
+                        .outcomes
+                        .first()
+                        .and_then(|o| o.charge.as_ref())
+                        .is_some_and(|c| c.amount == Some(1240))
+                });
+                let log = server.log.lock().unwrap();
+                assert_eq!(log.opens.len(), 3);
+                assert!(log.opens.iter().all(|k| k == &log.opens[0]));
+                assert_eq!(log.calls, 0);
+                assert!(s.can_continue(0));
+                continue;
+            }
+            if mode == "emotion-question" {
+                until(&mut s, Studio::questions_left);
+                crate::ai::bridge::check_parity(&mut s);
+                s.answer("Blue".into());
+            }
+            if mode == "emotion-comments" {
+                until(&mut s, |_| server.log.lock().unwrap().calls > 0);
+                let id = s.projects.open.clone();
+                let other = s
+                    .projects
+                    .library()
+                    .create(&emotion_project::Project::new("Other"))
+                    .unwrap();
+                s.open_project(&other);
+                assert_eq!(s.projects.open, id);
+                s.send_message("Next".into());
+                s.allow_agent_turn();
+                assert_eq!(s.chat.queue.len(), 1);
+                s.close_chat();
+                assert!(!s.chat.is_working());
+                assert_eq!(s.chat.chats.now().waiting[0].words, "Next");
+            }
+            until(&mut s, |s| {
+                !s.chat.is_working() && s.chat.emotion.pending.is_empty()
+            });
+            assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+            if mode == "emotion-review" {
+                assert_eq!(s.chat.chats.now().pending.len(), 1);
+                assert_eq!(s.history.project(), &before);
+            }
+            if matches!(mode, "emotion-budget" | "emotion-resume") {
+                assert!(s.can_continue(0));
+                let id = s
+                    .chat
+                    .chats
+                    .now()
+                    .session(Agent::Emotion)
+                    .unwrap()
+                    .id
+                    .clone();
+                s.retry_turn(0, false);
+                assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+                s.retry_turn(0, true);
+                until(&mut s, |s| !s.chat.is_working());
+                assert_eq!(server.log.lock().unwrap().opens.len(), 2);
+                assert_eq!(s.chat.chats.now().session(Agent::Emotion).unwrap().id, id);
+                assert_eq!(s.history.project().title, "Summer lights");
+                if mode == "emotion-resume" {
+                    s.undo();
+                    continue;
+                }
+            }
+            if mode == "emotion-ability" {
+                assert_eq!(s.history.project().clips.len(), before.clips.len() + 3);
+            }
+            if matches!(
+                mode,
+                "emotion-ability" | "emotion-ready" | "emotion-busy" | "emotion-budget"
+            ) {
+                let chat = s.chat.chats.now();
+                assert!(chat.waiting.is_empty());
+                assert!(!chat.went_wrong(chat.outcomes[0].items.clone()));
+                assert_eq!(s.history.project().title, "Summer lights");
+                s.undo();
+                assert_eq!(s.history.project(), &before);
+            } else if mode.starts_with("refuse") {
+                assert_eq!(s.chat.chats.now().waiting[0].words, "Rename");
+            } else if mode == "emotion-broken" {
+                assert_eq!(s.history.project(), &before);
+            }
+        }
+    }
+}

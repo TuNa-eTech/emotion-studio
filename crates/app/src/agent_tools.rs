@@ -33,10 +33,9 @@ struct Call {
     text: String,
 }
 
-fn describe(op: Op, access: &crate::chat_local::Options) -> Value {
+fn requirements(op: Op) -> (&'static str, &'static str) {
     use Op::*;
-    let setup = access.setup(op);
-    let (action, requires) = match op {
+    match op {
         Check | Missing | Inspect | Still | Compare | Notes => ("inspect", "project context"),
         Export => ("review", "export destination in Studio"),
         Sync => ("review", "two imported recordings with sound"),
@@ -54,7 +53,12 @@ fn describe(op: Op, access: &crate::chat_local::Options) -> Value {
         Preset => ("edit", "pinned preset"),
         TrimIn | TrimOut => ("edit", "one clip"),
         Move | Duplicate | Music | Gain | Mute | FadeIn | FadeOut => ("edit", "target clips"),
-    };
+    }
+}
+fn describe(op: Op, access: &crate::chat_local::Options) -> Value {
+    use Op::*;
+    let (action, requires) = requirements(op);
+    let setup = access.setup(op);
     let mut item = json!({"id":op.id(),"name":op.label(),"description":op.detail(),
         "default_value":op.initial(),"setup":setup,"configured":setup.is_none(),
         "action":action,"requires":requires});
@@ -145,12 +149,19 @@ fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer
     })
 }
 
-// Only the CLI persists the edit, under the agent's workspace permissions.
+// A placement stays reserved until the publisher has saved it.
 // Its acknowledgement is a hint. The on-disk document proves the transaction.
 pub(crate) fn reconcile(record: &mut Record, disk: &Project) -> Answer<bool> {
     let Some(grant) = record.pending_placement.as_ref() else {
         return Ok(false);
     };
+    if let Some(clip) = &grant.native_clip {
+        if disk.uses(&grant.media).any(|c| c.id == *clip) {
+            record.placed.push(grant.media.clone());
+        }
+        record.pending_placement = None;
+        return Ok(true);
+    }
     let actual = revision(disk)?;
     if actual == grant.after {
         record.placed.push(grant.media.clone());
@@ -173,6 +184,7 @@ pub(crate) fn reserve(
     let mut after = before.clone();
     prepare_write(&mut after, &plan)?;
     let grant = PlacementGrant {
+        native_clip: None,
         media: media.to_owned(),
         before: revision(before)?,
         after: revision(&after)?,
@@ -190,7 +202,32 @@ pub(crate) fn reserve(
     Ok(())
 }
 impl Studio {
-    fn place_generation(&mut self, body: &str) -> Answer<Value> {
+    pub(crate) fn settle_placements(&mut self) {
+        if !self.ai.managed.rows.iter().any(|r| {
+            r.pending_placement
+                .as_ref()
+                .is_some_and(|g| g.native_clip.is_some())
+        }) {
+            return;
+        }
+        let Ok(ctx) = self.cloud_context() else {
+            return;
+        };
+        let Ok(disk) = tools::load(&ctx.library.folder(&ctx.project)) else {
+            return;
+        };
+        for row in &mut self.ai.managed.rows {
+            if row
+                .pending_placement
+                .as_ref()
+                .is_some_and(|g| g.native_clip.is_some())
+                && reconcile(row, &disk) == Ok(true)
+            {
+                let _ = row.save(&ctx);
+            }
+        }
+    }
+    fn place_generation(&mut self, body: &str, current: Option<&Project>) -> Answer<Value> {
         let call: local_tools::PlaceCall =
             serde_json::from_str(body).map_err(|_| "Invalid placement request.")?;
         let asked = self.chat.working.as_ref().ok_or("No active turn")?.asked;
@@ -210,24 +247,45 @@ impl Studio {
             .ok_or("Check the generation status first.")?
             .clone();
         let disk = tools::load(&ctx.library.folder(&ctx.project))?;
+        if current.is_some()
+            && record
+                .pending_placement
+                .as_ref()
+                .is_some_and(|g| g.native_clip.is_some())
+        {
+            return Err("Placement already pending.".into());
+        }
         if reconcile(&mut record, &disk)? {
             record.save(&ctx)?;
             self.ai.managed.remember(record.clone());
         }
-        if *ctx.doc != disk {
+        if current.is_none() && *ctx.doc != disk {
             return Err("Wait for Studio to reload the edited project.".into());
         }
-        let placement = call.authorize(request, &record, &ctx.project, &ctx.doc)?;
+        let doc = current.unwrap_or(&disk);
+        let placement = call.authorize(request, &record, &ctx.project, doc)?;
         if self.media.is_missing(&call.media) {
             return Err("Locate the file first.".into());
         }
-        reserve(&mut record, &call.media, &disk, placement.prepare(&disk)?)?;
-        let before = revision(&disk)?;
+        let plan = placement.prepare(doc)?;
+        let clip = plan.selection.first().cloned();
+        reserve(&mut record, &call.media, doc, plan)?;
+        if current.is_some()
+            && let Some(grant) = record.pending_placement.as_mut()
+        {
+            grant.native_clip = clip;
+        }
+        let before = plan_revision(doc, current.is_some())?;
         record.save(&ctx)?;
         self.ai.managed.remember(record);
         Ok(json!({"placement":placement,"before":before,"operation":call.operation}))
     }
-    pub(crate) fn agent_tools(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+    pub(crate) fn agent_tools(
+        &mut self,
+        args: &[&str],
+        body: &str,
+        current: Option<&Project>,
+    ) -> Answer<Value> {
         if let ["placed", key] = args {
             let ctx = self.cloud_context()?;
             let mut record = self
@@ -244,7 +302,7 @@ impl Studio {
             return Ok(json!({"status":"checked"}));
         }
         if args == ["place"] {
-            return self.place_generation(body);
+            return self.place_generation(body, current);
         }
         if args == ["list"] {
             let items: Vec<_> = Op::ALL
@@ -273,10 +331,16 @@ impl Studio {
         let Some(Item::You(message)) = chat.items.get(working.asked) else {
             return Err("No active request".into());
         };
-        let doc = self.history.project();
+        let doc = current.unwrap_or_else(|| self.history.project());
         let d = draft(body, message, &self.projects.open, doc)?;
         let plan = local_tools::prepare(doc, &d, |id| self.media.is_missing(id))?;
         if plan.export || !plan.jobs.is_empty() {
+            let setup = current.map(|_| {
+                d.steps
+                    .iter()
+                    .filter_map(|step| self.chat.choice.access.setup(step.op))
+                    .collect::<Vec<_>>()
+            });
             if !chat.pending.contains(&d) {
                 if chat.pending.len() >= 32 {
                     return Err("Review pending tool requests first.".into());
@@ -284,17 +348,79 @@ impl Studio {
                 self.chat.chats.now_mut().pending.push(d);
                 self.save_chats();
             }
-            return Ok(json!({"status":"awaiting_review","details":plan.lines}));
+            let mut reply = json!({"status":"awaiting_review","details":plan.lines});
+            if let Some(setup) = setup {
+                reply["setup"] = json!(setup);
+            }
+            return Ok(reply);
         }
         if plan.edits.is_empty() {
             return Ok(
                 json!({"status":"inspected","details":plan.lines,"frames_to_render_with_studio_still":plan.frames}),
             );
         }
-        Ok(json!({"edit":d,"before":revision(doc)?}))
+        Ok(json!({"edit":d,"before":plan_revision(doc,current.is_some())?}))
     }
 }
 
+pub(crate) fn operations() -> String {
+    Op::ALL
+        .iter()
+        .copied()
+        .filter(|o| *o != Op::Eleven)
+        .map(|op| {
+            let (action, input) = requirements(op);
+            let range = op.value_range();
+            let value = if range.start() == range.end() {
+                String::new()
+            } else {
+                format!(
+                    " {}..={}, default {}",
+                    range.start(),
+                    range.end(),
+                    op.initial()
+                )
+            };
+            format!("{} ({action}, {input}{value})", op.id())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+pub(crate) fn apply_draft(doc: &mut Project, result: &Value) -> Answer<Value> {
+    if result["before"] != plan_revision(doc, true)? {
+        return Err("Draft changed. Inspect it again.".into());
+    }
+    let plan = if let Some(value) = result.get("placement") {
+        let placement: local_tools::Placement =
+            serde_json::from_value(value.clone()).map_err(|_| "Invalid placement")?;
+        placement.prepare(doc)?
+    } else {
+        let draft: Draft =
+            serde_json::from_value(result["edit"].clone()).map_err(|_| "Invalid tool draft")?;
+        local_tools::prepare(doc, &draft, |_| false)?
+    };
+    let mut next = doc.clone();
+    prepare_write(&mut next, &plan)?;
+    *doc = next;
+    Ok(
+        json!({"status":"draft","details":plan.lines,"selection":plan.selection,"frames":plan.frames}),
+    )
+}
+
+// Scene sources are separate files and do not appear in project.json.
+fn plan_revision(doc: &Project, native: bool) -> Answer<String> {
+    if !native || doc.scenes.is_empty() {
+        return revision(doc);
+    }
+    let scenes: Vec<_> = doc
+        .scenes
+        .iter()
+        .map(|(name, source)| (name, source.as_ref()))
+        .collect();
+    Ok(digest(
+        &serde_json::to_vec(&(doc, scenes)).map_err(|_| "Cannot verify draft")?,
+    ))
+}
 fn revision(doc: &Project) -> Answer<String> {
     Ok(digest(
         &serde_json::to_vec(doc).map_err(|_| "Cannot verify project")?,
@@ -330,7 +456,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     )
 }
 
-fn apply(folder: &Path, draft: &Draft, before: &str) -> Answer<String> {
+pub(crate) fn apply(folder: &Path, draft: &Draft, before: &str) -> Answer<String> {
     write_plan(folder, before, |doc| {
         local_tools::prepare(doc, draft, |_| false)
     })
@@ -393,9 +519,19 @@ mod tests {
             .picks
             .push(Pick::new(doc.clip("title").unwrap(), None, None));
         let d = draft(r#"{"steps":[{"id":"split"}]}"#, &msg, &id, &doc).unwrap();
+        let plan = json!({"edit":d,"before":before});
+        let mut stale = doc.clone();
+        stale.scenes.insert("sample".into(), "old".into());
+        assert!(apply_draft(&mut stale, &plan).is_err());
+        let mut native = doc.clone();
+        apply_draft(&mut native, &plan).unwrap();
+        let changed = native.clone();
+        assert!(apply_draft(&mut native, &plan).is_err());
+        assert_eq!(native, changed);
         let result = apply(&folder, &d, &before).unwrap();
         assert!(result.contains("applied"));
         let next = tools::load(&folder).unwrap();
+        assert_eq!(native, next);
         assert_eq!(next.clips.len(), doc.clips.len() + 1);
         assert_eq!(next.clip("title").unwrap().end(), 75);
         assert!(apply(&folder, &d, &before).is_err());

@@ -299,7 +299,7 @@ pub fn parse_name(name: &str) -> Option<(u32, Option<&str>)> {
     clip.is_none_or(is_plain).then_some((frame, clip))
 }
 
-fn draw(
+pub(crate) fn draw(
     project: &Arc<Project>,
     files: &Arc<Files>,
     frame: u32,
@@ -334,14 +334,14 @@ fn stills(
     Ok(drawn.join("\n"))
 }
 
-fn files(folder: &Path) -> Arc<Files> {
+pub(crate) fn files(folder: &Path) -> Arc<Files> {
     Arc::new(Files {
         assets: folder.join("assets"),
         cache: folder.join(".cache"),
     })
 }
 
-fn draw_cover(project: &Project, files: &Arc<Files>, path: &Path) -> Result<(), String> {
+pub(crate) fn draw_cover(project: &Project, files: &Arc<Files>, path: &Path) -> Result<(), String> {
     let frame = project.cover_frame().ok_or("there is no cover")?;
     draw(&Arc::new(project.cover_scene()), files, frame, None, path)
 }

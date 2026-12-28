@@ -1,8 +1,8 @@
 //! Creative DNA conversations are isolated from editor conversations. Each send
-//! starts a fresh text-only CLI in an empty directory with one approved payload.
+//! starts a fresh text-only session in an empty directory with one approved payload.
 mod changes;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use emotion_agent::{Agent, Event, Failure, Run, Writing};
 use emotion_library::dna::{Context, Profile, Store, resolve};
@@ -27,8 +27,10 @@ const HISTORY_LIMIT: usize = 40;
 
 #[derive(Default)]
 pub struct Chat {
-    id: String,
+    pub(crate) failed_charge: Option<crate::emotion::Charge>,
+    pub(crate) id: String,
     pub choice: Choice,
+    pub(crate) unpicked: bool,
     pub composer: TextEdit,
     pub goal: Option<&'static str>,
     pub sources: Vec<String>,
@@ -48,12 +50,16 @@ struct File {
     id: String,
     agent: Agent,
     model: Option<String>,
+    #[serde(default)]
+    effort: Option<String>,
     draft: String,
     exchanges: Vec<Exchange>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Exchange {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub charge: Option<crate::emotion::Charge>,
     pub agent: Agent,
     scope: Option<String>,
     references: Vec<String>,
@@ -107,6 +113,7 @@ pub struct Request {
 }
 
 pub struct Job {
+    receipt: crate::emotion::Receipt,
     pub request: Request,
     run: Run,
     _scratch: tempfile::TempDir,
@@ -130,6 +137,7 @@ impl Job {
                 Event::Ended(result) => {
                     // Never display CLI diagnostics containing environment or account data.
                     return Some(result.map_err(|err| match err {
+                        _ if self.request.agent==Agent::Emotion => "Emotion couldn’t complete the answer. Your draft was kept.",
                         Failure::SignedOut => "Sign in to this agent before trying again.",
                         Failure::Stopped => "Stopped.",
                         _ => "The agent failed. Check its installation and account before sending again.",
@@ -149,14 +157,20 @@ impl Job {
 }
 
 impl Chat {
-    fn read(store: &Store, id: &str, choice: Choice) -> Self {
+    fn read(store: &Store, id: &str, mut choice: Choice) -> Self {
+        if !Writing::available(choice.agent) {
+            choice.agent = Agent::Claude;
+        }
         match store.read_chat::<File>(id) {
             Ok(file) if file.id == id => Self {
                 id: id.into(),
                 choice: {
                     let mut selected = Choice::default();
-                    selected.agent = file.agent;
-                    selected.set_model(file.model);
+                    if Writing::available(file.agent) {
+                        selected.agent = file.agent;
+                        selected.set_model(file.model);
+                        selected.set_effort(file.effort);
+                    }
                     selected
                 },
                 composer: TextEdit::new(file.draft),
@@ -164,6 +178,7 @@ impl Chat {
                 ..Self::default()
             },
             Ok(file) if file.id.is_empty() => Self {
+                unpicked: true,
                 id: id.into(),
                 choice,
                 ..Self::default()
@@ -185,6 +200,7 @@ impl Chat {
         let file = File {
             id: self.id.clone(),
             agent: self.choice.agent,
+            effort: self.choice.saved_effort(),
             model: self.choice.saved_model().map(str::to_string),
             draft: self.composer.text.clone(),
             exchanges: self.history.clone(),
@@ -201,6 +217,7 @@ impl Chat {
     }
 
     pub fn set_agent(&mut self, agent: Agent) {
+        self.unpicked = false;
         if !self.blocked() && self.choice.agent != agent && Writing::available(agent) {
             self.choice.agent = agent;
             self.fresh = true;
@@ -346,6 +363,7 @@ impl Chat {
         let variants = proposals.iter().map(|p| p.variant).collect();
         let first = proposals.into_iter().next();
         let item = Exchange {
+            charge: None,
             agent: request.agent,
             scope: request.scope,
             references: request.references,
@@ -383,6 +401,7 @@ impl Studio {
             Some(p) => Chat::read(&self.dna_store(), &p.id, self.chat.choice.clone()),
             None => Chat::default(),
         };
+        self.default_writing_agent();
     }
 
     pub fn dna_chat_key(&mut self, event: &KeyEvent, tx: &mut Tx) -> bool {
@@ -415,6 +434,7 @@ impl Studio {
     }
 
     pub fn review_dna_message(&mut self) {
+        self.dna_chat.failed_charge = None;
         if self.dna_chat.blocked() {
             return;
         }
@@ -454,28 +474,54 @@ impl Studio {
             self.dna_chat.message = "Unable to create an isolated working folder.".into();
             return;
         };
-        let wake = self.chat.waker();
+
         let writing = Writing {
             agent: approved.agent,
             model: approved.model.clone(),
             prompt: approved.prompt.clone(),
             rules: changes::RULES,
         };
-        let Some(run) = writing.run(scratch.path(), self.chat.tools(), move || {
-            if let Some(wake) = &wake {
-                wake();
-            }
-        }) else {
-            self.dna_chat.message = "Choose an agent that supports text-only sessions.".into();
+        if approved.agent == Agent::Emotion && !self.save_dna_draft() {
             return;
+        }
+        let (run, receipt) = match self.run_writing_chat(
+            writing,
+            emotion_harness::wire::Feature::Dna,
+            scratch.path(),
+        ) {
+            Ok(pair) => pair,
+            Err(e) => {
+                self.dna_chat.message = e;
+                return;
+            }
         };
         self.dna_chat.job = Some(Job {
             request: approved,
             run,
+            receipt,
             _scratch: scratch,
             text: String::new(),
         });
         self.dna_chat.save(&self.dna_store());
+        self.wait_for_writing();
+    }
+    pub(crate) fn settle_dna(&mut self, id: &str, bill: Option<&emotion_harness::wire::Turn>) {
+        if let Some(cost) = self.dna_chat.failed_charge.as_mut().filter(|c| c.id == id) {
+            cost.update(bill);
+        }
+        if let Some(charge) = self
+            .dna_chat
+            .history
+            .iter_mut()
+            .filter_map(|i| i.charge.as_mut())
+            .find(|c| c.id == id)
+        {
+            charge.update(bill);
+            self.save_dna_draft();
+        }
+    }
+    fn save_dna_draft(&mut self) -> bool {
+        self.dna_chat.save(&self.dna_store())
     }
 
     pub fn poll_dna_chat(&mut self) -> bool {
@@ -487,14 +533,26 @@ impl Studio {
             return size != job.text.len();
         };
         let job = self.dna_chat.job.take().expect("polled the running turn");
-        let result = result.map_err(str::to_string).and_then(|()| {
-            self.dna_chat.complete(
-                job.request,
-                &job.text,
-                self.dna.current.as_ref(),
-                &self.dna.sources,
-            )
-        });
+        let receipt = self.writing_receipt(job.receipt);
+        let mut charge = None;
+        let result = receipt
+            .and_then(|cost| {
+                charge = cost;
+                result.map_err(str::to_string)
+            })
+            .and_then(|()| {
+                self.dna_chat.complete(
+                    job.request,
+                    &job.text,
+                    self.dna.current.as_ref(),
+                    &self.dna.sources,
+                )
+            });
+        if result.is_ok()
+            && let Some(last) = self.dna_chat.history.last_mut()
+        {
+            last.charge = charge.take();
+        }
         match result {
             Ok(Some(proposal)) if self.dna.proposal.is_none() => self.dna_propose(proposal),
             Ok(Some(_)) => {
@@ -502,7 +560,10 @@ impl Studio {
                     "Open the suggestion in chat after the current review.".into()
             }
             Ok(None) => {}
-            Err(error) => self.dna_chat.message = error,
+            Err(error) => {
+                self.dna_chat.failed_charge = charge;
+                self.dna_chat.message = error
+            }
         }
         self.dna_chat.save(&self.dna_store());
         true

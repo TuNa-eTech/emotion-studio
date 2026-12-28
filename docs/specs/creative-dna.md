@@ -9,7 +9,7 @@ Mở [Creative DNA](../../crates/app/src/ui/dna/mod.rs) từ thanh bên. Xem [h�
 | Mốc | Phạm vi đã triển khai |
 | --- | --- |
 | 1 | [Thư viện](../../crates/library/src/dna/mod.rs) lưu nhóm và quy tắc tùy ý, nháp, phiên bản, điều kiện và các tình huống thử. |
-| 2 | [Chat DNA](../../crates/app/src/dna_chat.rs) tách khỏi dự án. [Claude và Codex](../../crates/agent/src/writing.rs) có chế độ chỉ nhận văn bản. Antigravity chỉ có trong Editor. Người dùng xem dữ liệu gửi, duyệt đề xuất từng phần và lưu phiên bản riêng. |
+| 2 | [Chat DNA](../../crates/app/src/dna_chat.rs) tách khỏi dự án. [Emotion, Claude và Codex](../../crates/agent/src/writing.rs) có chế độ chỉ nhận văn bản. Antigravity chỉ có trong Editor. Người dùng xem dữ liệu gửi, duyệt đề xuất từng phần và lưu phiên bản riêng. |
 | 3 | [Editor](../../crates/app/src/dna_editor.rs) gắn một phiên bản cho từng lượt và lưu nội dung quy tắc đã chọn cùng yêu cầu. |
 | 4 | Có thể ghim từ Home hoặc Editor, đặt ngoại lệ, lấy thông tin từ timeline, tạo biến thể và so sánh các bản nháp với nhiều tình huống. |
 | 5 | [Phân tích video tại máy](../../crates/app/src/dna/video.rs) dùng FFmpeg để ước tính nhịp cắt và màu từ 4 mẫu mỗi giây trong tối đa 5 phút đầu. Người dùng kiểm tra dự án trong Sources và có thể duyệt sửa màu, cỡ chữ, âm lượng của clip trọn vẹn trên track mở khóa. Các nhận xét định tính cần người xem xét. |

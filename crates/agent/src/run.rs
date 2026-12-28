@@ -66,6 +66,7 @@ fn kill(group: &Group) {
 
 /// Dropping it stops the agent.
 pub struct Run {
+    native: Option<Arc<Mailbox>>,
     events: mpsc::Receiver<Event>,
     input: Arc<Mutex<Option<ChildStdin>>>,
     /// Started by the agent too: its commands.
@@ -75,10 +76,144 @@ pub struct Run {
     gone: Arc<AtomicBool>,
 }
 
+type Pending = Option<(String, mpsc::Sender<Reply>)>;
+
+#[derive(Default)]
+struct Mailbox {
+    pending: Mutex<Pending>,
+    changed: std::sync::Condvar,
+}
+
+impl Mailbox {
+    fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
+        self.pending
+            .lock()
+            .expect("no worker callback holds the mailbox lock")
+    }
+}
+
+/// The worker's end of a native run. Only this run can answer its questions.
+/// Work runs on one thread and cooperates with Stop. Check [`Self::stopped`]
+/// between steps and bound any blocking I/O that cannot use [`Self::wait`].
+pub struct Link {
+    mail: Arc<Mailbox>,
+    stopped: Arc<AtomicBool>,
+    events: mpsc::Sender<Event>,
+    wake: Box<dyn Fn() + Send + Sync>,
+}
+
+impl Link {
+    /// True once the person stopped the run or the app dropped it.
+    pub fn stopped(&self) -> bool {
+        self.stopped.load(Ordering::Acquire)
+    }
+
+    /// Waits up to `duration`. Returns true on Stop, including an earlier Stop.
+    pub fn wait(&self, duration: Duration) -> bool {
+        let _guard = self
+            .mail
+            .changed
+            .wait_timeout_while(self.mail.pending(), duration, |_| !self.stopped())
+            .expect("the wait predicate only reads the stop flag");
+        self.stopped()
+    }
+
+    /// Sends an update and wakes the app. The run itself sends the only
+    /// [`Event::Ended`], so attempts to send it here are ignored.
+    pub fn tell(&self, event: Event) {
+        if !matches!(event, Event::Ended(_)) {
+            let _ = self.events.send(event);
+            (self.wake)();
+        }
+    }
+
+    /// Asks the person and waits for the first answer. Returns `None` on Stop
+    /// or if a question is already pending. No timeout while the person decides.
+    pub fn ask(&self, about: crate::About) -> Option<Reply> {
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let id = format!("native-{}", NEXT.fetch_add(1, Ordering::Relaxed));
+        let (tx, rx) = mpsc::channel();
+        {
+            let mut pending = self.mail.pending();
+            if self.stopped() || pending.is_some() {
+                return None;
+            }
+            *pending = Some((id.clone(), tx));
+        }
+        self.tell(Event::Asks(Ask {
+            id,
+            input: Value::Null,
+            about,
+        }));
+        rx.recv().ok().filter(|_| !self.stopped())
+    }
+}
+
 impl Run {
+    /// Runs one turn on a worker thread. `wake` must be quick and safe to
+    /// call from that thread. The terminal event follows even a panic.
+    ///
+    /// Stop is cooperative. The worker must heed
+    /// [`Link::stopped`], interrupt waits and finish its own cleanup, including
+    /// settling any charges. [`Run::finish`] waits only up to its normal limit.
+    pub fn native(
+        wake: impl Fn() + Send + Sync + 'static,
+        work: impl FnOnce(&Link) -> Result<(), Failure> + Send + 'static,
+    ) -> Self {
+        let (tx, events) = mpsc::channel();
+        let mail = Arc::<Mailbox>::default();
+        let run = Self {
+            events,
+            native: Some(mail.clone()),
+            input: Arc::default(),
+            group: None,
+            stopped: Arc::default(),
+            gone: Arc::default(),
+        };
+        let gone = run.gone.clone();
+        let link = Link {
+            mail,
+            stopped: run.stopped.clone(),
+            events: tx,
+            wake: Box::new(wake),
+        };
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&link)))
+                .unwrap_or_else(|_| {
+                    Err(Failure::Other("The assistant stopped unexpectedly.".into()))
+                });
+            {
+                let _guard = link.mail.pending();
+                let _ = link.events.send(Event::Ended(if link.stopped() {
+                    Err(Failure::Stopped)
+                } else {
+                    result
+                }));
+            }
+            gone.store(true, Ordering::Release);
+            (link.wake)();
+        });
+        run
+    }
+
     /// Starts an agent. `wake` is called from another thread when there are events. A start that
     /// fails is told as an event too.
     pub fn start(turn: &Turn, tools: &Tools, wake: impl Fn() + Send + 'static) -> Self {
+        if turn.agent.cli().is_none() {
+            let wake = std::sync::Mutex::new(wake);
+            return Self::native(
+                move || {
+                    if let Ok(w) = wake.lock() {
+                        w()
+                    }
+                },
+                |_| {
+                    Err(Failure::Other(
+                        "Emotion requires an account session.".into(),
+                    ))
+                },
+            );
+        }
         Self::launch(
             turn.agent,
             &turn.folder,
@@ -99,6 +234,7 @@ impl Run {
     ) -> Self {
         let (send, events) = mpsc::channel();
         let mut run = Self {
+            native: None,
             events,
             input: Arc::default(),
             group: None,
@@ -193,6 +329,13 @@ impl Run {
     }
 
     pub fn answer(&self, ask: &Ask, reply: &Reply) {
+        if let Some(mail) = &self.native {
+            let mut pending = mail.pending();
+            if let Some((_, send)) = pending.take_if(|(id, _)| id == &ask.id) {
+                let _ = send.send(reply.clone());
+            }
+            return;
+        }
         let answer = claude::answer(ask, reply);
         let mut input = self.input.lock().expect("no thread panics with the lock");
         if let Some(to) = input.as_mut() {
@@ -205,6 +348,13 @@ impl Run {
 
     /// Ends the agent and all it started. [`Event::Ended`] follows when they are gone.
     pub fn stop(&self) {
+        if let Some(mail) = &self.native {
+            let mut pending = mail.pending();
+            self.stopped.store(true, Ordering::Release);
+            pending.take();
+            mail.changed.notify_all();
+            return;
+        }
         if self.gone.load(Ordering::Relaxed) || self.stopped.swap(true, Ordering::Relaxed) {
             return;
         }
@@ -233,7 +383,7 @@ impl Run {
         });
     }
 
-    /// Stops and waits until no process is left.
+    /// Stops and waits up to twice the parting interval for the process or worker.
     pub fn finish(&self) {
         self.stop();
         let until = Instant::now() + 2 * PARTING;
@@ -408,5 +558,45 @@ mod tests {
         assert_eq!(all(&run), [Event::Ended(Err(Failure::Stopped))]);
         std::thread::sleep(Duration::from_secs(4));
         assert!(!late.exists());
+    }
+}
+
+#[cfg(test)]
+mod native_tests {
+    use super::*;
+    use crate::About;
+    #[test]
+    fn only_the_current_question_accepts_one_answer() {
+        let run = Run::native(
+            || {},
+            |link| {
+                assert_eq!(link.ask(About::Questions(vec![])), Some(Reply::Allow));
+                assert_eq!(link.ask(About::Questions(vec![])), None);
+                Ok(())
+            },
+        );
+        let next = || run.events.recv_timeout(Duration::from_secs(1)).unwrap();
+        let Event::Asks(q) = next() else { panic!() };
+        run.answer(&q, &Reply::Allow);
+        assert!(matches!(next(), Event::Asks(_)));
+        run.answer(&q, &Reply::Refuse);
+        run.stop();
+        assert_eq!(next(), Event::Ended(Err(Failure::Stopped)));
+    }
+
+    #[test]
+    fn panic_ends_once() {
+        let run = Run::native(
+            || {},
+            |link| {
+                link.tell(Event::Ended(Ok(())));
+                panic!()
+            },
+        );
+        assert!(matches!(
+            run.events.recv().unwrap(),
+            Event::Ended(Err(Failure::Other(_)))
+        ));
+        assert!(run.events.recv().is_err());
     }
 }

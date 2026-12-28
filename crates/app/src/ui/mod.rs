@@ -7,7 +7,7 @@ mod chat_tools;
 mod composer;
 mod cover;
 mod dna;
-mod dna_chat;
+pub(crate) mod dna_chat;
 mod export;
 mod header;
 mod home;

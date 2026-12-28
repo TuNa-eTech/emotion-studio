@@ -49,6 +49,13 @@ pub(super) fn view(s: &Studio, k: &Kit) -> El {
             k,
         ))
         .child(muted(&proposal.reason, k));
+    if let Some(last) = s.dna_chat.history.last()
+        && last.current(a)
+        && !last.variants.is_empty()
+        && let Some(cost) = &last.charge
+    {
+        list = list.child(muted(cost.label(), k).key("dna-review-cost"));
+    }
     if a.base != b.base
         && let Some(pin) = &b.base
     {

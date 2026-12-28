@@ -45,7 +45,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
             .disabled(s.chat.is_working() || s.chat.local.job.is_some())
     };
     let mut buttons = Vec::new();
-    if !s.chat.chats.titles().is_empty() {
+    if !s.chat.chats.titles().is_empty() || s.chat.chats.hidden() > 0 {
         let history = button(&icons::HISTORY, "Conversations");
         let history = history.on_press(|s: &mut Studio, tx: &mut Tx| chats(s, tx));
         buttons.push(history.build(k).key("chats"));
@@ -92,6 +92,23 @@ fn chats(s: &mut Studio, tx: &mut Tx) {
     let menu = PopupMenu::new().items(titles.map(|(index, title)| {
         PopupItem::new(index.to_string(), title).checked(s.chat.chats.is_open(index))
     }));
+    let menu = match s.chat.chats.hidden() {
+        0 => menu,
+        n => {
+            let subject = if n == 1 {
+                "conversation needs"
+            } else {
+                "conversations need"
+            };
+            menu.item(
+                PopupItem::new(
+                    "unavailable",
+                    format!("{n} {subject} a newer version of Emotion Studio"),
+                )
+                .enabled(false),
+            )
+        }
+    };
     let menu = menu
         .separator()
         .item(PopupItem::new("copy", "Copy this conversation"));
@@ -132,7 +149,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
         }
         return area
             .scroll(ScrollSpec::default())
-            .child(super::chat_tools::start(k));
+            .child(super::chat_tools::start(s.chat.choice.agent, k));
     }
     // Reading the style from the kit is not free, and most rebuilds change one message.
     let style = MarkdownStyle::from_kit(k);
@@ -180,6 +197,7 @@ fn conversation(s: &Studio, width: f32, k: &Kit) -> El {
             let item = match &chat.items[first] {
                 // The line at the end of the turn says so.
                 Item::Note(Note::Changed) => None,
+                Item::You(_) if chat.continued.contains(&first) => None,
                 Item::You(message) => Some(you(s, first, message, width, k)),
                 Item::Local(message, result) => col()
                     .key(format!("turn-{first}"))
@@ -397,6 +415,7 @@ fn going(s: &Studio, k: &Kit) -> Option<El> {
     let working = s.chat.working.as_ref()?;
     let name = working.agent.name();
     let words = match (&s.chat.asking, working.seconds) {
+        _ if s.chat.emotion.stopping => "Stopping…".to_owned(),
         (Some(_), _) => format!("{name} is waiting for you"),
         (None, 0..3) => format!("{name} is working"),
         (None, seconds) => format!("{name} is working · {}", duration(seconds)),
@@ -431,7 +450,12 @@ fn ended(s: &Studio, turn: &Range<usize>, width: f32, k: &Kit) -> El {
         .gap(2.0)
         .center_y();
     if s.chat.billing == Some(asked) {
-        return bill_again(asked, k);
+        return bill_again(
+            asked,
+            s.can_continue(asked),
+            chat.outcome(turn).is_some_and(|o| o.charge.is_some()),
+            k,
+        );
     }
     let is_last = turn.end == chat.items.len() && !s.chat.is_working();
     let items = &chat.items[turn.clone()];
@@ -462,12 +486,25 @@ fn ended(s: &Studio, turn: &Range<usize>, width: f32, k: &Kit) -> El {
             s.chat.chats.now().answer(turn.clone())
         })
     });
-    let retry = (is_last && chat.went_wrong(turn.clone())).then(|| {
-        button("Retry", &icons::REDO, "Send the same request again")
-            .disabled(!s.chat.takes_messages() || s.chat.local.outgoing.is_some())
-            .on_press(move |s: &mut Studio| s.retry_turn(asked, false))
-            .build(k)
-            .key(format!("retry-{asked}"))
+    let resume = s.can_continue(asked);
+    let retry = (is_last && (resume || chat.went_wrong(turn.clone()))).then(|| {
+        button(
+            if resume { "Continue" } else { "Retry" },
+            &icons::REDO,
+            if resume {
+                "Continue in a new paid message"
+            } else {
+                "Send the same request again"
+            },
+        )
+        .disabled(!s.chat.takes_messages() || s.chat.local.outgoing.is_some())
+        .on_press(move |s: &mut Studio| s.retry_turn(asked, false))
+        .build(k)
+        .key(if resume {
+            format!("continue-{asked}")
+        } else {
+            format!("retry-{asked}")
+        })
     });
     let place = outcome.and_then(|o| o.place.as_ref());
     let project = s.history.project();
@@ -495,14 +532,35 @@ fn ended(s: &Studio, turn: &Range<usize>, width: f32, k: &Kit) -> El {
         .build(k)
         .key("undo-turn")
     });
+    let unconfirmed = outcome
+        .and_then(|o| o.charge.as_ref())
+        .is_some_and(|c| c.amount.is_none() && !c.confirming);
+    let mut summary = small(words, k);
+    if let Some(c) = outcome.and_then(|o| o.charge.as_ref()) {
+        summary = small(c.label(), k).help(format!(
+            "Based on actual use, up to {} credits for this message.",
+            crate::account::cloud::credits(c.ceiling)
+        ));
+    }
     base.children(copy)
         .child(
-            small(words, k)
-                .grow(1.0)
-                .min_w(0.0)
-                .truncate()
-                .px(4.0)
-                .key(format!("took-{asked}")),
+            (if unconfirmed {
+                summary.wrap()
+            } else {
+                summary.truncate()
+            })
+            .grow(1.0)
+            .min_w(0.0)
+            .px(4.0)
+            .key(format!("took-{asked}")),
+        )
+        .children(
+            (resume
+                && !unconfirmed
+                && !items
+                    .iter()
+                    .any(|i| matches!(i, Item::Note(Note::Stopped | Note::Interrupted))))
+            .then(|| small("Interrupted.", k)),
         )
         .children(retry)
         .children(show)
@@ -510,7 +568,7 @@ fn ended(s: &Studio, turn: &Range<usize>, width: f32, k: &Kit) -> El {
 }
 
 /// Asks before a request that may have cost money is sent again.
-fn bill_again(asked: usize, k: &Kit) -> El {
+fn bill_again(asked: usize, resume: bool, native: bool, k: &Kit) -> El {
     let button = |name: &'static str, variant| {
         Button::new(name)
             .variant(variant)
@@ -527,7 +585,7 @@ fn bill_again(asked: usize, k: &Kit) -> El {
         .border(1.0, k.c.border_base)
         .child(
             small(
-                "This turn may already have started a paid job. Emotion checks the original job. Personal services may charge again.",
+                if resume{"Continue in a new message? It uses credits up to the selected model’s limit."}else if native{"This message may already have cost credits. Sending again starts a new turn and may cost more."}else{"This turn may already have started a paid job. Emotion checks the original job. Personal services may charge again."},
                 k,
             )
             .wrap()
@@ -543,7 +601,7 @@ fn bill_again(asked: usize, k: &Kit) -> El {
                         .key("retry-cancel"),
                 )
                 .child(
-                    button("Retry anyway", ButtonVariant::Ghost)
+                    button(if resume{"Continue"}else{"Retry anyway"}, ButtonVariant::Ghost)
                         .on_press(move |s: &mut Studio| s.retry_turn(asked, true))
                         .build(k)
                         .key("retry-anyway"),
@@ -555,6 +613,7 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
     let mut more = None;
     let words = match note {
         Note::Changed => "Project edited.".to_owned(),
+        Note::Interrupted => "Interrupted.".into(),
         Note::Stopped => "You stopped this turn.".into(),
         Note::Fixing => "That edit has errors. The agent is fixing them.".into(),
         Note::Broken(problems) => {
@@ -575,7 +634,10 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
         }
         Note::Failed(words) => format!("The agent ran into a problem: {words}"),
     };
-    let bad = !matches!(note, Note::Changed | Note::Stopped | Note::Fixing);
+    let bad = !matches!(
+        note,
+        Note::Changed | Note::Interrupted | Note::Stopped | Note::Fixing
+    );
     let color = if bad { k.c.danger.fg } else { k.c.text_muted };
     let open = s.chat.detailed.contains(&index);
     let toggle = more.map(|_| {
@@ -618,6 +680,32 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
     }
     let agent = s.chat.choice.agent;
     let name = agent.name();
+    if agent == emotion_agent::Agent::Emotion {
+        let words = match missing {
+            Missing::Broken(w) => w.as_str(),
+            _ => "Sign in to use Emotion.",
+        };
+        return Some(
+            col()
+                .key("missing")
+                .pb(8.)
+                .w_full()
+                .px(12.)
+                .gap(6.)
+                .child(
+                    text(words.to_owned())
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base)
+                        .wrap(),
+                )
+                .child(
+                    Button::new(s.chat.emotion.button)
+                        .on_press(Studio::emotion_action)
+                        .build(k)
+                        .key("emotion-action"),
+                ),
+        );
+    }
     let title = match missing {
         Missing::NotInstalled => format!("{name} is not installed"),
         Missing::SignedOut => format!("{name} is not signed in"),
@@ -650,6 +738,15 @@ fn missing(s: &Studio, k: &Kit) -> Option<El> {
                                     .build(k)
                                     .key("look-again"),
                             )
+                            .children(matches!(missing, Missing::NotInstalled).then(|| {
+                                Button::new("Use Emotion")
+                                    .control_size(ControlSize::Small)
+                                    .on_press(|s: &mut Studio| {
+                                        s.choose_agent(emotion_agent::Agent::Emotion)
+                                    })
+                                    .build(k)
+                                    .key("use-emotion")
+                            }))
                             .child(
                                 Button::new("Agent settings…")
                                     .variant(ButtonVariant::Ghost)

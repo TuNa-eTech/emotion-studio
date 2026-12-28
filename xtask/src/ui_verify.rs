@@ -9,7 +9,384 @@ use std::{
     time::{Duration, Instant},
 };
 
+const SELECT_EMOTION: &[&str] = &["agent", "menu:emotion", "wait-save"];
+const EMOTION_NOTICE: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:Rename this project",
+    "send",
+];
+const SEND_EMOTION: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:Rename this project",
+    "send",
+    "allow-agent",
+    "wait-save",
+];
+const EMOTION_ABILITY: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:#storyboard",
+    "key:Enter",
+    "composer",
+    "type:Morning and afternoon",
+    "send",
+    "allow-agent",
+    "wait-save",
+];
+const EMOTION_REVIEW: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:Export my video",
+    "send",
+    "allow-agent",
+    "wait-save",
+];
+const CONTINUED: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:Rename this project",
+    "send",
+    "allow-agent",
+    "wait-save",
+    "stop",
+    "wait-save",
+    "continue-0",
+    "retry-anyway",
+    "wait-save",
+    "wait-save",
+];
+const EMOTION_DNA_SEND: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "creative-dna",
+    "dna-start",
+    "dna-field-0",
+    "type:Kitchen",
+    "dna-submit",
+    "dna-message",
+    "type:Suggest a style",
+    "dna-send",
+    "dna-allow",
+    "wait-proposal",
+];
+const EMOTION_BRAND_SEND: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "brand-kits",
+    "brand-start-chat",
+    "brand-message",
+    "type:Suggest a style",
+    "brand-send",
+    "brand-allow",
+    "wait-proposal",
+];
 const CASES: &[(&str, &[&str])] = &[
+    (
+        "emotion-dnaready-small",
+        &[
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-dnaready-large",
+        &[
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-dnanotice-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+            "dna-message",
+            "type:Suggest a style",
+            "dna-send",
+        ],
+    ),
+    (
+        "emotion-dnanotice-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+            "dna-message",
+            "type:Suggest a style",
+            "dna-send",
+        ],
+    ),
+    ("emotion-dnalength-small", EMOTION_DNA_SEND),
+    ("emotion-dnaproposal-small", EMOTION_DNA_SEND),
+    ("emotion-dnalength-large", EMOTION_DNA_SEND),
+    ("emotion-dnaproposal-large", EMOTION_DNA_SEND),
+    (
+        "emotion-dnaspent-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+        ],
+    ),
+    (
+        "emotion-dnaspent-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "creative-dna",
+            "dna-start",
+            "dna-field-0",
+            "type:Kitchen",
+            "dna-submit",
+        ],
+    ),
+    (
+        "emotion-brandready-small",
+        &["brand-kits", "brand-start-chat", "wait-save"],
+    ),
+    (
+        "emotion-brandready-large",
+        &["brand-kits", "brand-start-chat", "wait-save"],
+    ),
+    (
+        "emotion-brandnotice-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "brand-kits",
+            "brand-start-chat",
+            "brand-message",
+            "type:Suggest a style",
+            "brand-send",
+        ],
+    ),
+    (
+        "emotion-brandnotice-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "brand-kits",
+            "brand-start-chat",
+            "brand-message",
+            "type:Suggest a style",
+            "brand-send",
+        ],
+    ),
+    ("emotion-brandlength-small", EMOTION_BRAND_SEND),
+    ("emotion-brandproposal-small", EMOTION_BRAND_SEND),
+    ("emotion-brandlength-large", EMOTION_BRAND_SEND),
+    ("emotion-brandproposal-large", EMOTION_BRAND_SEND),
+    (
+        "emotion-brandspent-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "brand-kits",
+            "brand-start-chat",
+        ],
+    ),
+    (
+        "emotion-brandspent-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "brand-kits",
+            "brand-start-chat",
+        ],
+    ),
+    ("emotion-continued-small", CONTINUED),
+    ("emotion-continued-large", CONTINUED),
+    ("emotion-restart-small", SELECT_EMOTION),
+    ("emotion-restart-large", SELECT_EMOTION),
+    ("emotion-abilityundo-small", EMOTION_ABILITY),
+    ("emotion-abilityundo-large", EMOTION_ABILITY),
+    ("emotion-ability-small", EMOTION_ABILITY),
+    ("emotion-ability-large", EMOTION_ABILITY),
+    ("emotion-review-small", EMOTION_REVIEW),
+    ("emotion-review-large", EMOTION_REVIEW),
+    ("emotion-out-small", SELECT_EMOTION),
+    ("emotion-free-small", SELECT_EMOTION),
+    ("emotion-ready-small", SELECT_EMOTION),
+    ("emotion-low-small", SELECT_EMOTION),
+    ("emotion-spent-small", SELECT_EMOTION),
+    ("emotion-paused-small", SELECT_EMOTION),
+    ("emotion-disabled-small", SELECT_EMOTION),
+    ("emotion-offline-small", SELECT_EMOTION),
+    ("emotion-notice-small", EMOTION_NOTICE),
+    ("emotion-edit-small", SEND_EMOTION),
+    ("emotion-question-small", SEND_EMOTION),
+    ("emotion-lost-small", SEND_EMOTION),
+    (
+        "emotion-answer-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "option-Blue",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-stop-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "stop",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-back-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "deny-agent",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-undo-small",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "undo-turn",
+            "wait-save",
+        ],
+    ),
+    ("emotion-out-large", SELECT_EMOTION),
+    ("emotion-free-large", SELECT_EMOTION),
+    ("emotion-ready-large", SELECT_EMOTION),
+    ("emotion-low-large", SELECT_EMOTION),
+    ("emotion-spent-large", SELECT_EMOTION),
+    ("emotion-paused-large", SELECT_EMOTION),
+    ("emotion-disabled-large", SELECT_EMOTION),
+    ("emotion-offline-large", SELECT_EMOTION),
+    ("emotion-notice-large", EMOTION_NOTICE),
+    ("emotion-edit-large", SEND_EMOTION),
+    ("emotion-question-large", SEND_EMOTION),
+    ("emotion-lost-large", SEND_EMOTION),
+    (
+        "emotion-answer-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "option-Blue",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-stop-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "stop",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-back-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "deny-agent",
+            "wait-save",
+        ],
+    ),
+    (
+        "emotion-undo-large",
+        &[
+            "agent",
+            "menu:emotion",
+            "wait-save",
+            "composer",
+            "type:Rename this project",
+            "send",
+            "allow-agent",
+            "wait-save",
+            "undo-turn",
+            "wait-save",
+        ],
+    ),
     ("desktop", &[]),
     ("narrow", &[]),
     ("scroll", &["start-#", "scroll"]),
@@ -953,6 +1330,18 @@ fn seed_styles(home: &Path, variants: bool) -> Result<()> {
 
 fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
     let home = tempfile::tempdir()?;
+    if name.starts_with("emotion-restart-") {
+        check_home(exe, dir, "emotion-cut-small", SEND_EMOTION, &home)?;
+    }
+    check_home(exe, dir, name, steps, &home)
+}
+fn check_home(
+    exe: &Path,
+    dir: &Path,
+    name: &str,
+    steps: &[&str],
+    home: &tempfile::TempDir,
+) -> Result<()> {
     if matches!(
         name,
         "dna-style"
@@ -1016,6 +1405,14 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             fs::write(dir.join("head.json"), serde_json::to_vec(&child)?)?;
         }
     }
+    let mut full = steps.to_vec();
+    if name.starts_with("emotion-dnaready-") || name.starts_with("emotion-brandready-") {
+        full.splice(..0, ["agent", "menu:antigravity", "wait-save"]);
+    }
+    if name.starts_with("emotion-abilityundo-") {
+        full.extend(["wait-save", "undo-turn", "wait-save", "wait-save"]);
+    }
+    let steps = &full;
     let mut extra = 0.0;
     let events: Vec<_> = steps
         .iter()
@@ -1057,71 +1454,72 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             })
         })
         .collect();
-    let (w, h) = if matches!(
-        name,
-        "dna-style"
-            | "dna-cancel"
-            | "dna-duplicate"
-            | "dna-scroll"
-            | "dna-starter"
-            | "dna-manage"
-            | "dna-delete"
-            | "dna-briefs"
-            | "dna-notes"
-            | "dna-rules"
-            | "dna-author"
-            | "dna-sources"
-            | "dna-proposal"
-            | "dna-variants"
-            | "brand-preview"
-            | "brand-author"
-            | "brand-command-menu"
-            | "brand-remove"
-            | "brand-form"
-            | "brand-update"
-            | "brand-sources"
-            | "brand-recovery"
-            | "brand-variant"
-            | "brand-exception"
-            | "post"
-            | "post-undo"
-            | "cover-tab"
-            | "cover"
-            | "cover-delete"
-            | "cover-save"
-            | "post-ask"
-            | "video-tab"
-            | "chat-reply"
-            | "chat-retry"
-            | "update-ready"
-            | "update-sketch"
-            | "update-downloading"
-            | "update-failed"
-            | "update-current"
-            | "billing-signed-out"
-            | "billing-free"
-            | "billing-sandbox"
-            | "billing-keyboard"
-            | "billing-custom"
-            | "billing-invalid"
-            | "generation-wallet"
-            | "generation-no-speech"
-            | "generation-speech"
-            | "generation-speech-tool"
-            | "generation-failed"
-            | "generation-recover"
-            | "generation-reattach"
-            | "generation-quoted"
-            | "generation-mismatch"
-            | "generation-balance"
-            | "generation-input"
-            | "generation-quote"
-            | "generation-short"
-            | "generation-recharge"
-            | "generation-manual"
-            | "generation-chat"
-            | "generation-retry"
-    ) {
+    let (w, h) = if name.ends_with("-small")
+        || matches!(
+            name,
+            "dna-style"
+                | "dna-cancel"
+                | "dna-duplicate"
+                | "dna-scroll"
+                | "dna-starter"
+                | "dna-manage"
+                | "dna-delete"
+                | "dna-briefs"
+                | "dna-notes"
+                | "dna-rules"
+                | "dna-author"
+                | "dna-sources"
+                | "dna-proposal"
+                | "dna-variants"
+                | "brand-preview"
+                | "brand-author"
+                | "brand-command-menu"
+                | "brand-remove"
+                | "brand-form"
+                | "brand-update"
+                | "brand-sources"
+                | "brand-recovery"
+                | "brand-variant"
+                | "brand-exception"
+                | "post"
+                | "post-undo"
+                | "cover-tab"
+                | "cover"
+                | "cover-delete"
+                | "cover-save"
+                | "post-ask"
+                | "video-tab"
+                | "chat-reply"
+                | "chat-retry"
+                | "update-ready"
+                | "update-sketch"
+                | "update-downloading"
+                | "update-failed"
+                | "update-current"
+                | "billing-signed-out"
+                | "billing-free"
+                | "billing-sandbox"
+                | "billing-keyboard"
+                | "billing-custom"
+                | "billing-invalid"
+                | "generation-wallet"
+                | "generation-no-speech"
+                | "generation-speech"
+                | "generation-speech-tool"
+                | "generation-failed"
+                | "generation-recover"
+                | "generation-reattach"
+                | "generation-quoted"
+                | "generation-mismatch"
+                | "generation-balance"
+                | "generation-input"
+                | "generation-quote"
+                | "generation-short"
+                | "generation-recharge"
+                | "generation-manual"
+                | "generation-chat"
+                | "generation-retry"
+        ) {
         (860, 560)
     } else if matches!(name, "narrow" | "scroll") {
         (1024, 650)
@@ -1167,6 +1565,30 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             command.env("EMOTION_STUDIO_AI_FIXTURE", "billing_pro");
         }
         _ => {}
+    }
+    let emotion = name
+        .strip_prefix("emotion-")
+        .and_then(|n| n.split('-').next());
+    if let Some(case) = emotion {
+        command
+            .env_remove("EMOTION_STUDIO_AI_FIXTURE")
+            .env_remove("EMOTION_STUDIO_API");
+        if matches!(case, "dnaready" | "brandready") {
+            command.env("EMOTION_STUDIO_AGENTS", home.path().join("empty"));
+        }
+        if case != "out" {
+            let mode = match case {
+                "dnaspent" | "brandspent" => "spent",
+                "abilityundo" => "ability",
+                "dnalength" | "brandlength" => "length",
+                "ability" | "review" | "free" | "low" | "spent" | "lost" | "disabled"
+                | "paused" | "offline" => case,
+                "question" | "stop" | "answer" | "continued" => "question",
+                "cut" | "restart" => case,
+                _ => "ready",
+            };
+            command.env("EMOTION_STUDIO_AI_FIXTURE", format!("emotion-{mode}"));
+        }
     }
     let generation_chat = matches!(
         name,
@@ -2167,6 +2589,94 @@ fn check(exe: &Path, dir: &Path, name: &str, steps: &[&str]) -> Result<()> {
             rect("export-dialog-dialog")?;
             ensure!(find("close-export").is_some_and(|x| x["focused"] == true));
         }
+        _ if emotion.is_some() => {
+            let case = emotion.unwrap();
+            if matches!(case, "dnaready" | "brandready") {
+                ensure!(
+                    nodes
+                        .iter()
+                        .any(|n| n["text"] == "Emotion" || n["label"] == "Emotion"),
+                    "missing automatic choice"
+                );
+            }
+            ensure!(find("agent").is_none_or(|a| a["label"] == "Choose agent · Emotion"));
+            if matches!(case, "edit" | "undo" | "lost" | "stop" | "answer") {
+                ensure!(find("took-0").is_some_and(|a| a["text"] == "1,240 credits"));
+            }
+            if matches!(case, "edit" | "undo") {
+                let title = if case == "edit" {
+                    "Summer lights"
+                } else {
+                    "Demo"
+                };
+                ensure!(find("header-title").is_some_and(|a| a["text"] == title));
+            }
+            if matches!(case, "edit" | "answer" | "undo") {
+                ensure!(gone("retry-0"))
+            }
+            if matches!(case, "ability" | "abilityundo") {
+                let path = fs::read_dir(home.path().join("projects"))?
+                    .flatten()
+                    .map(|e| e.path().join("project.json"))
+                    .find(|p| p.is_file())
+                    .context("Demo")?;
+                let saved: emotion_project::Project = serde_json::from_slice(&fs::read(path)?)?;
+                let before = emotion_project::Project::demo();
+                if case == "ability" {
+                    ensure!(
+                        saved.clips.len() == before.clips.len() + 3,
+                        "expected three added clips"
+                    );
+                } else {
+                    ensure!(
+                        gone("undo-turn") && saved.clips == before.clips,
+                        "one undo must restore all clips"
+                    );
+                }
+            }
+            let key = match case {
+                "abilityundo" => "took-0",
+                "dnaready" => "dna-agent",
+                "brandready" => "brand-agent",
+                "dnaspent" | "brandspent" => "writing-action",
+                "dnanotice" | "brandnotice" => {
+                    ensure!(find("writing-notice").is_some_and(|n| {
+                        n["text"]
+                            .as_str()
+                            .is_some_and(|v| v.contains("40,000") && v.contains("AI provider"))
+                    }));
+                    "writing-notice"
+                }
+                "dnalength" | "brandlength" => {
+                    ensure!(
+                        find("writing-failed-charge").is_some_and(|n| n["text"] == "1,240 credits")
+                    );
+                    "writing-failed-charge"
+                }
+                "dnaproposal" => "dna-review-cost",
+                "brandproposal" => "brand-cost-0",
+                "out" | "free" | "low" | "spent" | "disabled" | "paused" | "offline" => {
+                    "emotion-action"
+                }
+                "notice" => "allow-agent",
+                "ability" | "edit" => "undo-turn",
+                "review" => "review-0",
+                "question" => "option-Blue",
+                "stop" | "lost" | "restart" => "continue-0",
+                "cut" => "option-Blue",
+                "continued" => {
+                    ensure!(find("header-title").is_some_and(|n| n["text"] == "Summer lights"));
+                    "undo-turn"
+                }
+                "answer" | "undo" => "took-0",
+                "back" => {
+                    ensure!(nodes.iter().any(|n| n["text"] == "Rename this project"));
+                    "composer"
+                }
+                _ => "agent",
+            };
+            rect(key)?;
+        }
         _ => bail!("no assertions for {name}"),
     }
     let pixels = decode(&snap, w, h)?;
@@ -2212,4 +2722,29 @@ fn decode(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
         path.display()
     );
     Ok(pixels)
+}
+
+#[test]
+#[ignore = "requires a freshly built debug Studio"]
+fn emotion_chat_windows() {
+    let exe = Path::new("../target/debug/emotion-studio");
+    let mut failed = vec![];
+    for &(name, steps) in CASES
+        .iter()
+        .filter(|(name, _)| name.starts_with("emotion-"))
+        .filter(|(name, _)| {
+            std::env::var("EMOTION_CASES").map_or(true, |filter| {
+                filter
+                    .split(',')
+                    .any(|c| name.starts_with(&format!("emotion-{c}-")))
+            })
+        })
+    {
+        let dir = Path::new("../out/verification/ui").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        if let Err(error) = check(exe, &dir, name, steps) {
+            failed.push(format!("{name}: {error:#}"))
+        }
+    }
+    assert!(failed.is_empty(), "{failed:?}");
 }

@@ -494,7 +494,9 @@ fn model_button(s: &Studio, narrow: bool, k: &Kit) -> El {
         Some(effort) => format!("{name} · {}", effort_name(effort)),
         None => name.to_owned(),
     };
-    let help = if model.is_some() {
+    let help = if chat.choice.agent == Agent::Emotion {
+        format!("Choose an Emotion model · {detail}")
+    } else if model.is_some() {
         format!("Choose model · {detail}")
     } else {
         "Check models for this agent. Its CLI may contact the provider.".into()
@@ -518,6 +520,7 @@ fn model_button(s: &Studio, narrow: bool, k: &Kit) -> El {
 }
 
 fn agents(s: &mut Studio, tx: &mut Tx) {
+    s.chat.emotion.requested = true;
     let choice = &s.chat.choice;
     let menu = PopupMenu::new().items(Agent::ALL.map(|agent| {
         let name = agent.name();
@@ -529,10 +532,13 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
             Some(Found::Missing(emotion_agent::Missing::SignedOut)) => {
                 format!("{name} (not signed in)")
             }
+            Some(Found::Missing(_)) if agent == Agent::Emotion => {
+                format!("Emotion ({})", s.chat.emotion.button)
+            }
             Some(Found::Missing(_)) => format!("{name} (not responding)"),
             _ => name.into(),
         };
-        PopupItem::new(agent.program(), title).checked(agent == choice.agent)
+        PopupItem::new(agent.id(), title).checked(agent == choice.agent)
     }));
     tx.popup_menu(
         menu.separator()
@@ -543,7 +549,7 @@ fn agents(s: &mut Studio, tx: &mut Tx) {
                 return s.chat_settings(None, tx);
             }
             tx.focus(FIELD, false);
-            if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.program()) == picked) {
+            if let Some(agent) = Agent::ALL.into_iter().find(|a| Some(a.id()) == picked) {
                 s.choose_agent(agent);
             }
         },
@@ -585,6 +591,21 @@ fn models(s: &mut Studio, tx: &mut Tx) {
                 (None, "") => "Default model".into(),
                 (None, name) => format!("Default ({name})"),
             };
+            let title = if choice.agent == Agent::Emotion
+                && let Some(entry) = s
+                    .chat
+                    .emotion
+                    .models
+                    .as_ref()
+                    .and_then(|l| l.models.get(index))
+            {
+                format!(
+                    "{title} · Up to {} credits per message",
+                    crate::account::cloud::credits(entry.ceiling_credits)
+                )
+            } else {
+                title
+            };
             let item = PopupItem::new(format!("model-{index}"), title);
             menu = menu.item(item.checked(now == Some(model)));
         }
@@ -611,7 +632,14 @@ fn models(s: &mut Studio, tx: &mut Tx) {
     }
     tx.popup_menu(
         menu.separator()
-            .item(PopupItem::new("refresh", "Refresh models"))
+            .item(PopupItem::new(
+                "refresh",
+                if choice.agent == Agent::Emotion && s.chat.missing().is_some() {
+                    s.chat.emotion.button
+                } else {
+                    "Refresh models"
+                },
+            ))
             .item(PopupItem::new("settings", "Agent settings…")),
         MODEL,
         |s: &mut Studio, picked, tx| {
@@ -619,6 +647,9 @@ fn models(s: &mut Studio, tx: &mut Tx) {
                 return s.chat_settings(None, tx);
             }
             if picked == Some("refresh") {
+                if s.chat.choice.agent == Agent::Emotion {
+                    return s.emotion_action(tx);
+                }
                 s.chat.look_again(s.chat.choice.agent);
                 return open_models(s, tx);
             }

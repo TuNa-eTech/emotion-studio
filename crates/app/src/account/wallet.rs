@@ -15,6 +15,43 @@ use std::{
     time::Duration,
 };
 
+pub fn date(value: &str, year: bool) -> String {
+    let Some([y, m, d]): Option<[&str; 3]> = value
+        .get(..10)
+        .and_then(|v| v.split('-').collect::<Vec<_>>().try_into().ok())
+    else {
+        return "—".into();
+    };
+    let months = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let Some(month) = m
+        .parse::<usize>()
+        .ok()
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| months.get(i))
+    else {
+        return "—".into();
+    };
+    let day = d.trim_start_matches('0');
+    if year {
+        format!("{day} {month} {y}")
+    } else {
+        format!("{day} {month}")
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Access {

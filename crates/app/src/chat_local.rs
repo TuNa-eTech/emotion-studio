@@ -460,7 +460,15 @@ impl Studio {
         news
     }
     pub fn cancel_outgoing(&mut self) {
-        if let Some(m) = self.chat.local.outgoing.take() {
+        if let Some(mut m) = self.chat.local.outgoing.take() {
+            if self.chat.choice.agent == emotion_agent::Agent::Emotion
+                && self.chat.composer.text.is_empty()
+                && self.chat.attachments.is_empty()
+                && let Some(last) = m.0.pop()
+            {
+                self.chat.composer = rune::TextEdit::new(last.words);
+                self.chat.attachments = last.attachments;
+            }
             self.chat.chats.now_mut().waiting.splice(..0, m.0);
             self.save_chats();
         }

@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cut review</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12161d;color:#f1f5ff;font:15px/1.45 system-ui}main,header{width:min(1440px,95%);margin:auto}
+header,nav,.row{display:flex;align-items:center;gap:12px}header{padding:20px 0;border-bottom:1px solid #394352;justify-content:space-between}
+strong{font-size:20px}small,label{color:#a6b7ca}button,textarea,select{border:1px solid #405065;border-radius:8px;background:#1d2531;color:inherit;font:inherit;padding:9px 14px}
+button{cursor:pointer}button:hover,button[aria-pressed=true]{border-color:#89dec9;color:#89dec9}button:disabled{opacity:.45;cursor:default}
+#save{color:#11251f;background:#8ce3cc;font-weight:650}h1{font-size:clamp(20px,2vw,32px);margin:24px 0 14px}nav{margin:18px 0}
+#grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px}
+article{padding:15px;background:#1b212b;border:1px solid #303948;border-radius:14px;min-width:0}
+img{display:block;width:100%;aspect-ratio:16/9;object-fit:contain;background:#10141c;border-radius:6px;margin:10px 0}
+h2{margin:0;font-size:19px;color:#8ce3cc}p{min-height:44px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:140px;overflow:auto}
+textarea,select{width:100%;margin:6px 0 12px;background:#10151d}textarea{resize:vertical}footer{margin:16px 0;color:#adc1d1}
+.row{flex-wrap:wrap}#strip{margin-bottom:14px}nav span{flex:1}label{display:block}
+</style>
+<header><strong>Cut review</strong><button id="save">Save choices ↓</button></header>
+<main>
+<nav><button id="prev">← Back</button><span id="count"></span><button id="next">Next →</button></nav>
+<h1 id="words"></h1><div id="strip" class="row"></div><section id="grid"></section>
+<footer>Compare the same frame across all versions. Choose Best for a preferred version, Equal for comparable results or Unusable for a failed result. Choices stay here until you save or close the page.</footer>
+</main>
+<script>
+const items=__DATA__, $=id=>document.getElementById(id), choices={};
+let index=0,phase='after',frame=0;
+function el(parent,tag,words){const node=document.createElement(tag);if(words!==undefined)node.textContent=words;parent.append(node);return node}
+function show(){
+ const item=items[index]; if(!item)return;
+ $('count').textContent='Request '+(index+1)+' of '+items.length;
+ $('prev').disabled=!index;$('next').disabled=index===items.length-1;
+ $('words').textContent=item.words;
+ const strip=$('strip'),grid=$('grid');strip.replaceChildren();grid.replaceChildren();
+ function toggle(name,on,fn){const b=el(strip,'button',name);b.setAttribute('aria-pressed',on);b.onclick=()=>{fn();show()}}
+ for(const key of ['before','after'])toggle(key==='before'?'Before':'After',phase===key,()=>phase=key);
+ item.frames.forEach((f,i)=>toggle('Frame '+f,i===frame,()=>frame=i));
+ const scores=choices[item.id]??={};
+ for(const v of item.versions){
+ const result=scores[v.letter]??={choice:'',remark:''};
+ const card=el(grid,'article');el(card,'h2',v.letter);
+ const img=el(card,'img');img.alt='Frame unavailable';img.src=v.path+'/'+phase+frame+'.png';
+ el(card,'small','Final answer');el(card,'p',v.answer||'No answer');
+ const sel=el(el(card,'label','Judgement'),'select');
+ for(const s of ['','Best','Equal','Unusable'])el(sel,'option',s||'Choose…').value=s;
+ sel.value=result.choice;sel.onchange=()=>result.choice=sel.value;
+ const note=el(el(card,'label','Remark'),'textarea');note.rows=2;note.placeholder='What stood out?';note.value=result.remark;note.oninput=()=>result.remark=note.value;
+ }
+}
+$('prev').onclick=()=>{index--;show()};$('next').onclick=()=>{index++;show()};
+$('save').onclick=()=>{const a=document.createElement('a');a.download='choices.json';a.href=URL.createObjectURL(new Blob([JSON.stringify(choices,null,2)],{type:'application/json'}));a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)};show()
+</script></html>

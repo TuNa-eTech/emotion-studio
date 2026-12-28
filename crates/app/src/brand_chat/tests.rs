@@ -160,6 +160,7 @@ echo '{"type":"turn.completed"}'
         .run(scratch.path(), &tools, || {})
         .unwrap();
         Job {
+            receipt: None,
             request,
             run,
             _scratch: scratch,
@@ -274,4 +275,147 @@ fn brand_sources_handoff_scopes_chat_without_disclosing_source() {
     assert!(!request.prompt.contains("example.org"));
     assert!(!request.prompt.contains("Other language"));
     assert!(chat.approval.is_none() && chat.job.is_none());
+}
+
+#[test]
+fn future_chat_brand_refuses_unknown_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let id = uid();
+    let data = json!({"id":id,"history":[{"agent":"future-agent","question":"Q","answer":"A","revision":1,"scoped":false}]});
+    store.write_chat(&id, &data).unwrap();
+    assert!(store.read_chat::<Transcript>(&id).is_err());
+    assert_eq!(store.read_chat::<serde_json::Value>(&id).unwrap(), data);
+}
+
+pub(crate) fn begin_emotion(s: &mut Studio) -> serde_json::Value {
+    let mut k = Kit {
+        id: uid(),
+        name: "Coffee".into(),
+        ..Default::default()
+    };
+    s.brand_store().save(&mut k).unwrap();
+    s.brand.kit = Some(k);
+    s.open_brand_chat();
+    assert_eq!(s.brand.chat.choice.agent, Agent::Emotion);
+    s.brand.chat.composer = TextEdit::new("Suggest coffee captions");
+    s.review_brand_message();
+    let req = s.brand.chat.approval.as_ref().unwrap();
+    let messages =
+        json!([{"role":"system","content":changes::RULES},{"role":"user","content":req.prompt}]);
+    s.send_brand_message();
+    assert!(s.brand.chat.busy());
+    messages
+}
+pub(crate) fn stop_emotion(s: &mut Studio) {
+    s.brand.chat.stop();
+}
+pub(crate) fn confirming(s: &Studio) -> bool {
+    s.brand
+        .chat
+        .failed_charge
+        .as_ref()
+        .is_some_and(|c| c.label() == "Finishing the charge…")
+}
+pub(crate) fn verify_emotion(s: &mut Studio, mode: &str) -> bool {
+    let success = !s.brand.chat.history.is_empty();
+    if success {
+        assert_eq!(s.brand.chat.proposal.is_some(), mode != "emotion-plain");
+        let saved = s
+            .brand_store()
+            .read_chat::<Transcript>(&s.brand.chat.id)
+            .unwrap();
+        assert_eq!(saved.history[0].charge.as_ref().unwrap().amount, Some(1240));
+        #[derive(Deserialize, Serialize)]
+        struct Old {
+            agent: Agent,
+            question: String,
+            answer: String,
+            revision: u64,
+            draft: u64,
+            scoped: bool,
+        }
+        let old: Old =
+            serde_json::from_value(serde_json::to_value(&saved.history[0]).unwrap()).unwrap();
+        let read: Exchange = serde_json::from_value(serde_json::to_value(old).unwrap()).unwrap();
+        assert!(read.charge.is_none());
+    } else {
+        assert!(s.brand.chat.proposal.is_none());
+        assert_eq!(s.brand.chat.composer.text, "Suggest coffee captions");
+        if mode != "emotion-comments" {
+            assert_eq!(
+                s.brand.chat.failed_charge.as_ref().map(|c| c.label()),
+                (mode != "emotion-one").then(|| "1,240 credits".to_owned())
+            );
+        }
+        assert!(!s.brand.chat.message.is_empty());
+        s.open_brand_chat();
+        assert_eq!(s.brand.chat.composer.text, "Suggest coffee captions");
+    }
+    success
+}
+
+pub(crate) fn editor_emotion(s: &mut Studio) -> serde_json::Value {
+    let store = s.brand_store();
+    let mut kit = s.brand.kit.clone().unwrap();
+    kit.items.push(Item {
+        id: uid(),
+        name: "Captions".into(),
+        color: "#123456".into(),
+        ..Default::default()
+    });
+    store.publish(&mut kit).unwrap();
+    let before = store.read_chat::<serde_json::Value>(&kit.id).unwrap();
+    s.brand.kit = Some(kit.clone());
+    s.brand.editor = true;
+    s.open_brand_chat();
+    s.brand.chat.composer = TextEdit::new("Check the current selection");
+    s.review_brand_message();
+    let request = s.brand.chat.approval.as_ref().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&request.prompt).unwrap();
+    assert_eq!(body["mode"], "editor");
+    assert_eq!(body["target"]["selectionCount"], s.timeline.selected.len());
+    assert_eq!(body["target"]["playhead"], s.timeline.playhead());
+    let messages = json!([{"role":"system","content":changes::RULES},{"role":"user","content":request.prompt}]);
+    s.send_brand_message();
+    let start = std::time::Instant::now();
+    while s.brand.chat.busy() || !s.chat.emotion.pending.is_empty() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(5));
+        s.poll_brand_chat();
+        s.poll_emotion();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert_eq!(s.brand.chat.history.len(), 1);
+    assert_eq!(
+        s.brand.chat.history[0].charge.as_ref().unwrap().amount,
+        Some(1240)
+    );
+    assert_eq!(
+        store.read_chat::<serde_json::Value>(&kit.id).unwrap(),
+        before
+    );
+    s.brand.editor = false;
+    s.brand.chat = Chat::default();
+    messages
+}
+
+#[cfg(unix)]
+pub(crate) fn joined_charge(s: &Studio) -> Option<u64> {
+    let chat = &s.brand.chat;
+    if chat.history.is_empty() {
+        assert!(chat.message.contains("used all 1 Emotion"));
+        assert!(chat.failed_charge.is_none());
+        None
+    } else {
+        Some(
+            chat.history
+                .last()
+                .unwrap()
+                .charge
+                .as_ref()
+                .unwrap()
+                .amount
+                .unwrap(),
+        )
+    }
 }

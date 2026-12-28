@@ -1,8 +1,10 @@
 //! Private IPC per agent turn, beside that turn's copy of studio.
 //! There is deliberately no approval, raw HTTP, key or file-read operation.
+mod native;
 #[cfg(unix)]
 mod pipes;
 use super::*;
+pub use native::Handle;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(unix)]
@@ -18,6 +20,8 @@ const UNKNOWN: &str =
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Query {
+    #[serde(skip)]
+    draft: Option<std::sync::Weak<emotion_project::Project>>,
     folder: PathBuf,
     args: Vec<String>,
     body: String,
@@ -30,7 +34,7 @@ pub struct Bridge {
     folder: PathBuf,
     pending: mpsc::Receiver<(Query, Reply)>,
     sender: mpsc::SyncSender<(Query, Reply)>,
-    _dir: tempfile::TempDir,
+    _dir: Option<tempfile::TempDir>,
 }
 impl Bridge {
     pub fn open(dir: tempfile::TempDir, folder: PathBuf) -> Self {
@@ -54,7 +58,7 @@ impl Bridge {
             folder,
             pending,
             sender,
-            _dir: dir,
+            _dir: Some(dir),
         }
     }
     fn receive(&self) -> Option<(Query, Reply)> {
@@ -143,6 +147,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         return Err("Plan exceeds 128 KiB".into());
     }
     let q = Query {
+        draft: None,
         folder: folder.canonicalize().map_err(|_| CLOSED)?,
         args: match args {
             [op @ ("generate" | "propose"), _] => vec![op.to_string()],
@@ -190,6 +195,14 @@ impl Studio {
         let Some((q, reply)) = b.receive() else {
             return false;
         };
+        // Stop or a lost reply may have retired a queued request before the UI picked it up.
+        let draft = match q.draft {
+            Some(weak) => match weak.upgrade() {
+                Some(doc) if !self.chat.emotion.stopping => Some(doc),
+                _ => return true,
+            },
+            None => None,
+        };
         let valid = q.folder == b.folder
             && self
                 .projects
@@ -201,7 +214,7 @@ impl Studio {
         let answer = if valid && self.projects.verify_trust_folder() {
             let args: Vec<_> = q.args.iter().map(String::as_str).collect();
             match args.as_slice() {
-                ["tools", rest @ ..] => self.agent_tools(rest, &q.body),
+                ["tools", rest @ ..] => self.agent_tools(rest, &q.body, draft.as_deref()),
                 _ => self.ai_command(&args, &q.body),
             }
             .and_then(|v| serde_json::to_string(&v).map_err(|_| "Result too large".into()))
@@ -336,6 +349,85 @@ fn parse_task(name: &str) -> Answer<Task> {
         .ok()
         .filter(|t| Task::ALL.contains(t))
         .ok_or("Use a versioned task ID from studio ai list".into())
+}
+
+#[cfg(test)]
+pub(crate) fn check_parity(s: &mut Studio) {
+    use crate::local_tools::Op;
+    let doc = s.history.project().clone();
+    let mut table = Op::ALL
+        .iter()
+        .map(|op| {
+            (
+                vec!["tools", "run"],
+                json!({"steps":[{"id":op.id()}],"text":"Hello","frame":45,"clips":["title"]})
+                    .to_string(),
+            )
+        })
+        .collect::<Vec<_>>();
+    for args in [
+        vec!["providers"],
+        vec!["list"],
+        vec!["models"],
+        vec!["list", "--capability", "audio.transcribe.v1"],
+        vec!["voices", "missing"],
+        vec!["describe", "audio.transcribe.v1"],
+        vec!["usage"],
+        vec!["generate"],
+        vec!["propose"],
+        vec!["status", "7"],
+        vec!["results", "7"],
+        vec!["visual"],
+        vec!["observe", "missing"],
+        vec!["image", "1"],
+        vec!["video", "1"],
+        vec!["tools", "place"],
+    ] {
+        table.push((args, "{}".into()));
+    }
+    for (args, body) in table {
+        let mut ask = |native: bool| -> Answer<Value> {
+            let b = s.ai.bridge.as_ref().unwrap();
+            let q = Query {
+                folder: b.folder.clone(),
+                args: args.iter().map(|s| s.to_string()).collect(),
+                body: body.clone(),
+                draft: native.then(|| std::sync::Arc::downgrade(&doc)),
+            };
+            let q = if native {
+                q
+            } else {
+                serde_json::from_slice(&serde_json::to_vec(&q).unwrap()).unwrap()
+            };
+            let (tx, rx) = mpsc::channel();
+            b.sender.try_send((q, tx)).ok().unwrap();
+            assert!(s.poll_bridge());
+            let mut reply: Value = serde_json::from_str(&rx.recv().unwrap()?).unwrap();
+            if let Some(map) = reply.as_object_mut() {
+                map.remove("setup");
+            }
+            Ok(reply)
+        };
+        let cli = ask(false);
+        let native = ask(true);
+        assert_eq!(cli, native, "{args:?} {body}");
+        if let Ok(plan) = native
+            && plan.get("edit").is_some()
+        {
+            let mut copy = (*doc).clone();
+            let applied = crate::agent_tools::apply_draft(&mut copy, &plan);
+            let temp = tempfile::tempdir().unwrap();
+            let lib = emotion_library::Library::open(temp.path()).unwrap();
+            let id = lib.create(&doc).unwrap();
+            let written = crate::agent_tools::apply(
+                &lib.folder(&id),
+                &serde_json::from_value(plan["edit"].clone()).unwrap(),
+                plan["before"].as_str().unwrap(),
+            );
+            assert_eq!(applied.err(), written.err(), "{body}");
+            assert!(lib.load(&id).unwrap() == copy, "{body}");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -491,6 +583,7 @@ mod tests {
             .unwrap();
         use std::io::Write;
         let query = serde_json::to_vec(&Query {
+            draft: None,
             folder,
             args: vec!["list".into()],
             body: String::new(),

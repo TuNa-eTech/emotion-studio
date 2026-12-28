@@ -1,6 +1,6 @@
-//! Runs the coding agents a person has on their computer: Claude Code, Codex and Antigravity.
+//! Project chat runs Emotion natively and Claude Code, Codex and Antigravity locally.
 //!
-//! Each is a command line program that signs in by itself. [`Run::start`] starts one for one
+//! Personal agents are command line programs with their own sign-in. [`Run::start`] starts one for one
 //! turn in a project's folder and turns what it prints into [`Event`]s, which are the same for
 //! all of them. No UI and no knowledge of projects.
 //!
@@ -11,6 +11,8 @@ mod claude;
 mod codex;
 mod find;
 mod run;
+mod usage;
+pub use usage::Usage;
 mod writing;
 
 use std::path::PathBuf;
@@ -19,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use find::{Missing, Model, Ready, Tools};
-pub use run::Run;
+pub use run::{Link, Run};
 pub use writing::Writing;
 
 #[derive(
@@ -31,44 +33,55 @@ pub enum Agent {
     Claude,
     Codex,
     Antigravity,
+    Emotion,
 }
 
 impl Agent {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
+    pub const ALL: [Self; 4] = [Self::Claude, Self::Codex, Self::Antigravity, Self::Emotion];
+    pub const PERSONAL: [Self; 3] = [Self::Claude, Self::Codex, Self::Antigravity];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Claude => "Claude",
             Self::Codex => "Codex",
             Self::Antigravity => "Antigravity",
+            Self::Emotion => "Emotion",
         }
     }
 
-    /// The program's file name.
-    pub fn program(self) -> &'static str {
+    pub fn id(self) -> &'static str {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Antigravity => "agy",
+            Self::Antigravity => "antigravity",
+            Self::Emotion => "emotion",
         }
     }
-
-    /// The command that installs it, from its own documentation.
-    pub fn install(self) -> &'static str {
-        match self {
-            Self::Claude => "curl -fsSL https://claude.ai/install.sh | bash",
-            Self::Codex => "npm install -g @openai/codex",
-            Self::Antigravity => "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-        }
+    pub fn cli(self) -> Option<Cli> {
+        Some(match self {
+            Self::Claude => Cli {
+                program: "claude",
+                install: "curl -fsSL https://claude.ai/install.sh | bash",
+                sign_in: "claude auth login",
+            },
+            Self::Codex => Cli {
+                program: "codex",
+                install: "npm install -g @openai/codex",
+                sign_in: "codex login",
+            },
+            Self::Antigravity => Cli {
+                program: "agy",
+                install: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
+                sign_in: "agy login",
+            },
+            Self::Emotion => return None,
+        })
     }
-
-    pub fn sign_in(self) -> &'static str {
-        match self {
-            Self::Claude => "claude auth login",
-            Self::Codex => "codex login",
-            Self::Antigravity => "agy login",
-        }
-    }
+}
+pub struct Cli {
+    pub program: &'static str,
+    pub install: &'static str,
+    pub sign_in: &'static str,
 }
 
 /// One message for an agent, and where and how it works on it.
@@ -199,6 +212,7 @@ fn start(turn: &Turn) -> Start {
     match turn.agent {
         Agent::Claude => claude::start(turn),
         Agent::Codex => codex::start(turn),
+        Agent::Emotion => unreachable!("CLI only"),
         Agent::Antigravity => antigravity::start(turn),
     }
 }
@@ -266,7 +280,7 @@ mod tests {
         let defaults = rules.split_once("# How to work").unwrap().0;
         assert!(defaults.contains("fframes-video/SKILL.md) by default"));
         assert!(defaults.contains("“Emotion Studio”"));
-        for agent in Agent::ALL {
+        for agent in Agent::PERSONAL {
             for session in [None, Some("s1".into())] {
                 let mut turn = turn(agent);
                 turn.rules = rules.into();
@@ -290,6 +304,7 @@ mod tests {
                         );
                         assert_eq!(launch.input, turn.prompt);
                     }
+                    Agent::Emotion => unreachable!("CLI only"),
                     Agent::Antigravity => assert_eq!(
                         payload()["message"]["content"],
                         format!("<rules>\n{rules}\n</rules>\n\n{}", turn.prompt)
@@ -310,6 +325,7 @@ mod tests {
             match agent {
                 Agent::Claude => assert_eq!(payload()["message"]["content"][0]["text"], prompt),
                 Agent::Codex => assert_eq!(input, prompt),
+                Agent::Emotion => unreachable!("CLI only"),
                 Agent::Antigravity => assert!(
                     payload()["message"]["content"]
                         .as_str()
@@ -464,7 +480,7 @@ mod tests {
 
     #[test]
     fn no_agent_may_skip_its_permission_checks() {
-        for agent in Agent::ALL {
+        for agent in Agent::PERSONAL {
             let args = start(&turn(agent)).args.join(" ");
             for word in ["bypass", "dangerously", "full-access"] {
                 assert!(!args.contains(word), "{agent:?}: {args}");
@@ -483,5 +499,17 @@ mod tests {
         assert!(codex.contains(&r#"developer_instructions="Be \"brief\".""#.into()));
         let antigravity = start(&turn(Agent::Antigravity)).args;
         assert!(antigravity.contains(&"m-high".into()));
+    }
+}
+
+#[test]
+fn stable_agent_choices() {
+    for agent in Agent::ALL {
+        assert_eq!(
+            serde_json::from_value::<Agent>(Value::from(agent.id())).unwrap(),
+            agent
+        );
+        assert_eq!(serde_json::to_value(agent).unwrap(), agent.id());
+        assert_eq!(agent.cli().is_none(), agent == Agent::Emotion);
     }
 }
