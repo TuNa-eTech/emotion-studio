@@ -142,8 +142,18 @@ fn device_and_wallet() {
         );
     }
     if access.plan == "free" {
-        assert!(api.quote(&json!({"request":{"capability":"image.generate.v1","input":{"prompt":"Local test"}}})).unwrap_err().contains("Pro"));
-        assert!(history.is_empty());
+        let quote = api.quote(
+            &json!({"request":{"capability":"image.generate.v1","input":{"prompt":"Local test"}}}),
+        );
+        if access.manual_credits > 0 {
+            assert!(access.can_generate());
+            assert_eq!(access.manual_credits, access.available_credits);
+            quote.expect("granted credits can fund a generation without Pro");
+        } else {
+            assert!(!access.can_generate());
+            assert!(quote.unwrap_err().contains("Pro"));
+            assert!(history.is_empty());
+        }
     }
 }
 

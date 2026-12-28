@@ -336,7 +336,7 @@ fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
         .w_full()
         .center_y()
         .child(heading("Credit balance", k).grow(1.));
-    if a.plan == "pro" || a.top_up_credits > 0 {
+    if (a.plan == "pro" || a.top_up_credits > 0) && a.has_polar_credits != Some(false) {
         head = head.child(
             btn("wallet-portal", "Manage subscription", k, |s, _| {
                 s.wallet_action(Action::Portal)
@@ -353,12 +353,12 @@ fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
     for (name, n) in [
         (period, a.period_credits),
         ("Purchased", a.top_up_credits),
-        ("Other grants", a.manual_credits),
+        ("Granted credits", a.manual_credits),
         ("Held", a.held_credits),
         ("Locked", a.locked_credits),
         ("Expired", a.expired_credits),
     ] {
-        if n == 0 && matches!(name, "Other grants" | "Expired" | "Held" | "Locked") {
+        if n == 0 && matches!(name, "Granted credits" | "Expired" | "Held" | "Locked") {
             continue;
         }
         pane = pane.child(
@@ -370,16 +370,29 @@ fn balance(a: &Access, w: &Wallet, k: &Kit) -> El {
         );
     }
     if let Some(end) = &a.period_end {
+        let end = date(end, true);
+        let message = if a.period_credits > 0 {
+            format!("Unused monthly credits expire on {end} UTC.")
+        } else {
+            format!("Current period ends on {end} UTC.")
+        };
+        pane = pane.child(label(message, k));
+    }
+    if a.manual_credits > 0 {
         pane = pane.child(label(
-            format!("Unused monthly credits expire on {} UTC.", date(end, true)),
+            "Granted credits stay in your account and can be used without Pro.",
             k,
         ));
     }
-    if a.plan == "free" || !a.enabled || a.locked_credits > 0 {
-        let note = if a.plan == "pro" {
+    if !a.enabled || a.locked_credits > 0 {
+        let note = if !a.enabled && a.manual_credits > 0 {
+            "Emotion generation is unavailable. Refresh your account or contact support."
+        } else if a.plan == "pro" {
             "Generation is restricted. Check your subscription or contact support."
+        } else if a.top_up_credits > 0 {
+            "You need Pro to spend purchased top-ups."
         } else {
-            "You need Pro to spend purchased credits. Editing and personal connections remain available."
+            "Editing and personal connections remain available."
         };
         pane = pane.child(label(note, k));
     }

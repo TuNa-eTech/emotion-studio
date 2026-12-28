@@ -2,7 +2,10 @@
 //! Keep the quoted action in view while the ordered references scroll.
 use super::*;
 use crate::{
-    account::{State, cloud::credits},
+    account::{
+        State,
+        cloud::{NEED_CREDITS, credits},
+    },
     ai::{
         inputs::{self, Input, Source},
         jobs::{Phase, Record},
@@ -31,7 +34,7 @@ fn close(s: &mut Studio, tx: &mut Tx) {
 }
 fn remedy(s: &Studio, k: &Kit, id: &str) -> El {
     let label = match &s.account.wallet.access {
-        Some(a) if a.plan == "pro" => "View credits",
+        Some(a) if a.plan == "pro" || a.manual_credits > 0 => "View credits",
         _ => "View plans",
     };
     key(label, id, k, |s, tx| s.open_billing("composer", tx))
@@ -539,10 +542,7 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
     let available = if speech {
         w.speech_enabled()
     } else {
-        w.access
-            .as_ref()
-            .is_some_and(|a| a.plan != "free" && a.enabled)
-            && !ops.is_empty()
+        w.access.as_ref().is_some_and(|a| a.can_generate()) && !ops.is_empty()
     };
     if repair && available {
         if f.submitted.is_none() {
@@ -648,8 +648,12 @@ pub(super) fn view(s: &Studio, k: &Kit) -> Option<El> {
             "Sign in to generate with Emotion credits. Personal connections stay free."
         } else if w.busy() {
             "Loading your plan and options…"
-        } else if w.access.as_ref().is_some_and(|a| a.plan == "free") {
-            "Pro is required to use Emotion generation."
+        } else if w
+            .access
+            .as_ref()
+            .is_some_and(|a| a.plan == "free" && a.manual_credits == 0)
+        {
+            NEED_CREDITS
         } else {
             w.error
                 .as_deref()

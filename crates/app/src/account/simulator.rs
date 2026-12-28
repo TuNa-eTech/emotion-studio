@@ -225,6 +225,15 @@ fn answer(
             if mode == "emotion-spent" {
                 access["plan"] = "trial".into();
             }
+            if mode == "manual" {
+                access["plan"] = "free".into();
+                access["periodCredits"] = 0.into();
+                access["periodEnd"] = Value::Null;
+                access["topUpCredits"] = 0.into();
+                access["manualCredits"] = balance.into();
+                access["hasPolarCredits"] = false.into();
+                access["enabled"] = (balance > 0).into();
+            }
             if mode == "free" {
                 access["plan"] = "free".into();
                 access["enabled"] = false.into();
@@ -254,7 +263,7 @@ fn answer(
                 item("image.generate.v1", false),
                 item("image.edit.v1", false),
             ];
-            if mode == "speech" {
+            if matches!(mode, "speech" | "manual") {
                 items.push(json!({"capability":"speech.generate.v1","quality":"Standard","isDefault":true,
                     "aspectRatios":[],"resolutions":[],"durationsMs":[],"maxReferences":0,"roles":[],"maxCount":1,"allowAudio":false}));
             }
@@ -263,7 +272,7 @@ fn answer(
         ("GET", "/billing/offers") => json(
             200,
             json!({
-                "enabled": matches!(mode, "billing_free" | "billing_pro"),
+                "enabled": matches!(mode, "billing_free" | "billing_pro" | "manual"),
                 "currency": "usd", "proPriceCents": 999, "proCredits": 2800000,
                 "minTopUpUsd": 5, "maxTopUpUsd": 100, "creditsPerUsd": 200000
             }),
@@ -279,7 +288,7 @@ fn answer(
         ),
         ("GET", "/credits/entries?limit=20") => {
             let mut entries = vec![
-                json!({"id":IMAGE,"kind":"grant","source":"pro","amount":if mode=="short"{200000}else{320000},"createdAt":"2026-12-26T00:00:00Z","extra":1}),
+                json!({"id":IMAGE,"kind":"grant","source":if mode=="manual"{"manual"}else{"pro"},"amount":if mode=="short"{200000}else{320000},"createdAt":"2026-12-26T00:00:00Z","extra":1}),
             ];
             if held {
                 entries.insert(0,json!({"id":CHECKOUT,"jobId":IMAGE,"kind":"hold","amount":-320000,"createdAt":"2026-12-26T00:00:01Z"}));
@@ -353,7 +362,7 @@ fn answer(
             }
             let mut quote = fx["quote"].clone();
             if data["request"]["capability"] == "speech.generate.v1" {
-                if mode != "speech" || data.get("plannedAssets").is_some() {
+                if !matches!(mode, "speech" | "manual") || data.get("plannedAssets").is_some() {
                     return json(422, json!({"error":{"code":"unsupported_options"}}));
                 }
                 quote["quality"] = "Standard".into();
@@ -450,7 +459,7 @@ fn answer(
             job["resultUrl"] = url.clone().into();
             job["status"] = "succeeded".into();
             job["chargedCredits"] = 320000.into();
-            if mode == "speech" {
+            if seen.capability == "speech.generate.v1" {
                 job["outputs"] = json!([{"index":0,"kind":"audio","mimeType":"audio/wav","resultUrl":format!("{url}?index=0")}]);
                 return json(200, job);
             }
@@ -471,7 +480,7 @@ fn answer(
             if matches!(mode, "video" | "long") {
                 return Some((200, "video/mp4", seen.video.clone()));
             }
-            if mode == "speech" {
+            if seen.capability == "speech.generate.v1" {
                 return Some((200, "audio/wav", silence()));
             }
             let mut bytes = png();
@@ -571,6 +580,7 @@ pub(super) fn preview() -> Option<super::Account> {
         "absent" => "absent",
         "asset_expired" => "asset_expired",
         "speech" => "speech",
+        "manual" => "manual",
         "trial" => "trial",
         "pro" => "pro",
         "billing_free" => "billing_free",
@@ -1332,6 +1342,25 @@ mod tests {
                 .authorize(&request, &row, &ctx.project, &imported)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn manual_credits_enable_free_speech_only_with_service_access() {
+        let server = Mock::start("manual");
+        let mut w = fixture_account(&server).wallet;
+        let a = w.access.as_ref().unwrap();
+        assert_eq!(a.plan, "free");
+        assert_eq!(a.manual_credits, 320000);
+        assert_eq!(a.available_credits, a.manual_credits);
+        assert_eq!(a.has_polar_credits, Some(false));
+        assert!(w.speech_enabled());
+        w.access.as_mut().unwrap().enabled = false;
+        assert!(!w.speech_enabled());
+        let a = w.access.as_mut().unwrap();
+        a.enabled = true;
+        a.manual_credits = 0;
+        a.available_credits = 0;
+        assert!(!w.speech_enabled());
     }
 
     #[test]
