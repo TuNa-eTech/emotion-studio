@@ -1,5 +1,6 @@
 //! The shared Tools / Chat driver. IPC only starts work or reads a snapshot.
 //! Jobs outlive any one bridge. A delivery channel belongs to its original project.
+mod images;
 use super::{
     inputs::{self, Bundle, Input},
     jobs::{self, Context, Estimate, Phase, Record},
@@ -92,6 +93,7 @@ pub struct Managed {
     pub focus: Option<String>,
     rx: Option<mpsc::Receiver<Event>>,
     active: Option<String>,
+    remaining: Option<images::Remaining>,
     next: HashMap<String, f64>,
     available: Option<Assets>,
     pub reviewing: Option<usize>,
@@ -137,6 +139,11 @@ impl Managed {
     }
     pub fn row(&self, key: &str) -> Option<&Record> {
         self.rows.iter().find(|r| r.key == key)
+    }
+    pub fn tracking(&self, key: &str) -> bool {
+        self.active.as_deref() == Some(key)
+            || self.next.contains_key(key)
+            || self.available.as_ref().is_some_and(|(k, _)| k == key)
     }
     pub fn selected(&self) -> Option<&Record> {
         self.focus.as_ref().and_then(|key| self.row(key))
@@ -563,7 +570,71 @@ impl Studio {
         true
     }
 
+    /// Older replies sometimes told the person to approve a job already sent.
+    /// A bare acknowledgment only refreshes that job. Never treat it as a
+    /// fresh paid message or as approval of a different pending tool.
+    pub(crate) fn acknowledge_generation(&mut self, words: &str) -> bool {
+        let approval = |text: &str| {
+            matches!(
+                crate::chat_picker::normalized(text.trim_end_matches(['.', '!'])).as_str(),
+                "toi duyet" | "duyet" | "i approve" | "approve"
+            )
+        };
+        let chat = self.chat.chats.now();
+        if self.chat.is_working()
+            || !self.chat.queue.is_empty()
+            || !self.chat.attachments.is_empty()
+            || !chat.waiting.is_empty()
+            || !chat.pending.is_empty()
+            || self.chat.local.review.is_some()
+            || !approval(words)
+        {
+            return false;
+        }
+        let Some(message) = chat.items.iter().rev().find_map(|item| match item {
+            // Conversations saved by older versions may already contain
+            // replies to the incorrect instruction. Stop at any other turn.
+            Item::You(m)
+                if matches!(m.0.as_slice(), [r] if r.generation.is_none()
+                && r.attachments.is_empty() && approval(&r.words)) =>
+            {
+                None
+            }
+            Item::You(m) => Some(m),
+            _ => None,
+        }) else {
+            return false;
+        };
+        let [request] = message.0.as_slice() else {
+            return false;
+        };
+        let Some(row) = request
+            .generation
+            .as_deref()
+            .and_then(|key| self.ai.managed.latest(key))
+        else {
+            return false;
+        };
+        if !row.chat
+            || row.missing
+            || !matches!(
+                row.phase,
+                Phase::Review | Phase::Running | Phase::Queued | Phase::Submitted
+            )
+        {
+            return false;
+        }
+        let key = row.key.clone();
+        self.ai.managed.check_now(key);
+        self.clear_composer();
+        self.chat.local.notice =
+            Some("No approval needed. Studio is checking the original request.".into());
+        self.save_chats();
+        true
+    }
+
     fn owns_request(&self, key: &str) -> bool {
+        let key = self.ai.managed.row(key).map_or(key, Record::chat_key);
         self.chat.working.as_ref().is_some_and(|w| {
             matches!(self.chat.chats.now().items.get(w.asked),
             Some(Item::You(message)) if message.0.iter().any(|r|r.generation.as_deref()==Some(key)))
@@ -685,6 +756,12 @@ impl Studio {
                 Ok(Event::Done(r, files)) => {
                     m.rx = None;
                     m.active = None;
+                    if matches!(r.phase, Phase::Review | Phase::Failed)
+                        || r.error.is_some()
+                        || r.missing
+                    {
+                        m.stop_after(&r.key);
+                    }
                     if !files.is_empty() {
                         m.available = Some((r.key.clone(), files));
                     }
@@ -694,16 +771,22 @@ impl Studio {
                             r.key.clone(),
                             now + if r.phase == Phase::Review { 30. } else { 2. },
                         );
-                    } else if matches!(r.phase, Phase::Submitted | Phase::Queued | Phase::Running)
-                        && !r.missing
+                    } else if matches!(
+                        r.phase,
+                        Phase::Submitted | Phase::Queued | Phase::Running | Phase::Review
+                    ) && !r.missing
                         && r.error.as_deref() != Some(SIGN_IN)
                     {
                         // Only read status after an ambiguous send or temporary outage.
                         let misses = m.misses.entry(r.key.clone()).or_default();
                         if *misses < 4 {
                             *misses += 1;
-                            m.next
-                                .insert(r.key.clone(), now + 2f64.powi(i32::from(*misses)));
+                            let delay = if r.phase == Phase::Review {
+                                30.
+                            } else {
+                                2f64.powi(i32::from(*misses))
+                            };
+                            m.next.insert(r.key.clone(), now + delay);
                         }
                     }
                     if matches!(r.phase, Phase::Failed | Phase::Ready | Phase::Queued) {
@@ -740,14 +823,19 @@ impl Studio {
                 let mut r = self.ai.managed.row(&key).unwrap().clone();
                 r.phase = Phase::Imported;
                 r.save(&ctx)?;
-                self.ai.managed.remember(r);
+                self.ai.managed.remember(r.clone());
+                self.next_image(&r)?;
+                if self.ai.managed.busy() {
+                    wake(now + 0.1);
+                }
                 Ok(())
             });
             self.ai.managed.next.remove(&key);
-            if let Err(e) = result
-                && let Some(r) = self.ai.managed.rows.iter_mut().find(|r| r.key == key)
-            {
-                r.error = Some(e);
+            if let Err(e) = result {
+                self.ai.managed.stop_after(&key);
+                if let Some(r) = self.ai.managed.rows.iter_mut().find(|r| r.key == key) {
+                    r.error = Some(e);
+                }
             }
             changed = true;
         }
@@ -777,28 +865,23 @@ impl Studio {
             return Err("No active message.".into());
         };
         if args == ["visual"] {
-            let refs=message.0.iter().enumerate().map(|(i,r)|json!({"request":i+1,
+            let refs=message.0.iter().enumerate().map(|(i,r)|json!({"request":i+1, "requestedImageCount": images::quantity(&r.words),
                 "references":inputs::available(self.history.project(),&r.attachments).iter().enumerate().map(|(n,v)|json!({
                     "reference":n+1,"name":v.name,"video":v.video,"preview":v.preview,"sound":v.sound,"role":v.role
                 })).collect::<Vec<_>>()})).collect::<Vec<_>>();
             return Ok(
                 json!({"items":self.account.wallet.catalog.items.iter().filter(|v|v.op().is_some_and(|op|op!=Operation::Speech)).collect::<Vec<_>>(),
-                "requests":refs,"run":"studio ai image REQUEST JSON or studio ai video REQUEST JSON. One creation per request. Use default quality unless requested.",
+                "requests":refs,"run":"studio ai image REQUEST JSON or studio ai video REQUEST JSON. Call once per request with the full requested image count in count. Studio handles per-job limits. Use default quality unless requested.",
                 "example":{"capability":"video.generate.v1","prompt":"Move closer","references":[{"reference":1,"role":"first"}],"durationMs":5000},
                 "optional":["quality","aspectRatio","resolution","durationMs","count","references"],
-                "observe":"studio ai observe OPERATION. Poll until Imported, Failed or Review. Never repeat a submission. Only edit when asked."}),
+                "observe":"studio ai observe OPERATION. Poll until Imported, Partial, Failed or ServiceCheck. Studio tracks ServiceCheck automatically. Never repeat a submission or request approval."}),
             );
         }
         if let ["observe", key] = args {
             if !self.owns_request(key) {
                 return Err("This operation belongs to another turn.".into());
             }
-            return self
-                .ai
-                .managed
-                .row(key)
-                .map(Record::report)
-                .ok_or_else(|| SIGN_IN.into());
+            return self.ai.managed.report(key);
         }
         let [tool, n] = args else {
             return Err("Use studio ai visual.".into());
@@ -833,17 +916,33 @@ impl Studio {
                         .into(),
                 );
             }
-            return Ok(old.report());
+            return self.ai.managed.report(key);
         }
         // Match replays against the original CLI input before resolving
         // today's catalog defaults for a new operation.
+        if self.chat.emotion.stopping {
+            return Err("This turn has stopped. Nothing submitted.".into());
+        }
         let mut intent = intent;
-        self.account.wallet.catalog.default_duration(&mut intent);
+        let mut record = record;
+        let catalog = &self.account.wallet.catalog;
+        catalog.default_duration(&mut intent);
+        if matches!(intent.capability, Operation::Image | Operation::EditImage)
+            && let Some(item) = catalog.selected(&intent)
+            && let Some(total) =
+                images::split_count(&request.words, intent.count.unwrap_or(1), item.max_count)?
+        {
+            record.batch = Some(jobs::ImageBatch {
+                root: record.key.clone(),
+                number: 1,
+                total,
+            });
+            intent.count = Some(1);
+        }
         let refusal = self.ready(&intent, &inputs).err();
-        if self.ai.managed.busy() {
+        if self.ai.managed.busy() || self.ai.managed.remaining.is_some() {
             return Err("Wait for the current operation to finish.".into());
         }
-        let mut record = record;
         if let Some(why) = refusal {
             record.phase = Phase::Failed;
             record.error = Some(why);
@@ -870,7 +969,7 @@ impl Studio {
         }
         self.ai
             .managed
-            .run(ctx, record, Work::Create(Box::new((intent, inputs, None))));
+            .start_chat_generation(ctx, record, intent, inputs);
         Ok(result)
     }
 }

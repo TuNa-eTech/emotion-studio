@@ -107,6 +107,15 @@ pub struct PlacementGrant {
     pub after: String,
 }
 
+/// A Chat operation may span several separately billed single-image jobs.
+/// This link is for display and lookup only. It never authorizes new work.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ImageBatch {
+    pub root: String,
+    pub number: u32,
+    pub total: u32,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Record {
     pub key: String,
@@ -116,6 +125,8 @@ pub struct Record {
     pub project: String,
     pub created: u128,
     pub chat: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<ImageBatch>,
     pub fingerprint: String,
     pub op: Operation,
     pub phase: Phase,
@@ -160,6 +171,7 @@ impl Record {
             fingerprint,
             op: intent.capability,
             chat,
+            batch: None,
             phase: Phase::Preparing,
             missing: false,
             reattach: false,
@@ -189,10 +201,34 @@ impl Record {
     pub fn save(&self, ctx: &Context) -> Answer<()> {
         atomic(&self.path(ctx)?, self)
     }
+    pub fn chat_key(&self) -> &str {
+        self.batch.as_ref().map_or(&self.key, |b| &b.root)
+    }
     pub fn report(&self) -> Value {
-        json!({"operation":self.key,"state":format!("{:?}",self.phase),"detail":self.message(),
+        // Keep the journal's Review variant compatible with existing installs.
+        // Only editor tools can return awaiting_review for a user decision.
+        let (state, next) = match self.phase {
+            Phase::Review => (
+                "ServiceCheck".into(),
+                "The service is checking an uncertain result. Studio tracks it automatically. Stop waiting. Never resubmit or ask the user to approve.",
+            ),
+            Phase::Imported => (
+                "Imported".into(),
+                "Saved in project Media. For a video edit, arrange these assets as clips. Use studio tools place for a specific requested placement. Never resubmit.",
+            ),
+            Phase::Failed => ("Failed".into(), "Report the failure. Never resubmit."),
+            phase if self.missing || self.error.is_some() && phase != Phase::Submitted => (
+                format!("{phase:?}"),
+                "Report the issue. Only the user can recover the original request. Never resubmit.",
+            ),
+            phase => (
+                format!("{phase:?}"),
+                "Wait for this operation. Studio saves results to Media automatically. Never resubmit or ask for approval.",
+            ),
+        };
+        json!({"operation":self.key,"state":state,"detail":self.message(),"approvalRequired":false,
             "outputs":if self.phase==Phase::Imported{serde_json::to_value(&self.outputs).unwrap_or_default()}else{json!([])},
-            "next":"Use studio tools place only for explicit timeline instructions. Never resubmit on timeout."})
+            "next":next})
     }
     pub fn message(&self) -> String {
         if self.reattach && self.missing && self.error.is_none() {
@@ -202,7 +238,26 @@ impl Record {
             return "No job found. Check again or send the original request once.".into();
         }
         if let Some(e) = &self.error {
+            if self.chat && e == CHANGE {
+                return "Generation stopped because the terms changed.".into();
+            }
+            if self.chat && e.starts_with("Needs ") && e.contains(" credits.") {
+                return "Not enough credits to generate. Check Plans & credits.".into();
+            }
             return e.clone();
+        }
+        if self.chat {
+            return match self.phase {
+                Phase::Preparing => "Preparing…",
+                Phase::Submitted => WAIT,
+                Phase::Queued => "Queued…",
+                Phase::Running => "Generating…",
+                Phase::Review => "Checking with the service. No action needed.",
+                Phase::Ready => "Saving to Media…",
+                Phase::Imported => "Saved to Media",
+                Phase::Failed => "Generation failed",
+            }
+            .into();
         }
         match self.phase {
             Phase::Preparing => "Checking options and credits…".into(),
@@ -354,7 +409,14 @@ impl Record {
             Arc::new(ctx.materials(inputs)?)
         };
         let estimate = estimate(&ctx.api, intent, materials, Some(&self.key))?;
-        if preview.is_some_and(|e| !e.quote.same_terms(&estimate.quote)) {
+        if preview.is_some_and(|e| !e.quote.same_terms(&estimate.quote))
+            || !repair
+                && self.batch.as_ref().is_some_and(|b| b.number > 1)
+                && !self
+                    .terms
+                    .as_ref()
+                    .is_some_and(|q| q.same_terms(&estimate.quote))
+        {
             return Err(CHANGE.into());
         }
         if !repair {
@@ -401,7 +463,15 @@ impl Record {
         copy.save(&submit["request"].to_string())
             .map_err(|_| STORAGE)?;
         if repair {
-            let fingerprint = Self::fingerprint(intent, inputs)?;
+            // The first key represents the whole Chat request on replay. Its
+            // encrypted submission contains only the first single-image job.
+            let mut original = intent.clone();
+            if let Some(b) = &self.batch
+                && b.root == self.key
+            {
+                original.count = Some(b.total);
+            }
+            let fingerprint = Self::fingerprint(&original, inputs)?;
             // A manually replaced material cannot inherit a Chat placement grant.
             if self.fingerprint != fingerprint {
                 self.chat = false;
@@ -556,9 +626,10 @@ impl Record {
                 (Operation::Image | Operation::EditImage, "image", "image/jpeg") => "jpg",
                 _ => return Err(BAD.into()),
             };
+            let number = self.batch.as_ref().map_or(i + 1, |b| b.number as usize);
             let path = dir
                 .path()
-                .join(format!("Emotion {} {}.{}", o.kind, i + 1, ext));
+                .join(format!("Emotion {} {number}.{ext}", o.kind));
             ctx.api.download(&job.id, o, &path)?;
             verify(&path, ext)?;
             if !ctx.valid() || ctx.files.assets.is_symlink() {

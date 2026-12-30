@@ -22,6 +22,15 @@ use() {
 }
 echo '{"type":"system","subtype":"init","session_id":"simulated"}'
 case "$request" in
+    *"Check the opening"*)
+        # Two parallel helper requests. No command executes.
+        echo '{"type":"control_request","request_id":"check-permission","parent_tool_use_id":"helper-1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"drafts/opening/notes.txt","content":"Opening scene"}}}'
+        echo '{"type":"control_request","request_id":"pick-color","parent_tool_use_id":"helper-2","request":{"subtype":"can_use_tool","tool_name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","options":[{"label":"Blue"},{"label":"Green"}]}]}}}'
+        IFS= read -r permission
+        IFS= read -r choice
+        printf '%s\n%s\n' "$permission" "$choice" > "$HOME/decisions"
+        echo '{"type":"result","is_error":false}'
+        exit ;;
     *"Make a sound"*)
         # Nothing is generated. The app only sees that the command was used.
         use s1 "studio ai generate []"

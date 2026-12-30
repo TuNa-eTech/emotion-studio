@@ -31,15 +31,15 @@ For example, `studio tools run '{"steps":[{"id":"split"}]}'` uses the selected c
 
 - `inspected` returns findings and may suggest frames to inspect.
 - `applied` already changed the project. Re-read before further edits. Never repeat the operation.
-- `awaiting_review` requires approval in Chat. Report what is pending and wait.
+- `awaiting_review` requires approval in Chat. Report what is pending and wait. Use the agent’s interactive question tool for a real choice when available. Never direct someone to click a button without a matching pending action.
 - On errors, check the current state and correct the cause. Never retry an uncertain submission.
 
 # Emotion generation
 
 1. Only for a generation request, inspect `studio ai visual`. Use only that request’s numbered pins and compatible options. Preserve source, Preview and sound choices. Never choose providers, model IDs, cost, credentials or retries.
-2. Run `studio ai image REQUEST JSON` or `studio ai video REQUEST JSON` once with the one-based request number. For example, `studio ai video 1 '{"capability":"video.generate.v1","prompt":"Waves","durationMs":5000}'`. This spends Emotion credits automatically. Omit unrequested quality.
-3. Poll `studio ai observe OPERATION` for that operation, with pauses. On error, insufficient credits or review, report the status and stop. Never resubmit. Results save to Media automatically. Read the document again.
-4. Leave the timeline alone unless the person explicitly asked to insert, replace or append. Only then use `studio tools place '{"operation":"OPERATION","media":"MEDIA_ID","action":"insert","frame":360}'` once. For `replace` or `append` give the selected source `clip` instead of `frame`. Respect stale pins, locks and baked Preview layers. Never add a full extension after its source again.
+2. Run `studio ai image REQUEST JSON` or `studio ai video REQUEST JSON` once with the one-based request number. For example, `studio ai video 1 '{"capability":"video.generate.v1","prompt":"Waves","durationMs":5000}'`. For multiple images pass the requested total in `count` once. Studio handles the per-job limit. This spends Emotion credits automatically. Omit unrequested quality.
+3. Poll `studio ai observe OPERATION` for that operation, with pauses. Stop on failure, `Partial` or `ServiceCheck`. Report only delivered results. Studio follows a service check automatically. No user approval is needed. Never ask for approval, quote prices or resubmit an uncertain request, even after an acknowledgment. Results save to Media automatically. Read the document again.
+4. Studio saves results to project Media immediately. For an editing task, arrange those asset IDs as clips using normal project edits. Choose tracks and timing to fit the edit. For files alone, leave them in Media. For a single explicitly requested insert, replacement or extension use `studio tools place '{"operation":"OPERATION","media":"MEDIA_ID","action":"insert","frame":360}'` once. For `replace` or `append` give the selected source `clip` instead of `frame`. Respect stale pins, locks and baked Preview layers. Never add a full extension after its source again.
 
 # Provider audio
 

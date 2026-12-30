@@ -73,6 +73,9 @@ impl Studio {
             self.clear_composer();
             return self.answer(words);
         }
+        if self.acknowledge_generation(&words) {
+            return;
+        }
         let mut request = self.request(words);
         if !self.capture_dna(&mut request) {
             return;
@@ -134,6 +137,7 @@ impl Studio {
             {
                 return self.allow_agent_turn();
             }
+            self.show_chat_decision();
         }
         self.save_chats();
     }
@@ -387,6 +391,9 @@ impl Studio {
     pub fn stop_agent(&mut self) {
         if let Some(working) = &self.chat.working {
             self.chat.emotion.stopping = true;
+            self.ai
+                .managed
+                .cancel_batch(self.chat.chats.now().items.get(working.asked));
             if working.watcher.finished() {
                 self.end_turn(Err(Failure::Stopped));
             } else {
@@ -473,10 +480,24 @@ impl Studio {
         asking.is_some_and(|a| matches!(a.ask.about, About::Questions(_)))
     }
 
+    fn next_decision(&mut self) {
+        if self.chat.asking.is_none()
+            && let Some(ask) = self.chat.queued_asks.pop_front()
+        {
+            self.show_chat_decision();
+            self.chat.asking = Some(Asking {
+                ask,
+                answers: Vec::new(),
+                ticked: Default::default(),
+            });
+        }
+    }
+
     pub fn allow(&mut self, yes: bool) {
         if let (Some(asking), Some(working)) = (self.chat.asking.take(), &self.chat.working) {
             let reply = if yes { Reply::Allow } else { Reply::Refuse };
             working.run.answer(&asking.ask, &reply);
+            self.next_decision();
             self.wait_for_agent();
         }
     }
@@ -510,6 +531,7 @@ impl Studio {
             let reply = Reply::Answers(asking.answers.clone());
             working.run.answer(&asking.ask, &reply);
         }
+        self.next_decision();
         self.wait_for_agent();
     }
 
@@ -703,6 +725,14 @@ impl Studio {
         }
     }
 
+    pub(crate) fn show_chat_decision(&mut self) {
+        // On compact layouts only the most recently opened side panel fits.
+        if !self.panels.chat_open || !self.panels.prefers_chat {
+            self.set_open(Panel::Chat, true);
+        }
+        self.pages.news = self.pages.now != Page::Editor;
+    }
+
     fn hear(&mut self, event: Event) {
         let Some(agent) = self.chat.working.as_ref().map(|w| w.agent) else {
             return;
@@ -720,11 +750,12 @@ impl Studio {
                 session.of = of.or(session.of);
             }
             Event::Asks(ask) => {
-                self.chat.asking = Some(Asking {
-                    ask,
-                    answers: Vec::new(),
-                    ticked: Default::default(),
-                });
+                if self.chat.asking.as_ref().is_none_or(|a| a.ask != ask)
+                    && !self.chat.queued_asks.contains(&ask)
+                {
+                    self.chat.queued_asks.push_back(ask);
+                    self.next_decision();
+                }
             }
             Event::Ended(how) => self.end_turn(how),
         }
@@ -735,6 +766,7 @@ impl Studio {
             return;
         };
         self.chat.asking = None;
+        self.chat.queued_asks.clear();
         let last = working.watcher.finish();
         if working.agent == Agent::Emotion {
             self.settle_placements();
@@ -865,6 +897,9 @@ impl Studio {
         }
         let chat = self.chat.chats.now_mut();
         let went_well = how.is_ok() && wrong.is_none();
+        if !went_well {
+            self.ai.managed.cancel_batch(chat.items.get(asked));
+        }
         if let Some(wrong) = wrong {
             chat.items.push(Item::Note(Note::Broken(wrong)));
         }

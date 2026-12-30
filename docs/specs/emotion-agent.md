@@ -24,8 +24,11 @@ CHAT-05 and AI-07.
 
 Pro, Trial and accounts with granted credits can use Emotion. Trial shares
 one monthly message quota across project, DNA and Brand chat. After that
-quota is used, messages can still draw on granted credits. The model picker shows the public name, supported
-efforts and maximum credits for one message. Sign-in, upgrade, exhausted quota
+quota is used, messages can still draw on granted credits. The project model picker shows the public name and supported
+efforts. The first send explains data sharing and credit use. **Trust and send**
+sends the message and remembers send approval for all agents in this project
+on this device. Revoking trust restores approval for queued messages.
+CLI permission checks still apply. Sign-in, upgrade, exhausted quota
 and temporary unavailability have separate explanations.
 
 One message opens one turn with a stable request key. The service reserves the
@@ -33,8 +36,8 @@ lesser of the model ceiling and the available balance, plus one Trial message
 where applicable. Below a fifth of the ceiling it refuses and reports the
 shortfall. Each model call must fit the remaining hold even at maximum output.
 The service totals actual input, cached input and output usage, rounds up once
-and settles once within the hold. Studio shows the charge, including zero,
-and marks estimates when exact counts are missing. A failed writing answer still shows its charge beside the error while the draft stays editable. A refused opening has no charge. An unbilled turn restores
+and settles once within the hold. In project Chat, hover over the duration to see
+the settled charge, including zero. Estimates are marked when counts are missing. A failed writing answer still shows its charge beside the error while the draft stays editable. A refused opening has no charge. An unbilled turn restores
 the Trial message. Separate media jobs retain their approval and billing rules.
 
 ## What runs on the computer

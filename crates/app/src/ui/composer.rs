@@ -23,7 +23,6 @@ const UNSENT: f32 = 180.0;
 const FIELD_HEIGHT: f32 = 90.0;
 
 pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
-    let asking = s.chat.asking.as_ref().map(|asking| question(asking, k));
     let queue = s.chat.queue.iter().enumerate().map(|(index, message)| {
         let about = message
             .dna()
@@ -41,7 +40,7 @@ pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let queued = (!s.chat.queue.is_empty()).then(|| small("Up next", k).px(4.0));
     let waiting = waiting(s, k);
     let show_tools = !s.questions_left() && !s.chat.chats.now().steps.is_empty();
-    // In a low window these scroll, because the question and the field have to stay in view.
+    // Keep the field in view even with several queued messages.
     let unsent = (queued.is_some() || waiting.is_some()).then(|| {
         col()
             .key("unsent")
@@ -64,7 +63,6 @@ pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
         .pt(if show_tools { 8. } else { 0. })
         .pb(12.0)
         .gap(8.0)
-        .children(asking)
         .children(unsent.filter(|_| !picking))
         .children(show_tools.then(|| super::chat_tools::belt(s, width, picking, k)))
         .children((!picking && s.speech_choice()).then(|| {
@@ -183,7 +181,8 @@ fn field(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
     let answers = s.questions_left();
     let steps = &chat.chats.now().steps;
     let tools = !answers && !steps.is_empty();
-    let compact_input = picking || (narrow && steps.len() > 1 && chat.local.expanded_tools);
+    let compact_input =
+        answers || picking || (narrow && steps.len() > 1 && chat.local.expanded_tools);
     let placeholder = match (answers, chat.is_working()) {
         (true, _) => "Or type your answer",
         (false, true) => "Queue a message for later",
@@ -591,21 +590,6 @@ fn models(s: &mut Studio, tx: &mut Tx) {
                 (None, "") => "Default model".into(),
                 (None, name) => format!("Default ({name})"),
             };
-            let title = if choice.agent == Agent::Emotion
-                && let Some(entry) = s
-                    .chat
-                    .emotion
-                    .models
-                    .as_ref()
-                    .and_then(|l| l.models.get(index))
-            {
-                format!(
-                    "{title} · Up to {} credits per message",
-                    crate::account::cloud::credits(entry.ceiling_credits)
-                )
-            } else {
-                title
-            };
             let item = PopupItem::new(format!("model-{index}"), title);
             menu = menu.item(item.checked(now == Some(model)));
         }
@@ -718,13 +702,36 @@ fn memory(s: &Studio, narrow: bool, k: &Kit) -> Option<El> {
 
 // What the agent asks
 
+pub(super) fn prompt(s: &Studio, asking: &Asking, width: f32, k: &Kit) -> El {
+    col()
+        .key("compose")
+        .w_full()
+        .min_h(0.)
+        .shrink()
+        .gap(8.)
+        .px(12.)
+        .pb(12.)
+        .child(question(asking, k))
+        .children(s.questions_left().then(|| field(s, width, false, k)))
+}
+
 fn question(asking: &Asking, k: &Kit) -> El {
+    let body = col()
+        .key(format!("question-body-{}", asking.answers.len()))
+        .w_full()
+        .min_h(0.)
+        .shrink()
+        .gap(6.)
+        .scroll(ScrollSpec::default());
     let card = boxed(k)
         .key("asking")
         .role("group")
         .label("Your turn")
-        .px(14.0)
-        .py(12.0)
+        .min_h(0.)
+        .max_h(320.)
+        .shrink()
+        .px(10.)
+        .py(8.)
         .gap(8.0)
         .border(1.0, k.c.icon_accent)
         .child(text("Your turn").font(k.ty.small).color(k.c.text_accent));
@@ -738,30 +745,38 @@ fn question(asking: &Asking, k: &Kit) -> El {
                     .build(k)
                     .key(key)
             };
-            card.child(
-                text("The agent asks to do this:")
-                    .wrap()
-                    .font(k.ty.ui)
-                    .color(k.c.text_base),
-            )
-            .child(
-                text(says(step))
-                    .wrap()
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .font(k.ty.ui_medium)
-                    .color(k.c.text_base),
-            )
-            // Nobody should allow what they cannot see.
-            .children(raw(step).map(|raw| {
-                text(raw.to_owned())
-                    .wrap()
-                    .wrap_anywhere()
-                    .selectable(true)
-                    .font(mono(k))
-                    .color(k.c.text_muted)
-            }))
-            .child(
+            // Two projects can have the same file name. Permission prompts
+            // must show the full path even when progress labels shorten it.
+            let target = match step.kind {
+                emotion_agent::StepKind::Read | emotion_agent::StepKind::Edit => {
+                    Some(step.what.as_str())
+                }
+                _ => raw(step),
+            };
+            let details = body
+                .child(
+                    text("The agent asks to do this")
+                        .wrap()
+                        .font(k.ty.ui)
+                        .color(k.c.text_base),
+                )
+                .child(
+                    text(says(step))
+                        .wrap()
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .font(k.ty.ui_medium)
+                        .color(k.c.text_base),
+                )
+                .children(target.map(|raw| {
+                    text(raw.to_owned())
+                        .wrap()
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .font(mono(k))
+                        .color(k.c.text_muted)
+                }));
+            card.child(details).child(
                 row()
                     .gap(8.0)
                     .child(button(
@@ -774,13 +789,13 @@ fn question(asking: &Asking, k: &Kit) -> El {
             )
         }
         About::Questions(questions) => match questions.get(asking.answers.len()) {
-            Some(question) => options(card, asking, question, questions.len(), k),
+            Some(question) => options(card, body, asking, question, questions.len(), k),
             None => card,
         },
     }
 }
 
-fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit) -> El {
+fn options(card: El, body: El, asking: &Asking, question: &Question, count: usize, k: &Kit) -> El {
     let number = asking.answers.len() + 1;
     let several = question.several;
     let options = question.options.iter().map(|(name, meaning)| {
@@ -830,12 +845,15 @@ fn options(card: El, asking: &Asking, question: &Question, count: usize, k: &Kit
             .key("done")
     });
     card.child(
-        text(question.question.clone())
-            .wrap()
-            .font(k.ty.ui)
-            .color(k.c.text_base),
+        body.child(
+            text(question.question.clone())
+                .wrap()
+                .wrap_anywhere()
+                .font(k.ty.ui)
+                .color(k.c.text_base),
+        )
+        .children((count > 1).then(|| small(format!("Question {number} of {count}"), k)))
+        .children(options),
     )
-    .children((count > 1).then(|| small(format!("Question {number} of {count}"), k)))
-    .children(options)
     .children(done)
 }

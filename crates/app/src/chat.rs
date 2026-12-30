@@ -614,6 +614,7 @@ pub struct Chat {
     pub queue: VecDeque<Message>,
     pub working: Option<Working>,
     pub asking: Option<Asking>,
+    pub queued_asks: VecDeque<Ask>,
     pub choice: Choice,
     pub selected_agent: bool,
     finding_programs: bool,
@@ -661,6 +662,7 @@ impl Chat {
             queue: VecDeque::new(),
             working: None,
             asking: None,
+            queued_asks: VecDeque::new(),
             choice,
             selected_agent: false,
             finding_programs: false,
@@ -689,6 +691,7 @@ impl Chat {
         self.queue.clear();
         self.fold();
         self.asking = None;
+        self.queued_asks.clear();
         self.away = false;
     }
 

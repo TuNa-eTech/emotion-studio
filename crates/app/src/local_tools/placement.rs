@@ -43,7 +43,7 @@ pub(crate) struct Placement {
 // only stand for a quoted span. Dropping the span outright would turn
 // "insert 'text' here" into an editing instruction.
 const QUOTED: &str = "\"";
-fn unquoted(words: &str) -> Option<String> {
+pub(crate) fn unquoted(words: &str) -> Option<String> {
     let mut text = String::new();
     let mut end = Vec::new();
     let mut chars = words.chars().peekable();
@@ -334,6 +334,9 @@ impl Call {
             || row.phase != Phase::Imported
             || row.key != self.operation
             || request.generation.as_ref() != Some(&row.key)
+            // A singular "insert it" cannot identify one of several images.
+            || row.batch.is_some()
+            || row.outputs.len() != 1
             || row.project != project
             || row.placed.contains(&self.media)
         {

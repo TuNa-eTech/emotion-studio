@@ -53,6 +53,17 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
         buttons.push(new.on_press(Studio::new_chat).build(k).key("new-chat"));
     }
     let content = || {
+        // An active agent prompt takes precedence over an open picker, a
+        // queued send confirmation, or status notices. Preserve those drafts.
+        if let Some(asking) = &s.chat.asking {
+            return col()
+                .key("chat")
+                .w_full()
+                .grow(1.)
+                .min_h(0.)
+                .child(conversation(s, zone.size, k))
+                .child(composer::prompt(s, asking, zone.size, k));
+        }
         let picker = match s.picker() {
             Some(m) if m.sign == '@' => {
                 super::references::show(s, m, window, zone.size, k, over);
@@ -297,20 +308,6 @@ fn you(s: &Studio, index: usize, message: &Message, width: f32, k: &Kit) -> El {
             .items_start()
             .gap(6.0)
             .children(picks::sent(s, request, inner, k))
-            .children(
-                request
-                    .generation
-                    .as_ref()
-                    .and_then(|key| s.ai.managed.row(key))
-                    .map(|r| {
-                        super::chat_tools::generation::status(
-                            s,
-                            r,
-                            &format!("gen-{index}-{number}"),
-                            k,
-                        )
-                    }),
-            )
             .child(
                 text(words)
                     .wrap()
@@ -319,6 +316,20 @@ fn you(s: &Studio, index: usize, message: &Message, width: f32, k: &Kit) -> El {
                     .selectable(true)
                     .font(k.ty.ui)
                     .color(k.c.text_base),
+            )
+            .children(
+                request
+                    .generation
+                    .as_ref()
+                    .and_then(|key| s.ai.managed.latest(key))
+                    .map(|r| {
+                        super::chat_tools::generation::status(
+                            s,
+                            r,
+                            &format!("gen-{index}-{number}"),
+                            k,
+                        )
+                    }),
             )
     });
     let more = long.then(|| {
@@ -537,10 +548,11 @@ fn ended(s: &Studio, turn: &Range<usize>, width: f32, k: &Kit) -> El {
         .is_some_and(|c| c.amount.is_none() && !c.confirming);
     let mut summary = small(words, k);
     if let Some(c) = outcome.and_then(|o| o.charge.as_ref()) {
-        summary = small(c.label(), k).help(format!(
-            "Based on actual use, up to {} credits for this message.",
-            crate::account::cloud::credits(c.ceiling)
-        ));
+        summary = if unconfirmed {
+            small(c.label(), k)
+        } else {
+            summary.help(c.label())
+        };
     }
     base.children(copy)
         .child(

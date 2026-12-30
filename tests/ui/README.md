@@ -18,6 +18,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | generation-wallet, generation-balance, generation-recharge | At 860 × 560, visit Plans & credits from Settings while sales are closed. After importing an image, scroll to the wallet history and check the balance, hold and settlement. Follow the insufficient-credit action from Tools to the same billing page. |
 | generation-quote, generation-wide, generation-short | Open Tools from the keyboard, verify prompt focus and a pinned price and refund policy at 860 × 560 and 1280 × 720. Follow the shortfall link to billing and return to the editor with the prompt and shortfall intact. |
 | generation-input, generation-manual | Pin a Preview frame via `@`, select its role and check file preview access. Double-click Generate, then scroll to the single saved result. |
+| emotion-images, emotion-servicecheck | At 860 × 560 and 1280 × 720, check the saved count and Open Media or automatic status tracking. Scroll the conversation in the small window. No inline prices, approval or retry action during tracking. |
 | generation-chat, generation-retry | Use real CLI calls from a disposable agent. Omit the optional duration and use the same published default as Tools. Recover a lost video submission and wait beyond the IPC timeout, make the disposable project briefly read-only, restore permissions, retry the failed insert at 12 seconds, reject duplicate placement and undo. Retry a failed agent turn with the same operation and require a request for any timeline edit. |
 | generation-quoted, generation-mismatch | Submit through Chat. Refuse an insertion inferred from quoted sign text or a request for audio when the actual result is a video. Verify the imported project stays unchanged. |
 | generation-reattach | Pin a Preview frame, interrupt submission and expire the upload. Reattach a frame after confirmed absence, confirm the new quote and check one Media result. |
@@ -32,6 +33,8 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | dna-variants | Compare a base and two variants against three saved cases at 860 × 560. Each version matches a different case. |
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
 | dna-agent | Approve an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
+| chat-permission-small, chat-permissionreply-small | Deliver a permission request and a choice together through the offline CLI stub. Show the full file path and both buttons. Decline, select Blue and verify the two independent replies. |
+| emotion-choices, emotion-choose, emotion-showreview | Scroll to the last of ten options, select it, confirm with Done and answer the following question. Open a pending export and verify the action is reachable without executing it. |
 | chat-copy | Select a paragraph of an answer, copy it with ⌘C while the timeline has clips, and paste it into the message. |
 | chat-reply | At 860 × 560, code is folded, wording stays in sight with its own copy button, and Show goes to the changed clip. |
 | chat-retry | At 860 × 560, retry a failed turn that may have been billed. Studio asks first, then waits for approval without sending. |

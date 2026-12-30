@@ -608,42 +608,22 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
         return Some(picker(s, m, k));
     }
     if let Some(m) = &local.outgoing {
-        if s.chat.choice.agent == emotion_agent::Agent::Emotion {
-            let ceiling = s.emotion_entry().map_or_else(
-                || "the model limit".into(),
-                |m| {
-                    format!(
-                        "{} credits",
-                        crate::account::cloud::credits(m.ceiling_credits)
-                    )
-                },
-            );
-            let words = if s.needs_consent() {
-                format!(
-                    "Our service forwards your message, attached pictures, project text, timing, scene code, frames Emotion looks at, instructions and tool results to our chosen AI provider. Our service does not keep this content. You pay for actual use, up to {ceiling} per message."
-                )
-            } else {
-                format!("Emotion may edit this project and use up to {ceiling}.")
-            };
-            let review = scroll().child(detail(words, k)).child(detail(m.told(), k));
-            let buttons = row()
-                .w_full()
-                .child(key("Go back", "deny-agent", k, |s, _| s.cancel_outgoing()))
-                .child(rune::el().grow(1.))
-                .child(action("Send", "allow-agent", k, |s, _| {
-                    s.allow_agent_turn()
-                }));
-            return Some(section("Send to Emotion?", k).child(review).child(buttons));
-        }
+        let native = s.chat.choice.agent == emotion_agent::Agent::Emotion;
         let agent = s.chat.choice.agent.name();
-        let mut review = scroll().child(detail(
-            format!("{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate audio and spend Emotion credits on images or videos without another prompt."),
-            k,
-        ));
+        let notice = if !native {
+            format!(
+                "{agent} may read and edit files and send project data to its provider. This turn and follow-up checks may incur charges. Agents can generate audio and spend Emotion credits on images or videos without another prompt."
+            )
+        } else if s.needs_consent() {
+            "We forward your message, images, project text, timing, scene code, preview frames, instructions and tool results to our AI provider without storing them. Chat and requested media use credits.".into()
+        } else {
+            "Emotion may edit this project. Chat and requested media use credits.".into()
+        };
+        let mut review = scroll().child(detail(notice, k));
         let trust = s.projects.trust_key.is_some() && !s.project_trusted();
         if trust {
             review = review.child(detail(
-                "Trust sends this message and remembers your approval for all agents in this project on this device. Revoke in Settings → Chat agents.",
+                "Trust skips future prompts to send to any agent in this project on this device. Revoke in Settings → Chat agents.",
                 k,
             ));
         }
@@ -659,26 +639,41 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
             review=review.child(detail("Other requests have a different style. Only this group will be sent. Send the others separately.",k));
         }
         return Some(
-            section("Send to agent?", k)
-                .child(review.child(detail(m.told(), k)))
-                .child(
-                    row()
-                        .w_full()
-                        .gap(3.)
-                        .child(key("Cancel", "deny-agent", k, |s, _| s.cancel_outgoing()))
-                        .child(rune::el().grow(1.))
-                        .child(action("Allow once", "allow-agent", k, |s, _| {
-                            s.allow_agent_turn()
-                        }))
-                        .children(trust.then(|| {
-                            Button::new("Trust this project")
-                                .variant(ButtonVariant::Outline)
-                                .control_size(ControlSize::Small)
-                                .on_press(Studio::trust_and_send)
-                                .build(k)
-                                .key("trust-project")
-                        })),
-                ),
+            section(
+                if native {
+                    "Send to Emotion?"
+                } else {
+                    "Send to agent?"
+                },
+                k,
+            )
+            .child(review.child(detail(m.told(), k)))
+            .child(
+                row()
+                    .w_full()
+                    .gap(3.)
+                    .child(key(
+                        if native { "Go back" } else { "Cancel" },
+                        "deny-agent",
+                        k,
+                        |s, _| s.cancel_outgoing(),
+                    ))
+                    .child(rune::el().grow(1.))
+                    .child(action(
+                        if native { "Send" } else { "Allow once" },
+                        "allow-agent",
+                        k,
+                        |s, _| s.allow_agent_turn(),
+                    ))
+                    .children(trust.then(|| {
+                        Button::new("Trust and send")
+                            .variant(ButtonVariant::Outline)
+                            .control_size(ControlSize::Small)
+                            .on_press(Studio::trust_and_send)
+                            .build(k)
+                            .key("trust-project")
+                    })),
+            ),
         );
     }
     if let Some(view) = generation::view(s, k) {
@@ -855,9 +850,10 @@ fn audio_notice(s: &Studio, k: &Kit) -> Option<El> {
     let data = s.ai.data()?;
     let project = s.projects.trust_key.as_ref()?;
     let jobs = || data.jobs.iter().rev().filter(|j| &j.project == project);
-    let plan =
-        s.ai.focus_plan
-            .or_else(|| jobs().find(|j| j.state == State::Review).map(|j| j.plan))?;
+    let plan = jobs()
+        .find(|j| j.state == State::Review)
+        .map(|j| j.plan)
+        .or(s.ai.focus_plan)?;
     let batch = || jobs().filter(|j| j.plan == plan);
     let j = batch()
         .rev()
@@ -981,6 +977,20 @@ fn audio_notice(s: &Studio, k: &Kit) -> Option<El> {
                 .err();
         }));
     }
+    if j.state == State::Review {
+        return Some(
+            col()
+                .w_full()
+                .gap(5.)
+                .child(
+                    body.key("upload-details")
+                        .max_h(76.)
+                        .min_h(0.)
+                        .scroll(ScrollSpec::default()),
+                )
+                .child(actions),
+        );
+    }
     Some(body.child(actions))
 }
 
@@ -989,7 +999,7 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
     let pending = &s.chat.chats.now().pending;
     let ai = audio_notice(s, k);
     let managed=s.ai.managed.selected().filter(|r|!r.chat||!s.chat.chats.now().items.iter().any(|item|
-        matches!(item,crate::chat::Item::You(m) if m.0.iter().any(|v|v.generation.as_ref()==Some(&r.key)))));
+        matches!(item,crate::chat::Item::You(m) if m.0.iter().any(|v|v.generation.as_deref()==Some(r.chat_key())))));
     if managed.is_none()
         && ai.is_none()
         && pending.is_empty()
@@ -1004,9 +1014,53 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
         .px(12.)
         .gap(4.)
         .min_h(0.)
-        .max_h(if managed.is_some() { 168. } else { 99. })
+        .max_h(if managed.is_some() || ai.is_some() {
+            168.
+        } else {
+            99.
+        })
         .shrink()
         .scroll(ScrollSpec::default());
+    if !local.background || local.review.is_none() {
+        for (i, d) in pending.iter().enumerate().rev() {
+            let name = d.steps.first().map_or("Draft", |s| s.op.label());
+            list = list.child(
+                row()
+                    .w_full()
+                    .center_y()
+                    .child(small(name, k).min_w(0.).grow(1.).truncate_middle())
+                    .child(
+                        action("Review", &format!("review-{i}"), k, move |s, _| {
+                            s.review_draft(i)
+                        })
+                        .disabled(s.chat.is_working() || local.job.is_some()),
+                    )
+                    .child(glyph(
+                        &icons::PENCIL,
+                        format!("edit-draft-{i}"),
+                        "Edit draft",
+                        k,
+                        move |s, t| {
+                            s.restore_draft(i);
+                            t.focus("composer", false)
+                        },
+                    ))
+                    .child(glyph(
+                        &icons::CLOSE,
+                        format!("drop-draft-{i}"),
+                        "Remove",
+                        k,
+                        move |s, _| {
+                            s.chat.chats.now_mut().pending.remove(i);
+                            s.save_chats()
+                        },
+                    )),
+            )
+        }
+    }
+    if let Some(notice) = ai {
+        list = list.child(notice);
+    }
     if let Some(r) = managed {
         list = list.child(generation::status(s, r, "recent", k)).child(key(
             "Dismiss",
@@ -1014,9 +1068,6 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
             k,
             |s, _| s.ai.managed.focus = None,
         ));
-    }
-    if let Some(notice) = ai {
-        list = list.child(notice);
     }
     if let Some(t) = &local.notice {
         list = list.child(
@@ -1094,38 +1145,6 @@ pub fn bar(s: &Studio, k: &Kit) -> Option<El> {
             list = list.child(small(format!("{others} waiting for review"), k))
         }
         return Some(list);
-    }
-    for (i, d) in pending.iter().enumerate() {
-        let name = d.steps.first().map_or("Draft", |s| s.op.label());
-        list = list.child(
-            row()
-                .w_full()
-                .center_y()
-                .child(small(name, k).min_w(0.).grow(1.).truncate_middle())
-                .child(key("Review", &format!("review-{i}"), k, move |s, _| {
-                    s.review_draft(i)
-                }))
-                .child(glyph(
-                    &icons::PENCIL,
-                    format!("edit-draft-{i}"),
-                    "Edit draft",
-                    k,
-                    move |s, t| {
-                        s.restore_draft(i);
-                        t.focus("composer", false)
-                    },
-                ))
-                .child(glyph(
-                    &icons::CLOSE,
-                    format!("drop-draft-{i}"),
-                    "Remove",
-                    k,
-                    move |s, _| {
-                        s.chat.chats.now_mut().pending.remove(i);
-                        s.save_chats()
-                    },
-                )),
-        )
     }
     Some(list)
 }

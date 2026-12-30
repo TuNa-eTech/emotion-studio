@@ -72,8 +72,9 @@ pub(super) struct Claude {
 
 impl Reader for Claude {
     fn read(&mut self, line: &Value) -> Vec<Event> {
-        // Lines of helpers it started: their parent step stands for them.
-        if line["parent_tool_use_id"].is_string() {
+        // A helper's progress belongs to its parent step, but the CLI still
+        // needs an explicit response to each permission or choice request.
+        if line["parent_tool_use_id"].is_string() && line["type"] != "control_request" {
             return Vec::new();
         }
         match text(line, "/type") {

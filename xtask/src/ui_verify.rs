@@ -28,6 +28,16 @@ const SEND_EMOTION: &[&str] = &[
     "allow-agent",
     "wait-save",
 ];
+const REQUEST_IMAGES: &[&str] = &[
+    "agent",
+    "menu:emotion",
+    "wait-save",
+    "composer",
+    "type:Make two images of a sunrise",
+    "send",
+    "allow-agent",
+    "wait-save",
+];
 const EMOTION_ABILITY: &[&str] = &[
     "agent",
     "menu:emotion",
@@ -245,7 +255,39 @@ const CASES: &[(&str, &[&str])] = &[
     ("emotion-abilityundo-large", EMOTION_ABILITY),
     ("emotion-ability-small", EMOTION_ABILITY),
     ("emotion-ability-large", EMOTION_ABILITY),
+    ("emotion-images-small", REQUEST_IMAGES),
+    ("emotion-images-large", REQUEST_IMAGES),
+    ("emotion-servicecheck-small", REQUEST_IMAGES),
+    ("emotion-servicecheck-large", REQUEST_IMAGES),
     ("emotion-review-small", EMOTION_REVIEW),
+    ("emotion-showreview-small", EMOTION_REVIEW),
+    ("emotion-choices-small", SEND_EMOTION),
+    ("emotion-choose-small", SEND_EMOTION),
+    ("emotion-choose-large", SEND_EMOTION),
+    (
+        "chat-permission-small",
+        &[
+            "composer",
+            "type:Check the opening",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "chat-permissionreply-small",
+        &[
+            "composer",
+            "type:Check the opening",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+            "refuse",
+            "wait-save",
+            "option-Blue",
+            "wait-save",
+        ],
+    ),
     ("emotion-review-large", EMOTION_REVIEW),
     ("emotion-out-small", SELECT_EMOTION),
     ("emotion-free-small", SELECT_EMOTION),
@@ -1412,6 +1454,24 @@ fn check_home(
     if name.starts_with("emotion-abilityundo-") {
         full.extend(["wait-save", "undo-turn", "wait-save", "wait-save"]);
     }
+    if matches!(name, "emotion-images-small" | "emotion-servicecheck-small") {
+        full.extend(["scroll-messages-up", "wait-save"]);
+    }
+    if name.starts_with("emotion-showreview-") {
+        full.extend(["review-0", "wait-save"]);
+    }
+    if name.starts_with("emotion-choose-") || name.starts_with("emotion-choices-") {
+        full.extend(["scroll-choices", "wait-save"]);
+        if name.starts_with("emotion-choose-") {
+            full.extend([
+                "option-Black",
+                "done",
+                "wait-save",
+                "option-Dark",
+                "wait-save",
+            ]);
+        }
+    }
     let steps = &full;
     let mut extra = 0.0;
     let events: Vec<_> = steps
@@ -1431,6 +1491,10 @@ fn check_home(
             }
             Some(if *key == "scroll-wallet" {
                 json!({"t":t,"type":"scroll","key":"settings-Billing","dy":-900,"dur":0.2})
+            } else if *key == "scroll-choices" {
+                json!({"t":t,"type":"scroll","key":"question-body-0","dy":-800,"dur":0.2})
+            } else if *key == "scroll-messages-up" {
+                json!({"t":t,"type":"scroll","key":"messages","dy":600,"dur":0.2})
             } else if *key == "scroll-generation" {
                 json!({"t":t,"type":"scroll","key":"generation-scroll","dy":-600,"dur":0.2})
             } else if *key == "scroll-sources" {
@@ -1580,9 +1644,11 @@ fn check_home(
             let mode = match case {
                 "dnaspent" | "brandspent" => "spent",
                 "abilityundo" => "ability",
+                "choose" | "choices" => "choices",
+                "showreview" => "review",
                 "dnalength" | "brandlength" => "length",
-                "ability" | "review" | "free" | "low" | "spent" | "lost" | "disabled"
-                | "paused" | "offline" => case,
+                "images" | "servicecheck" | "ability" | "review" | "free" | "low" | "spent"
+                | "lost" | "disabled" | "paused" | "offline" => case,
                 "question" | "stop" | "answer" | "continued" => "question",
                 "cut" | "restart" => case,
                 _ => "ready",
@@ -1613,6 +1679,7 @@ fn check_home(
         }
     }
     if generation_chat
+        || name.starts_with("chat-permission")
         || matches!(
             name,
             "dna-agent"
@@ -1630,13 +1697,14 @@ fn check_home(
             fs::create_dir(&agents)?;
             let stub = agents.join("claude");
             fs::copy(
-                match name {
+                crate::workspace_root().join(match name {
+                    _ if name.starts_with("chat-permission") => "tests/ui/chat-reply.sh",
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
                     "chat-copy" | "chat-reply" | "chat-retry" => "tests/ui/chat-reply.sh",
                     _ if generation_chat => "tests/ui/generation.sh",
                     _ => "tests/ui/dna-agent.sh",
-                },
+                }),
                 &stub,
             )?;
             fs::set_permissions(&stub, fs::Permissions::from_mode(0o700))?;
@@ -2138,6 +2206,34 @@ fn check_home(
                 "the selected words were not copied"
             );
         }
+        "chat-permission-small" => {
+            let [_, y, _, height] = rect("asking")?;
+            for id in ["allow", "refuse"] {
+                let [_, top, _, h] = rect(id)?;
+                ensure!(top >= y && top + h <= y + height);
+            }
+            ensure!(gone("option-Blue"));
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "drafts/opening/notes.txt")
+            );
+        }
+        "chat-permissionreply-small" => {
+            let replies = fs::read_to_string(home.path().join("decisions"))?;
+            let responses: Vec<Value> = replies
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()?;
+            ensure!(responses.len() == 2 && gone("asking"));
+            ensure!(responses[0]["response"]["request_id"] == "check-permission");
+            ensure!(responses[0]["response"]["response"]["behavior"] == "deny");
+            ensure!(responses[1]["response"]["request_id"] == "pick-color");
+            ensure!(
+                responses[1]["response"]["response"]["updatedInput"]["answers"]["Which color?"]
+                    == "Blue"
+            );
+        }
         "chat-reply" => {
             for key in ["reply-3/code-0-open", "reply-3/code-1-copy", "undo-turn"] {
                 rect(key)?;
@@ -2601,7 +2697,11 @@ fn check_home(
             }
             ensure!(find("agent").is_none_or(|a| a["label"] == "Choose agent · Emotion"));
             if matches!(case, "edit" | "undo" | "lost" | "stop" | "answer") {
-                ensure!(find("took-0").is_some_and(|a| a["text"] == "1,240 credits"));
+                ensure!(find("took-0").is_some_and(|a| {
+                    a["text"].as_str().is_some_and(|t| {
+                        t.starts_with("Worked for ") || t.starts_with("Edited in ")
+                    })
+                }));
             }
             if matches!(case, "edit" | "undo") {
                 let title = if case == "edit" {
@@ -2658,9 +2758,70 @@ fn check_home(
                 "out" | "free" | "low" | "spent" | "disabled" | "paused" | "offline" => {
                     "emotion-action"
                 }
-                "notice" => "allow-agent",
+                "notice" => {
+                    rect("trust-project")?;
+                    ensure!(
+                        nodes
+                            .iter()
+                            .all(|n| !n["text"].as_str().unwrap_or_default().contains("40,000"))
+                    );
+                    "allow-agent"
+                }
+                "images" | "servicecheck" => {
+                    for key in [
+                        "gen-0-0-check",
+                        "review-0",
+                        "gen-0-0-recover",
+                        "allow-agent",
+                    ] {
+                        ensure!(gone(key), "Unexpected action {key}");
+                    }
+                    ensure!(nodes.iter().all(|n| ["text", "label"].iter().all(|field| {
+                        !n[*field]
+                            .as_str()
+                            .unwrap_or_default()
+                            .split_whitespace()
+                            .any(|value| matches!(value, "320,000" | "1,240" | "40,000"))
+                    })));
+                    if case == "images" {
+                        ensure!(
+                            nodes
+                                .iter()
+                                .any(|n| n["text"] == "Both images are in Media.")
+                        );
+                        "gen-0-0-media"
+                    } else {
+                        ensure!(nodes.iter().any(|n| n["text"].as_str().is_some_and(|s| {
+                            s.contains("Checking with the service. No action needed.")
+                        })));
+                        "gen-0-0-status"
+                    }
+                }
                 "ability" | "edit" => "undo-turn",
                 "review" => "review-0",
+                "showreview" => {
+                    rect("later")?;
+                    "apply-tools"
+                }
+                "choices" => {
+                    let [_, top, _, h] = rect("question-body-0")?;
+                    let [_, y, _, height] = rect("option-Black")?;
+                    ensure!(
+                        y >= top - 0.5 && y + height <= top + h + 0.5,
+                        "Last choice outside scroll area: {y}, {height} in {top}, {h}"
+                    );
+                    ensure!(rect("done")?[1] >= top + h && rect("field")?[1] > rect("done")?[1]);
+                    "option-Black"
+                }
+                "choose" => {
+                    ensure!(gone("asking"));
+                    ensure!(nodes.iter().any(|node| {
+                        node["text"]
+                            .as_str()
+                            .is_some_and(|s| s.contains("Black") && s.contains("Dark"))
+                    }));
+                    "took-0"
+                }
                 "question" => "option-Blue",
                 "stop" | "lost" | "restart" => "continue-0",
                 "cut" => "option-Blue",
@@ -2731,12 +2892,13 @@ fn emotion_chat_windows() {
     let mut failed = vec![];
     for &(name, steps) in CASES
         .iter()
-        .filter(|(name, _)| name.starts_with("emotion-"))
+        .filter(|(name, _)| name.starts_with("emotion-") || name.starts_with("chat-permission"))
         .filter(|(name, _)| {
             std::env::var("EMOTION_CASES").map_or(true, |filter| {
-                filter
-                    .split(',')
-                    .any(|c| name.starts_with(&format!("emotion-{c}-")))
+                filter.split(',').any(|c| {
+                    name.starts_with(&format!("emotion-{c}-"))
+                        || c == "permission" && name.starts_with("chat-permission")
+                })
             })
         })
     {

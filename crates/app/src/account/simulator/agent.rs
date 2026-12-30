@@ -147,6 +147,15 @@ pub(super) fn answer(
             "edit_scene",
             json!({"op":"create","name":"sample","source":"broken"}),
         )
+    } else if mode == "emotion-choices" {
+        (
+            "ask_user",
+            json!({"questions":[
+                {"question":"Which colors should appear in the opening?","several":true,
+                 "options":["Red","Yellow","Green","Blue","Purple","Orange","Violet","Indigo","White","Black"]},
+                {"question":"Which background?","options":["Light","Dark"]}
+            ]}),
+        )
     } else if matches!(
         mode,
         "emotion-question" | "emotion-cut" | "emotion-missing" | "emotion-truncated"
@@ -163,12 +172,53 @@ pub(super) fn answer(
         )
     };
     let tool = |id: &str, name: &str, input: Value| json!({"id":id,"type":"function","function":{"name":name,"arguments":input.to_string()}});
-    let message = if first && matches!(mode, "emotion-media" | "emotion-place") {
+    let images = chat_images(mode);
+    let message = if first && images {
+        let mut body = json!({"capability":"image.generate.v1","prompt":"A sunrise","count":2});
+        if messages
+            .iter()
+            .any(|m| m["content"].to_string().contains("Dùng hình này"))
+        {
+            body["capability"] = "image.edit.v1".into();
+            body["references"] = json!([{"reference":1,"role":"reference"}]);
+        }
+        json!({"role":"assistant","content":"","tool_calls":[tool("one","generate",json!({"action":"image","id":"1","body":body}))]})
+    } else if first && matches!(mode, "emotion-media" | "emotion-place") {
         json!({"role":"assistant","content":"","tool_calls":[tool("one","generate",json!({"action":"image","id":"1","body":{"capability":"image.generate.v1","prompt":"A sunrise"}}))]})
-    } else if matches!(mode, "emotion-media" | "emotion-place") && log.calls == 2 {
+    } else if mode == "emotion-background" {
+        json!({"role":"assistant","content":"Studio will save the images to Media."})
+    } else if (images || matches!(mode, "emotion-media" | "emotion-place")) && log.calls == 2 {
         let result: Value =
             serde_json::from_str(data["messages"].as_array()?.last()?["content"].as_str()?).ok()?;
         json!({"role":"assistant","content":"","tool_calls":[tool("two","generate",json!({"action":"wait","id":result["operation"]}))]})
+    } else if mode == "emotion-montage" && log.calls == 3 {
+        let result: Value = serde_json::from_str(messages.last()?["content"].as_str()?).ok()?;
+        let ids = &result["outputs"];
+        let edits = json!({"edits":[
+            {"op":"add","kind":"track","fields":{"id":"intro","name":"Opening"}},
+            {"op":"add","kind":"clip","fields":{"track":"intro","asset":ids[0]["media"],"start":0,"duration":45}},
+            {"op":"add","kind":"clip","fields":{"track":"intro","asset":ids[1]["media"],"start":45,"duration":60}}
+        ]});
+        json!({"role":"assistant","content":"","tool_calls":[tool("cut","edit_project",edits)]})
+    } else if images && mode != "emotion-montage" {
+        let result: Value = serde_json::from_str(messages.last()?["content"].as_str()?).ok()?;
+        let answer = if result["state"] == "ServiceCheck"
+            && result["approvalRequired"] == false
+            && !result.to_string().contains("credits")
+        {
+            "Studio will update this request automatically."
+        } else if result["state"] == "Imported" && result["outputs"].as_array()?.len() == 2 {
+            "Both images are in Media."
+        } else if result["state"] == "Partial"
+            && result["outputs"].as_array()?.len() == 1
+            && result["requested"] == 2
+            && result["next"].as_str()?.contains("Saved 1 of 2")
+        {
+            "Saved 1 of 2 images to Media."
+        } else {
+            "Incomplete."
+        };
+        json!({"role":"assistant","content":answer})
     } else if mode == "emotion-place" && log.calls == 3 {
         let result: Value =
             serde_json::from_str(data["messages"].as_array()?.last()?["content"].as_str()?).ok()?;
@@ -768,11 +818,29 @@ mod studio_tests {
             "emotion-comments",
             "emotion-media",
             "emotion-place",
+            "emotion-images",
+            "emotion-servicecheck",
+            "emotion-pricechange",
+            "emotion-background",
+            "emotion-montage",
+            "emotion-canceled",
         ] {
             let server = Mock::start(mode);
             s.account = Default::default();
             s.poll_emotion();
             s.account = fixture_account(&server);
+            let images = chat_images(mode);
+            if images {
+                let mut doc = emotion_project::Project::demo();
+                let lib = s.projects.library();
+                let id = lib.create(&doc).unwrap();
+                let path = lib.root().join("reference.png");
+                image::RgbImage::new(8, 8).save(&path).unwrap();
+                let asset = crate::importer::import(lib, &id, doc.fps, &path, None).unwrap();
+                doc.assets.push(asset.clone());
+                emotion_library::save_project(&lib.folder(&id), &doc).unwrap();
+                s.open_project(&id);
+            }
             if mode == "emotion-place" {
                 let id = s
                     .projects
@@ -781,7 +849,7 @@ mod studio_tests {
                     .unwrap();
                 s.open_project(&id);
             }
-            if matches!(mode, "emotion-place" | "emotion-media") {
+            if images || matches!(mode, "emotion-place" | "emotion-media") {
                 s.sync_media_account();
             }
             s.choose_agent(Agent::Emotion);
@@ -792,8 +860,19 @@ mod studio_tests {
                 matches!(s.chat.found(Agent::Emotion), Some(Found::Ready(_)))
             });
             let before = s.history.project().clone();
+            if images {
+                let asset = &before.assets[0];
+                s.chat.attachments.push(crate::request::Attachment::Asset {
+                    id: asset.id.clone(),
+                    name: asset.name.clone(),
+                });
+            }
             s.chat.composer = rune::TextEdit::new(
-                if mode == "emotion-place" {
+                if mode == "emotion-montage" {
+                    "Dùng hình này để tạo ra 2 hình người mặc đồ rồi dựng đoạn mở đầu video"
+                } else if images {
+                    "Dùng hình này để tạo ra 2 hình người mặc đồ"
+                } else if mode == "emotion-place" {
                     "Generate and insert at 12 seconds"
                 } else {
                     "Rename"
@@ -811,7 +890,127 @@ mod studio_tests {
             s.allow_agent_turn();
             assert!(s.chat.is_working());
             assert!(!s.needs_consent());
+            if matches!(mode, "emotion-question" | "emotion-review") {
+                s.panels.set_open(crate::layout::Panel::Chat, false);
+                s.panels.set_open(crate::layout::Panel::Media, true);
+            }
 
+            if images {
+                // Simulate an answer (or Stop) before the first job finishes.
+                if mode == "emotion-background" {
+                    until(&mut s, |s| !s.chat.is_working());
+                    assert_eq!(s.history.project().assets, before.assets);
+                } else if mode == "emotion-canceled" {
+                    until(&mut s, |s| s.ai.managed.busy());
+                    s.stop_agent();
+                }
+                let saved = match mode {
+                    "emotion-images" | "emotion-background" | "emotion-montage" => 2,
+                    "emotion-pricechange" | "emotion-canceled" => 1,
+                    _ => 0,
+                };
+                let mut imported = 0;
+                for i in 0..1600 {
+                    s.poll_bridge();
+                    s.poll_chat();
+                    s.drive_generation(i as f64, |_| {});
+                    let current = s.history.project().assets.len() - before.assets.len();
+                    if current != imported {
+                        s.projects.saver.flush();
+                        let disk = s.projects.library().load(&s.projects.open).unwrap();
+                        assert_eq!(disk.assets, s.history.project().assets);
+                        assert_eq!(disk.clips, before.clips);
+                        if mode == "emotion-montage" {
+                            assert!(s.chat.is_working());
+                            assert_eq!(current, imported + 1);
+                        }
+                        imported = current;
+                    }
+                    if !s.chat.is_working()
+                        && s.chat.emotion.pending.is_empty()
+                        && !s.ai.managed.busy()
+                        && s.history.project().assets.len() >= before.assets.len() + saved
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(!s.chat.is_working());
+                let expected = saved.max(1);
+                {
+                    let log = server.log.lock().unwrap();
+                    assert_eq!(log.attempts, expected, "{mode}");
+                    assert_eq!(log.upload_count, expected);
+                    for call in &log.submissions {
+                        assert_eq!(call["request"]["capability"], "image.edit.v1");
+                        assert_eq!(call["request"]["input"]["assets"][0]["role"], "reference");
+                        assert_eq!(call["request"]["input"]["count"].as_u64().unwrap_or(1), 1);
+                    }
+                    if saved == 2 {
+                        assert_eq!(
+                            log.lookups,
+                            vec![log.submissions[1]["requestKey"].as_str().unwrap()]
+                        );
+                        assert_ne!(
+                            log.submissions[0]["requestKey"],
+                            log.submissions[1]["requestKey"]
+                        );
+                    }
+                }
+                assert!(s.chat.chats.now().pending.is_empty());
+                assert_eq!(
+                    s.history.project().assets.len(),
+                    before.assets.len() + saved
+                );
+                if mode == "emotion-montage" {
+                    let added = &s.history.project().assets[before.assets.len()..];
+                    for (asset, (at, len)) in added.iter().zip([(0, 45), (45, 60)]) {
+                        assert!(
+                            s.history
+                                .project()
+                                .uses(&asset.id)
+                                .any(|c| c.track == "intro" && c.start == at && c.duration == len)
+                        );
+                    }
+                    s.undo();
+                    assert_eq!(
+                        s.history.project().assets.len(),
+                        before.assets.len() + saved
+                    );
+                    s.save();
+                    s.projects.saver.flush();
+                    let reopened = s.projects.library().load(&s.projects.open).unwrap();
+                    assert_eq!(reopened.clips, before.clips);
+                    assert_eq!(reopened.assets, s.history.project().assets);
+                }
+                assert_eq!(s.history.project().clips, before.clips);
+                let response = s.chat.chats.now().transcript();
+                if mode == "emotion-servicecheck" {
+                    assert!(
+                        response.contains("update this request automatically"),
+                        "{response}"
+                    );
+                    s.chat.composer = rune::TextEdit::new("tôi duyệt");
+                    s.send();
+                    assert!(s.chat.local.outgoing.is_none());
+                    let history = &mut s.chat.chats.now_mut().items;
+                    history.push(crate::chat::Item::You(crate::request::Message::from(
+                        "tôi duyệt",
+                    )));
+                    assert!(s.acknowledge_generation("Duyệt!"));
+                    s.chat.chats.now_mut().items.push(crate::chat::Item::You(
+                        crate::request::Message::from("Change the title"),
+                    ));
+                    assert!(!s.acknowledge_generation("Duyệt"));
+                    assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+                    assert_eq!(server.log.lock().unwrap().attempts, 1);
+                } else if mode == "emotion-images" {
+                    assert!(response.contains("Both images"), "{response}");
+                } else if mode == "emotion-pricechange" {
+                    assert!(response.contains("Saved 1 of 2"), "{response}");
+                }
+                continue;
+            }
             if mode == "emotion-place" {
                 for i in 0..1200 {
                     s.poll_bridge();
@@ -914,6 +1113,7 @@ mod studio_tests {
             }
             if mode == "emotion-question" {
                 until(&mut s, Studio::questions_left);
+                assert!(s.panels.chat_open && s.panels.prefers_chat, "choice hidden");
                 crate::ai::bridge::check_parity(&mut s);
                 s.answer("Blue".into());
             }
@@ -928,6 +1128,15 @@ mod studio_tests {
                 s.open_project(&other);
                 assert_eq!(s.projects.open, id);
                 s.send_message("Next".into());
+                assert!(s.chat.local.outgoing.is_some());
+                s.trust_and_send();
+                assert!(s.project_trusted());
+                assert_eq!(s.chat.queue.len(), 1);
+                s.set_project_trusted(false);
+                assert!(s.chat.queue.is_empty());
+                assert_eq!(s.chat.chats.now().waiting[0].words, "Next");
+                s.send_waiting();
+                assert!(s.chat.local.outgoing.is_some());
                 s.allow_agent_turn();
                 assert_eq!(s.chat.queue.len(), 1);
                 s.close_chat();
@@ -939,6 +1148,7 @@ mod studio_tests {
             });
             assert_eq!(server.log.lock().unwrap().opens.len(), 1);
             if mode == "emotion-review" {
+                assert!(s.panels.chat_open && s.panels.prefers_chat, "review hidden");
                 assert_eq!(s.chat.chats.now().pending.len(), 1);
                 assert_eq!(s.history.project(), &before);
             }

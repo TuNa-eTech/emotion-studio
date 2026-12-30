@@ -300,6 +300,7 @@ impl Studio {
                     Ok(json!({"plan":id, "status":"accepted", "next":format!("studio ai wait {id}"),
                         "placement":"Studio adds completed audio to the timeline when the chat turn ends. Do not insert it again."}))
                 } else {
+                    self.show_chat_decision();
                     Ok(json!({"plan": id, "status": "Review in Studio. No requests sent."}))
                 }
             }

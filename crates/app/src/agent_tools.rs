@@ -348,6 +348,7 @@ impl Studio {
                 self.chat.chats.now_mut().pending.push(d);
                 self.save_chats();
             }
+            self.show_chat_decision();
             let mut reply = json!({"status":"awaiting_review","details":plan.lines});
             if let Some(setup) = setup {
                 reply["setup"] = json!(setup);

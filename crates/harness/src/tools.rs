@@ -398,7 +398,7 @@ pub fn catalog(vision: bool) -> Vec<Tool> {
     );
     tool!(
         "ask_user","Ask about the edit",Other,
-        "Ask one to four questions only if a choice changes the result.",
+        "Show one to four clickable questions for decisions that affect the result.",
         {"questions":{"type":"array","minItems":1,"maxItems":4,"items":{"type":"object",
             "properties":{
                 "question":string,"options":ids,"several":{"type":"boolean"}},"required":["question","options"]}}},

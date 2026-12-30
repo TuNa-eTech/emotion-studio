@@ -11,6 +11,18 @@ use std::{
 };
 
 mod agent;
+
+fn chat_images(mode: &str) -> bool {
+    matches!(
+        mode,
+        "emotion-images"
+            | "emotion-servicecheck"
+            | "emotion-pricechange"
+            | "emotion-montage"
+            | "emotion-background"
+            | "emotion-canceled"
+    )
+}
 const IMAGE: &str = "00000000-0000-4000-a000-000000000020";
 const CHECKOUT: &str = "00000000-0000-4000-a000-000000000030";
 const APP: &str = "/v1/me/apps/emotion-studio";
@@ -173,6 +185,13 @@ fn answer(
         return json(404, json!({}));
     }
     let mut job = fx["job"].clone();
+    let images = chat_images(mode);
+    let review = matches!(mode, "review" | "emotion-servicecheck");
+    let second = images && seen.submissions.len() == 2;
+    let job_id = if second { CHECKOUT } else { IMAGE };
+    if second {
+        job["id"] = job_id.into();
+    }
     let part_size = if matches!(mode, "video" | "asset_expired") {
         65536
     } else {
@@ -184,13 +203,15 @@ fn answer(
         _ => 1,
     };
     let held = !seen.submissions.is_empty();
-    let settled = held && seen.gets >= completes_at && mode != "review";
+    let settled = held && seen.gets >= completes_at && !review;
     let release = if settled && mode == "failed" {
         240000
     } else {
         0
     };
-    let balance = if mode == "billing_free" {
+    let balance = if images {
+        960000 - (seen.submissions.len() as i32 * 320000)
+    } else if mode == "billing_free" {
         0
     } else if held {
         release
@@ -218,6 +239,11 @@ fn answer(
                 access["periodCredits"] = release.into();
                 access["topUpCredits"] = 0.into();
                 access["heldCredits"] = if settled { 0 } else { 320000 }.into();
+            }
+            if images {
+                access["availableCredits"] = balance.into();
+                access["periodCredits"] = balance.into();
+                access["topUpCredits"] = 0.into();
             }
             if mode == "emotion-low" {
                 access["availableCredits"] = 1200.into();
@@ -254,7 +280,7 @@ fn answer(
                 };
                 json!({"capability":name,"quality":"High","isDefault":true,"aspectRatios":["16:9","9:16"],
                     "resolutions":["720p","1080p"],"durationsMs":if video{vec![5000,10000]}else{vec![]},
-                    "maxReferences":4,"roles":roles,"maxCount":4,"allowAudio":video})
+                    "maxReferences":4,"roles":roles,"maxCount":if images {1} else {4},"allowAudio":video})
             };
             let mut items = vec![
                 item("video.generate.v1", true),
@@ -368,7 +394,8 @@ fn answer(
                 quote["quality"] = "Standard".into();
             }
             quote["preflight"] = (data["preflight"] == true).into();
-            if (mode == "asset_price" && seen.attempts > 0 && data["requestKey"].is_string())
+            if (mode == "emotion-pricechange" && !seen.submissions.is_empty())
+                || (mode == "asset_price" && seen.attempts > 0 && data["requestKey"].is_string())
                 || (mode == "increase" && quote["preflight"] == false)
                 || (mode == "absent_changed" && seen.attempts > 0)
             {
@@ -396,6 +423,9 @@ fn answer(
         ),
         ("POST", "/ai/jobs") => {
             seen.attempts += 1;
+            if images && seen.attempts == 2 {
+                job["id"] = CHECKOUT.into();
+            }
             if (mode.starts_with("asset_")
                 || matches!(mode, "absent" | "absent_changed" | "untyped" | "late"))
                 && seen.attempts == 1
@@ -413,24 +443,20 @@ fn answer(
                 return json(422, json!({"error":{"code":"invalid_asset"}}));
             }
             seen.submissions.push(data);
-            if matches!(mode, "lost" | "video" | "long") {
+            if matches!(mode, "lost" | "video" | "long") || (images && seen.attempts == 2) {
                 return None;
             }
             job["status"] = "queued".into();
             job["capability"] = seen.capability.clone().into();
             json(202, job)
         }
-        ("GET", p) if p.starts_with("/ai/jobs?") || p == format!("/ai/jobs/{IMAGE}") => {
+        ("GET", p) if p.starts_with("/ai/jobs?") || p == format!("/ai/jobs/{job_id}") => {
             if let Some(key) = p.strip_prefix("/ai/jobs?requestKey=") {
                 seen.lookups.push(key.into());
                 if mode == "asset_lost_lookup" && seen.lookups.len() == 3 {
                     return None;
                 }
-                if seen
-                    .submissions
-                    .first()
-                    .is_none_or(|s| s["requestKey"] != key)
-                {
+                if !seen.submissions.iter().any(|s| s["requestKey"] == key) {
                     return json(
                         404,
                         if mode == "untyped" {
@@ -443,7 +469,7 @@ fn answer(
             }
             seen.gets += 1;
             job["capability"] = seen.capability.clone().into();
-            if mode == "review" {
+            if review {
                 return json(200, job);
             }
             if mode == "failed" {
@@ -455,7 +481,7 @@ fn answer(
                 job["status"] = "running".into();
                 return json(200, job);
             }
-            let url = format!("{origin}{APP}/ai/jobs/{IMAGE}/result");
+            let url = format!("{origin}{APP}/ai/jobs/{job_id}/result");
             job["resultUrl"] = url.clone().into();
             job["status"] = "succeeded".into();
             job["chargedCredits"] = 320000.into();
@@ -475,7 +501,7 @@ fn answer(
             job["outputs"]=Value::Array((0..outputs).map(|i|json!({"index":i,"kind":"image","mimeType":"image/png","resultUrl":if mode=="foreign"{"https://example.invalid/result".into()}else{format!("{url}?index={i}")}})).collect());
             json(200, job)
         }
-        ("GET", p) if p.starts_with(&format!("/ai/jobs/{IMAGE}/result?index=")) => {
+        ("GET", p) if p.starts_with(&format!("/ai/jobs/{job_id}/result?index=")) => {
             seen.downloads += 1;
             if matches!(mode, "video" | "long") {
                 return Some((200, "video/mp4", seen.video.clone()));
@@ -487,7 +513,7 @@ fn answer(
             if mode == "broken" && seen.downloads == 1 {
                 bytes.truncate(6);
             }
-            if p.ends_with("=1") {
+            if p.ends_with("=1") || second {
                 bytes = tiny_skia::Pixmap::new(3, 3).unwrap().encode_png().unwrap();
             }
             Some((200, "image/png", bytes))
@@ -565,12 +591,15 @@ pub(super) fn preview() -> Option<super::Account> {
         "emotion-restart" => "emotion-restart",
         "emotion-ability" => "emotion-ability",
         "emotion-review" => "emotion-review",
+        "emotion-images" => "emotion-images",
+        "emotion-servicecheck" => "emotion-servicecheck",
         "emotion-ready" => "emotion-ready",
         "emotion-length" => "emotion-length",
         "emotion-free" => "emotion-free",
         "emotion-low" => "emotion-low",
         "emotion-spent" => "emotion-spent",
         "emotion-question" => "emotion-question",
+        "emotion-choices" => "emotion-choices",
         "emotion-offline" => "emotion-offline",
         "emotion-lost" => "emotion-lost",
         "emotion-paused" => "emotion-paused",
@@ -840,6 +869,53 @@ mod tests {
         let mut row = ctx.records().unwrap().pop().unwrap();
         assert!(row.check(&ctx).is_err() && row.missing);
         (mock, ctx, row, intent, inputs)
+    }
+
+    #[test]
+    fn reattaching_the_first_image_keeps_the_batch_identity_only_for_unchanged_inputs() {
+        for replace in [false, true] {
+            let (mock, mut ctx, _) = context("asset_expired");
+            let inputs = [pin(&mut ctx)];
+            let mut intent: Intent = serde_json::from_value(json!({
+                "capability":"image.edit.v1","prompt":"Sunlight","count":2,
+                "references":[{"reference":1,"role":"reference"}]
+            }))
+            .unwrap();
+            let mut row = Record::new(&ctx, &intent, &inputs, true).unwrap();
+            let original = row.fingerprint.clone();
+            row.batch = Some(crate::ai::jobs::ImageBatch {
+                root: row.key.clone(),
+                number: 1,
+                total: 2,
+            });
+            intent.count = Some(1);
+            assert!(row.create(&ctx, &intent, &inputs, None, |_| {}).is_err());
+            assert!(row.check(&ctx).is_err() && row.missing);
+            assert!(row.send_missing(&ctx).is_err());
+            let mut row = ctx.records().unwrap().pop().unwrap();
+            assert_eq!(row.repair_intent(&ctx).unwrap(), intent);
+            let mut inputs = inputs;
+            if replace {
+                let path = ctx.library.root().join("different.png");
+                image::RgbImage::new(4, 4).save(&path).unwrap();
+                let asset =
+                    importer::import(&ctx.library, &ctx.project, ctx.doc.fps, &path, None).unwrap();
+                inputs[0].source = Source::Media(asset.id.clone());
+                Arc::make_mut(&mut ctx.doc).assets.push(asset);
+            }
+            let offer = estimate(
+                &ctx.api,
+                &intent,
+                Arc::new(ctx.materials(&inputs).unwrap()),
+                None,
+            )
+            .unwrap();
+            row.create(&ctx, &intent, &inputs, Some(&offer), |_| {})
+                .unwrap();
+            assert_eq!(row.chat, !replace);
+            assert_eq!(row.fingerprint == original, !replace);
+            assert_eq!(mock.log.lock().unwrap().submissions.len(), 1);
+        }
     }
 
     #[test]
@@ -1120,10 +1196,37 @@ mod tests {
         }
     }
     #[test]
+    fn chat_service_check_is_automatic_and_never_a_user_approval() {
+        let (mock, mut ctx, mut intent) = context("review");
+        let input = pin(&mut ctx);
+        intent.capability = emotion_ai_core::visual::Operation::EditImage;
+        intent.references.push(emotion_ai_core::visual::Pin {
+            reference: 1,
+            role: Role::Reference,
+        });
+        let mut row = Record::new(&ctx, &intent, std::slice::from_ref(&input), true).unwrap();
+        row.create(&ctx, &intent, &[input], None, |_| {}).unwrap();
+        for _ in 0..2 {
+            row = ctx.records().unwrap().pop().unwrap();
+            assert!(row.check(&ctx).unwrap().is_empty());
+            assert_eq!(row.phase, Phase::Review);
+            assert_eq!(row.held, 320000);
+            let report = row.report();
+            assert_eq!(report["state"], "ServiceCheck");
+            assert_eq!(report["approvalRequired"], false);
+            assert!(report["next"].as_str().unwrap().contains("Never resubmit"));
+            assert!(!report.to_string().contains("credits"));
+            assert!(!row.message().contains("320,000"));
+            assert!(row.send_missing(&ctx).is_err());
+        }
+        assert_eq!(mock.log.lock().unwrap().attempts, 1);
+    }
+
+    #[test]
     fn changed_price_review_partial_refund_and_slow_status() {
         for mode in ["increase", "review", "failed", "slow"] {
             let (mock, ctx, intent) = context(mode);
-            let mut row = Record::new(&ctx, &intent, &[], true).unwrap();
+            let mut row = Record::new(&ctx, &intent, &[], false).unwrap();
             let result = row.create(&ctx, &intent, &[], None, |_| {});
             if mode == "increase" {
                 assert!(result.is_err());
@@ -1622,6 +1725,19 @@ mod tests {
         assert!(valid("Insert it at the playhead", Some(23), 30));
         assert!(!valid("Insert it at the playhead", Some(360), 30));
         assert!(!valid("Insert at 12s then at 30s", Some(360), 30));
+        let mut doc = (*ctx.doc).clone();
+        doc.assets.extend(assets);
+        let call: PlaceCall = serde_json::from_value(json!({
+            "action":"insert","operation":row.key,"media":row.outputs[0].media,"frame":360
+        }))
+        .unwrap();
+        assert!(call.authorize(r, &row, &ctx.project, &doc).is_ok());
+        row.batch = Some(crate::ai::jobs::ImageBatch {
+            root: row.key.clone(),
+            number: 1,
+            total: 2,
+        });
+        assert!(call.authorize(r, &row, &ctx.project, &doc).is_err());
     }
 
     #[test]

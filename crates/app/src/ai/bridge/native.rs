@@ -11,7 +11,6 @@ pub struct Handle {
     folder: PathBuf,
     wake: Option<rune::Waker>,
     generate: bool,
-    held: u64,
     budget: Duration,
     uncertain: bool,
     placements: Vec<(String, String)>,
@@ -25,7 +24,6 @@ impl Bridge {
             folder: folder.clone(),
             wake,
             generate,
-            held: 0,
             budget: Duration::from_secs(300),
             uncertain: false,
             placements: vec![],
@@ -122,11 +120,8 @@ impl Handle {
             .replace("studio tools run", "run_tool")
             .replace("studio tools place", "run_tool with place")
             .replace("studio tools list", "the run_tool definition");
-        if self.held > 0 && reason.to_lowercase().contains("credit") {
-            format!(
-                "{reason} This message holds {} credits. Unused credits return when it ends.",
-                self.held
-            )
+        if reason.starts_with("Needs ") && reason.contains(" credits.") {
+            "Not enough credits. Check Plans & credits.".into()
         } else {
             reason
         }
@@ -134,8 +129,7 @@ impl Handle {
 }
 
 impl Editor for Handle {
-    fn operations(&mut self, held: u64) -> (String, bool) {
-        self.held = held;
+    fn operations(&mut self, _held: u64) -> (String, bool) {
         (agent_tools::operations(), self.generate)
     }
     fn wait_budget(&mut self) -> &mut Duration {
@@ -180,16 +174,16 @@ impl Editor for Handle {
             ["generate"] => result["next"] = json!("Use wait with the plan ID."),
             ["visual"] => {
                 result["run"] = json!(
-                    "Use image or video with a request number. One creation per request. Use default quality unless requested."
+                    "Use image or video once per request number. For multiple images set count to the requested total. Studio handles per-job limits. Use default quality unless requested."
                 );
                 result["observe"] = json!(
-                    "Use observe with operation ID until Imported, Failed or Review. Never resubmit."
+                    "Use wait with the operation ID until Imported, Partial, Failed or ServiceCheck. Studio tracks ServiceCheck automatically. Never resubmit or ask for approval."
                 );
             }
             ["image" | "video" | "observe", _] => {
-                result["next"] = json!(
-                    "Only use run_tool place for explicit timeline instructions. Never resubmit."
-                );
+                if let Some(next) = result["next"].as_str() {
+                    result["next"] = json!(self.explain(next));
+                }
                 if result["state"] == "Failed"
                     && let Some(s) = result["detail"].as_str()
                 {
@@ -316,7 +310,14 @@ mod tests {
                 .contains("Do not submit again")
         );
         handle.operations(40000);
-        assert!(handle.explain("Insufficient credits").contains("40000"));
+        assert_eq!(
+            handle.explain("Insufficient credits"),
+            "Insufficient credits"
+        );
+        assert_eq!(
+            handle.explain("Needs 500 credits. You have 100 and need 400 more."),
+            "Not enough credits. Check Plans & credits."
+        );
         drop(handle);
         ui.join().unwrap();
     }

@@ -40,14 +40,29 @@ fn remedy(s: &Studio, k: &Kit, id: &str) -> El {
     key(label, id, k, |s, tx| s.open_billing("composer", tx))
 }
 pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
-    let mut result = col()
-        .key(format!("{id}-status"))
-        .w_full()
-        .min_w(0.)
-        .gap(5.)
-        .child(heading(r.op.label(), k))
-        .child(note(r.message(), k));
-    if let Some(q) = &r.terms
+    let mut result = col().key(format!("{id}-status")).w_full().min_w(0.).gap(5.);
+    if !r.chat {
+        result = result.child(heading(r.op.label(), k));
+    }
+    let mut message = r.message();
+    if r.chat
+        && let Some(batch) = &r.batch
+    {
+        message = if r.phase == Phase::Imported || r.phase == Phase::Failed && batch.number > 1 {
+            let saved = s.ai.managed.imported(r).len();
+            let reason = if r.phase == Phase::Failed || r.error.is_some() {
+                format!(". {message}")
+            } else {
+                String::new()
+            };
+            format!("Saved {saved} of {} images to Media{reason}", batch.total)
+        } else {
+            format!("Image {} of {} · {message}", batch.number, batch.total)
+        };
+    }
+    result = result.child(note(message, k));
+    if !r.chat
+        && let Some(q) = &r.terms
         && !r.reattach
     {
         result = result.child(note(
@@ -66,12 +81,17 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
         }
     }
     let op = r.key.clone();
-    if r.phase == Phase::Imported {
-        let ids = r
-            .outputs
-            .iter()
-            .map(|v| v.media.clone())
-            .collect::<Vec<_>>();
+    if r.phase == Phase::Imported || r.batch.as_ref().is_some_and(|b| b.number > 1) {
+        if r.phase == Phase::Imported && r.batch.as_ref().is_some_and(|b| b.number < b.total) {
+            result = result.child(note("The remaining images were not submitted.", k));
+        }
+        let ids =
+            s.ai.managed
+                .imported(r)
+                .into_iter()
+                .flat_map(|job| &job.outputs)
+                .map(|v| v.media.clone())
+                .collect::<Vec<_>>();
         result = result.child(key("Open Media", &format!("{id}-media"), k, move |s, t| {
             close(s, t);
             s.set_open(Panel::Media, true);
@@ -81,7 +101,8 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
             *b.query_mut() = Default::default();
             b.selected.extend(ids.clone());
         }));
-    } else if r.phase.poll() {
+    }
+    if r.phase.poll() {
         if r.missing && r.reattach {
             let key_id = op.clone();
             result = result.child(
@@ -97,7 +118,11 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
             && let Some(q) = &r.terms
         {
             let key_id = op.clone();
-            let label = format!("Send original for {} credits", credits(q.required_credits));
+            let label = if r.chat {
+                "Send original".to_owned()
+            } else {
+                format!("Send original for {} credits", credits(q.required_credits))
+            };
             result = result.child(
                 key(&label, &format!("{id}-recover"), k, move |s, _| {
                     s.confirm_missing(&key_id)
@@ -105,12 +130,14 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
                 .disabled(s.ai.managed.busy() || s.chat.is_working()),
             );
         }
-        result = result.child(
-            key("Check status", &format!("{id}-check"), k, move |s, _| {
-                s.ai.managed.check_now(op.clone())
-            })
-            .disabled(s.ai.managed.busy()),
-        );
+        if !r.chat || r.missing || !s.ai.managed.tracking(&op) {
+            result = result.child(
+                key("Check status", &format!("{id}-check"), k, move |s, _| {
+                    s.ai.managed.check_now(op.clone())
+                })
+                .disabled(s.ai.managed.busy()),
+            );
+        }
     } else if r
         .error
         .as_ref()

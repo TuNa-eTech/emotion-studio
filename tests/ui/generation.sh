@@ -50,7 +50,7 @@ while [ "$i" -lt 180 ]; do
             fi
             ;;
         Imported) break ;;
-        Failed|Review) exit 1 ;;
+        Failed|Partial|ServiceCheck) exit 1 ;;
     esac
     i=$((i+1))
     /bin/sleep 0.1

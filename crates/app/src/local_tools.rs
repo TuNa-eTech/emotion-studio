@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::ops::Range;
 mod placement;
-pub(crate) use placement::{Call as PlaceCall, Placement};
+pub(crate) use placement::{Call as PlaceCall, Placement, unquoted};
 
 macro_rules! catalog {
     ($($op:ident => ($id:literal,$name:literal,$group:literal,$detail:literal,$value:expr)),+ $(,)?)=>{
