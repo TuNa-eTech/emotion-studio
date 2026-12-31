@@ -119,6 +119,7 @@ fn entry(s: &Studio, command: &Command, index: usize, marked: bool, k: &Kit) -> 
                 | Command::CheckBrand
                 | Command::Go(Page::BrandKits) => &icons::BRAND,
                 Command::SaveDna | Command::Go(Page::CreativeDna) => &icons::DNA,
+                Command::SaveTemplate | Command::Go(Page::Templates) => &icons::TEMPLATE,
                 Command::Go(Page::Inspirations) => &icons::BOOKMARK,
                 Command::Go(Page::Publish) => &icons::PUBLISH,
                 Command::Go(Page::Settings) => &icons::SETTINGS,

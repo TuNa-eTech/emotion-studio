@@ -1,4 +1,4 @@
-mod analysis;
+pub(crate) mod analysis;
 mod journal;
 mod writing;
 pub use writing::Receipt;

@@ -70,6 +70,9 @@ catalog! {
     CreateVideo => "create-video", Video, "Generate a video", true,
     "Create, edit or extend video with Emotion credits", "tạo video kéo dài nối phim video gen edit extend",
     "Use studio ai visual, then studio ai video for the requested video. Keep source and audio choices. Place only on explicit request.";
+    VideoTemplate => "video-template", Video, "Video template", false,
+    "Save this video as a template or fill one", "template series format khuôn mẫu video mẫu làm giống video này dùng lại khung thay cảnh quay hàng tuần",
+    "Follow studio skill video-template. To save, use studio template facts then save. To make a video, use list, show and fill. A new template always waits for the person's review.";
     Cover => "cover", Publish, "Cover", false,
     "Make a picture to post the video with", "thumbnail poster ảnh bìa ảnh thu nhỏ hình nền video",
     "Follow studio skill social-post. Change only cover in project.json. Look at it with studio cover before you finish.";
@@ -105,6 +108,9 @@ impl Ability {
             }
             Self::CreateVideo => {
                 "Use generate visual then video. Keep source and audio choices. Place only on explicit request."
+            }
+            Self::VideoTemplate => {
+                "Use guide template, then the template tool. A new template always waits for the person's review."
             }
             Self::Multicam | Self::RemoveBackground | Self::CleanAudio => self.spec().instruction,
         }
@@ -259,7 +265,7 @@ mod tests {
     #[test]
     fn catalog_has_stable_unique_ids_and_no_group_interleaving() {
         let mut ids = std::collections::HashSet::new();
-        assert_eq!(Ability::ALL.len(), 12);
+        assert_eq!(Ability::ALL.len(), 13);
         for &a in Ability::ALL {
             let id = a.spec().id;
             assert!(ids.insert(id));

@@ -18,6 +18,8 @@ pub const FFRAMES_VIDEO: &str =
 
 pub const SOCIAL_POST: &str =
     include_str!("../project-template/.agents/skills/social-post/SKILL.md");
+pub const VIDEO_TEMPLATE: &str =
+    include_str!("../project-template/.agents/skills/video-template/SKILL.md");
 
 macro_rules! reference {
     ($topic:literal) => {
@@ -47,6 +49,7 @@ static FILES: LazyLock<Vec<(PathBuf, &str)>> = LazyLock::new(|| {
     let mut files = vec![
         (PathBuf::from("fframes-video/SKILL.md"), FFRAMES_VIDEO),
         (PathBuf::from("social-post/SKILL.md"), SOCIAL_POST),
+        (PathBuf::from("video-template/SKILL.md"), VIDEO_TEMPLATE),
     ];
     for (name, body) in FFRAMES_REFERENCES {
         files.push((
@@ -281,7 +284,8 @@ mod tests {
         }
         assert!(FFRAMES_VIDEO.starts_with("---\nname: fframes-video\ndescription:"));
         assert!(SOCIAL_POST.starts_with("---\nname: social-post\ndescription:"));
-        for name in ["fframes-video", "social-post"] {
+        assert!(VIDEO_TEMPLATE.starts_with("---\nname: video-template\ndescription:"));
+        for name in ["fframes-video", "social-post", "video-template"] {
             assert!(RULES.contains(&format!(".agents/skills/{name}/SKILL.md")));
         }
     }
@@ -290,7 +294,7 @@ mod tests {
         assert_skills(folder, home);
         assert_eq!(
             folder.join(home).join("skills").read_dir().unwrap().count(),
-            2
+            3
         );
     }
 

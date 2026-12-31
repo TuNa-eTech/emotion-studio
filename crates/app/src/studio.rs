@@ -68,6 +68,7 @@ pub struct Studio {
     pub dna: crate::dna::Workspace,
     pub dna_chat: crate::dna_chat::Chat,
     pub dna_editor: crate::dna_editor::Editor,
+    pub templates: crate::templates::State,
     pub chat: Chat,
     pub downloads: crate::models::Downloads,
     /// The selected clip while its volume or a fade is being dragged.
@@ -206,6 +207,7 @@ impl Studio {
             dna: Default::default(),
             dna_chat: Default::default(),
             dna_editor: Default::default(),
+            templates: Default::default(),
             chat: {
                 let choice = prefs.get(CHAT);
                 let saved = choice.is_some();
@@ -352,6 +354,7 @@ impl Studio {
         redraw |= self.poll_brand_chat();
         redraw |= self.poll_brand_sources();
         redraw |= self.poll_dna(tx);
+        redraw |= self.poll_templates();
         if let Some(splash) = &self.splash {
             if let Some(next) = splash.advance(now) {
                 tx.wake_at(next);

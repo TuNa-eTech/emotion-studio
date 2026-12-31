@@ -8,8 +8,7 @@ use crate::projects::count;
 use crate::studio::Studio;
 use emotion_project::MediaFolders;
 use rune::{
-    DragPayload, El, FileDialogOptions, Icon, Key, PayloadHoverPhase, PopupItem, PopupMenu, Tx,
-    col, icon, row, text,
+    DragPayload, El, Icon, Key, PayloadHoverPhase, PopupItem, PopupMenu, Tx, col, icon, row, text,
 };
 use rune_kit::{IconButton, IconButtonVariant, Kit, SegmentedControl, TextInput};
 
@@ -107,7 +106,7 @@ pub fn add_button(k: &Kit) -> El {
                 .item(PopupItem::new("new-media-folder", new_folder));
             tx.popup_menu(menu, ADD, |s: &mut Studio, picked, tx| match picked {
                 Some("import-files") => s.choose_media(Then::Nothing, tx),
-                Some("import-folder") => import_folder(s, tx),
+                Some("import-folder") => s.choose_media_folder(tx),
                 Some("new-media-folder") => {
                     if s.media.browser.source != Project {
                         s.media.browser.switch(Project, tx);
@@ -122,19 +121,6 @@ pub fn add_button(k: &Kit) -> El {
         .label("Add media or create a folder")
 }
 
-fn import_folder(s: &mut Studio, tx: &mut Tx) {
-    let project = s.projects.open.clone();
-    tx.open_folder(
-        FileDialogOptions::default(),
-        move |s: &mut Studio, answer, _| {
-            if let Ok(Some(folder)) = answer
-                && s.projects.open == project
-            {
-                s.import(vec![folder], Then::Nothing);
-            }
-        },
-    );
-}
 fn filter(s: &mut Studio, tx: &mut Tx) {
     let b = &s.media.browser;
     let q = b.query();
@@ -256,7 +242,7 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
         sub = sub.gap(8.).child(category);
     }
     let label = match b.source {
-        Catalog => count(n as u64, "template"),
+        Catalog => count(n as u64, "design"),
         Library if b.index.skipped > 0 => {
             format!("{} · {} skipped", count(n as u64, "file"), b.index.skipped)
         }
@@ -597,7 +583,7 @@ pub fn footer(s: &Studio, k: &Kit) -> El {
                     .color(k.c.text_muted),
             ),
             Catalog => row.center().child(
-                text("Select a template to preview")
+                text("Select a design to preview")
                     .font(k.ty.small)
                     .color(k.c.text_muted),
             ),

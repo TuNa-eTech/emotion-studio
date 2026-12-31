@@ -12,6 +12,7 @@ pub enum Page {
     Home,
     BrandKits,
     CreativeDna,
+    Templates,
     Inspirations,
     Publish,
     Projects,
@@ -21,10 +22,11 @@ pub enum Page {
 
 impl Page {
     /// Those at the top of the sidebar.
-    pub const PLACES: [Self; 5] = [
+    pub const PLACES: [Self; 6] = [
         Self::Home,
         Self::BrandKits,
         Self::CreativeDna,
+        Self::Templates,
         Self::Inspirations,
         Self::Publish,
     ];
@@ -35,6 +37,7 @@ impl Page {
             Self::Home => "Home",
             Self::BrandKits => "Brand kits",
             Self::CreativeDna => "Creative DNA",
+            Self::Templates => "Video templates",
             Self::Inspirations => "Inspirations",
             Self::Publish => "Publish",
             Self::Projects => "All projects",

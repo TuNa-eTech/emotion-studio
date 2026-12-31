@@ -344,7 +344,7 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
                 )
                 .child(tools::action(
                     format!("insert-{id}"),
-                    "Insert template",
+                    "Insert design",
                     &icons::PLUS,
                     k,
                     move |s, _| {

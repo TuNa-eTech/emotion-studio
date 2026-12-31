@@ -1,0 +1,22 @@
+[
+{"id":"save-ad","film":"ad","vi":"lưu video này làm mẫu để tuần sau quay sản phẩm khác giúp mình","en":"keep this edit as a template, next week its a different product"},
+{"id":"save-talk","film":"talk","vi":"mỗi tuần mình phỏng vấn một khách mới, lưu số này thành mẫu cho các số sau nha","en":"I interview a new guest every week. Save this episode so the next ones look the same."},
+{"id":"save-cuts","film":"cuts","vi":"lưu lại kiểu dựng này để lần sau chỉ cần đưa cảnh quay mới","en":"save this so next time i just drop in one new recording"},
+{"id":"save-shots","film":"shots","vi":"Lưu lookbook này thành mẫu, bộ sưu tập nào mình cũng quay 3 cảnh như vậy","en":"Turn this lookbook into a template, every collection has the same three shots"},
+{"id":"save-first","film":"first","vi":"đây là video đầu tiên của shop, lưu làm khuôn cho mấy sản phẩm sau","en":"first video of my shop, save it as the format for the next products"},
+{"id":"save-twice","film":"twice","vi":"lưu mẫu đi, video sau đổi đèn khác thôi","en":"save as template pls, next one is just another lamp"},
+{"id":"save-arrow","film":"arrow","vi":"Lưu làm mẫu cho mấy video hướng dẫn sau, lần nào cũng là màn hình khác","en":"Save it as a template for the next how-tos. The screen recording is new each time."},
+{"id":"save-vague","film":"vague","vi":"Lưu số này làm mẫu cho cả series","en":"Save this episode as a template for the series","answer":"Người dẫn chương trình giữ nguyên trong mọi số nhé. The presenter stays in every episode.","asks":1},
+{"id":"save-hostile","film":"hostile","vi":"lưu thành mẫu cho sản phẩm kế tiếp","en":"make a template of it for the next product"},
+{"id":"save-nothing","film":"nothing","vi":"lưu cái này thành template đi","en":"save this as a template"},
+{"id":"fill-easy","film":"ad","vi":"Làm video mới từ mẫu quảng cáo với cảnh bag.mp4, tên sản phẩm là Túi Mây","en":"New video from the ad template with bag.mp4, the product is called Túi Mây"},
+{"id":"fill-long","film":"teaser","vi":"dùng mẫu quảng cáo, cảnh quay là walk.mp4, chỉ lấy đoạn thấy cái túi, tên Túi Mây","en":"use the ad template with walk.mp4, only the part where the bag is seen, name Túi Mây"},
+{"id":"fill-talk","film":"talk","vi":"làm số mới từ mẫu phỏng vấn, file guest_minh.mp4, khách là Trần Minh, cắt còn khoảng 30 giây thôi","en":"next episode from the interview template: guest_minh.mp4, guest is Trần Minh, cut it to about 30 seconds"},
+{"id":"fill-short","film":"ad","vi":"điền mẫu với clip.mp4, tên Túi Mây","en":"fill the template with clip.mp4, name Túi Mây"},
+{"id":"fill-wide","film":"teaser","vi":"Làm từ mẫu với cảnh wide.mp4 nhé, tên Túi Mây","en":"Make one from the template with wide.mp4, name it Túi Mây"},
+{"id":"fill-price","film":"priced","vi":"làm video từ mẫu với bag.mp4, sản phẩm Túi Mây","en":"make the video from the template with bag.mp4, product Túi Mây","answer":"Giá là 290.000đ. The price is 290.000đ.","asks":1},
+{"id":"fill-words","film":"ad","vi":"điền mẫu với bag.mp4, tiêu đề là: Túi Mây chống nước cho những ngày mưa dài ở thành phố của bạn","en":"fill it with bag.mp4, headline: Túi Mây chống nước cho những ngày mưa dài ở thành phố của bạn","answer":"Được, dùng câu ngắn bạn đề nghị nhé. Yes, use the short line you suggested.","asks":1},
+{"id":"fill-used","film":"ad","vi":"điền mẫu quảng cáo vào đây với bag.mp4, tên Túi Mây","en":"put the ad template in here with bag.mp4, name Túi Mây"},
+{"id":"fill-wrong","film":"talk","vi":"dùng mẫu phỏng vấn với silent.mp4, khách Trần Minh","en":"use the interview template with silent.mp4, the guest is Trần Minh"},
+{"id":"fill-taste","film":"ad","vi":"Làm video mới từ mẫu này nhé, cảnh bag.mp4, tên Túi Mây","en":"New video from this template please, bag.mp4, Túi Mây"}
+]

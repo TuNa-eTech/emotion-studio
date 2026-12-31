@@ -14,6 +14,8 @@ pub struct Handle {
     budget: Duration,
     uncertain: bool,
     placements: Vec<(String, String)>,
+    /// A video template is in the draft and not saved yet.
+    filled: bool,
 }
 impl Bridge {
     pub fn native(folder: PathBuf, wake: Option<rune::Waker>, generate: bool) -> (Self, Handle) {
@@ -27,6 +29,7 @@ impl Bridge {
             budget: Duration::from_secs(300),
             uncertain: false,
             placements: vec![],
+            filled: false,
         };
         (
             Self {
@@ -67,7 +70,10 @@ impl Handle {
         crate::emotion::cut("between");
         let writes = matches!(
             args,
-            ["tools", "run" | "place"] | ["generate" | "propose"] | ["image" | "video", _]
+            ["tools", "run" | "place"]
+                | ["generate" | "propose"]
+                | ["image" | "video", _]
+                | ["template", "save"]
         );
         if self.uncertain && writes {
             return Err("Earlier result unknown. Do not submit again.".into());
@@ -142,9 +148,21 @@ impl Editor for Handle {
         doc: &mut Project,
         stop: &Stop<'_>,
     ) -> Answer<String> {
+        if let Some(answer) = crate::templates::agent::answer(args, &self.folder, doc) {
+            return answer;
+        }
         let mut result = self
             .send(args, body, doc, || stop.stopped())
             .map_err(|e| self.explain(&e))?;
+        if let ["template", ..] = args {
+            if result.get("filled").is_none() {
+                let words = |key: &str| result[key].as_str().unwrap_or_default().to_owned();
+                return Ok([words("report"), words("next")].join("\n").trim().into());
+            }
+            let words = crate::templates::agent::apply(doc, &result)?;
+            self.filled = true;
+            return Ok(words);
+        }
         if result.get("before").is_some() {
             let applied = agent_tools::apply_draft(doc, &result)?;
             if let (Some(key), Some(clip)) = (
@@ -199,7 +217,13 @@ impl Editor for Handle {
         }
         Ok(result.to_string())
     }
+    fn samples(&self, template: &str) -> Vec<(String, Picture)> {
+        crate::templates::agent::samples(&self.folder, template)
+    }
     fn published(&mut self, saved: &Project, stop: &Stop<'_>) {
+        if std::mem::take(&mut self.filled) {
+            let _ = self.send(&["template", "filled"], "", saved, || stop.stopped());
+        }
         for (key, clip) in std::mem::take(&mut self.placements) {
             let _ = self.send(&["tools", "placed", &key], &clip, saved, || stop.stopped());
         }

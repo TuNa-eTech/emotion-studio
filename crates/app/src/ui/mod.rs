@@ -30,6 +30,7 @@ mod settings;
 mod sidebar;
 pub(crate) mod splash;
 mod stage;
+mod templates;
 mod timeline;
 mod timeline_ink;
 mod toolbar;
@@ -39,7 +40,7 @@ pub(crate) use composer::poll_models;
 use rune::{Cursor, Cx, Drag, El, Icon, Phase, Tx, col, el, row, text};
 use rune_kit::{IconButton, IconButtonVariant, Kit};
 
-use crate::importer::can_import;
+use crate::importer::{Then, can_import};
 use crate::layout::{GAP, HEADER, PANEL_HEAD, Panel, STRIP, Zone, layout};
 use crate::pages::Page;
 use crate::studio::Studio;
@@ -101,6 +102,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Settings => unreachable!(),
         Page::BrandKits => Some(brand::view(s, l.content, &k)),
         Page::CreativeDna => Some(dna::view(s, l.content, &k)),
+        Page::Templates => Some(templates::view(s, l.content, &k)),
         Page::Inspirations => Some(later::inspirations(s, l.content, &k)),
         Page::Publish => Some(later::publish(s, l.content, &k)),
     };
@@ -133,7 +135,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             &k,
         );
         export::view(s, window, &k, &mut over);
-        return focused.children(over);
+        return takes_files(s, focused.children(over));
     }
     let left = 2.0 * GAP + l.sidebar.size;
     s.canvas
@@ -167,6 +169,11 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let editor = body(s, cx, sidebar, content, &k)
         .children(media::held(s, &k))
         .children(over);
+    takes_files(s, editor)
+}
+
+/// Takes files dropped on the editor from another app. The chat takes its own.
+fn takes_files(s: &Studio, editor: El) -> El {
     if s.exporter.open {
         return editor;
     }
@@ -186,8 +193,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
             s.files_over([at.x, at.y], tx.drag_mods().alt);
         })
         .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| {
-            s.media
-                .complain("Only videos, images and audio can be imported.".into());
+            s.refuse_files(&Then::Nothing);
         })
 }
 

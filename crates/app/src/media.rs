@@ -58,6 +58,8 @@ pub struct Media {
     pub held: Option<Held>,
     /// Files from another app are over the window.
     pub dropping: bool,
+    /// They are over the chat, which attaches them to the message.
+    pub dropping_on_chat: bool,
     /// Where on the timeline the tile or the files would go.
     pub landing: Option<Landing>,
     /// Why the last import left something out.
@@ -78,6 +80,7 @@ impl Media {
             posters: crate::viewer::Posters::new(),
             held: None,
             dropping: false,
+            dropping_on_chat: false,
             landing: None,
             problem: None,
             mixing: false,

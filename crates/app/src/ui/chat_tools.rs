@@ -244,6 +244,7 @@ fn ability_icon(a: Ability) -> &'static rune::Icon {
         Ability::Storyboard => &icons::PROJECTS,
         Ability::CreateImage => &icons::MEDIA,
         Ability::CreateVideo => &icons::DEMO,
+        Ability::VideoTemplate => &icons::TEMPLATE,
         Ability::Cover => &icons::MEDIA,
         Ability::SocialPost => &icons::PUBLISH,
     }

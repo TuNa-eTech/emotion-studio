@@ -61,6 +61,7 @@ mod settings;
 mod shelf;
 mod speaker;
 mod studio;
+mod templates;
 mod theme;
 mod timeline;
 mod timeline_refs;

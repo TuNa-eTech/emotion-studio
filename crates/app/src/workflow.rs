@@ -220,13 +220,16 @@ impl Studio {
             ..Default::default()
         };
         tx.save_file(opts, move |s: &mut Studio, answer, _| {
-            if let Ok(Some(path)) = answer {
-                if path.exists() {
-                    return s.local_error("Choose a new filename to avoid replacing a file.");
-                }
-                if let Err(e) = std::fs::write(path, &body) {
-                    s.local_error(e.to_string())
-                }
+            let path = match answer {
+                Ok(Some(path)) => path,
+                Ok(None) => return,
+                Err(e) => return s.local_error(e.to_string()),
+            };
+            if path.exists() {
+                return s.local_error("Choose a new filename to avoid replacing a file.");
+            }
+            if let Err(e) = std::fs::write(path, &body) {
+                s.local_error(e.to_string())
             }
         })
     }

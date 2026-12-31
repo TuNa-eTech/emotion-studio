@@ -13,6 +13,7 @@ use rune_kit::{
 use super::reply::{self, Reply};
 use super::{composer, icons, picks, side_panel};
 use crate::chat::{Item, Note};
+use crate::importer::{Then, can_import};
 use crate::layout::{Panel, Zone};
 use crate::replies::{Place, duration};
 use crate::request::Message;
@@ -113,12 +114,29 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
             .children((!modal && !picking).then(|| missing(s, k)).flatten())
             .children(
                 (!modal && !picking)
+                    .then(|| super::templates::waiting(s, k))
+                    .flatten(),
+            )
+            .children(
+                (!modal && !picking)
                     .then(|| super::chat_tools::bar(s, k))
                     .flatten(),
             )
             .children((!modal).then(|| composer::view(s, zone.size, picking, k)))
     };
-    side_panel(Panel::Chat, "Chat", &icons::CHAT, zone, buttons, content, k)
+    let panel = side_panel(Panel::Chat, "Chat", &icons::CHAT, zone, buttons, content, k);
+    if s.exporter.open {
+        return panel;
+    }
+    let panel = match s.media.dropping_on_chat {
+        true => panel.border(2.0, k.c.icon_accent),
+        false => panel,
+    };
+    panel
+        .accepts_files(can_import)
+        .on_drop_files(|s: &mut Studio, files, _: &mut Tx| s.drop_files_on_chat(files))
+        .on_drop_hover(|s: &mut Studio, over, _: &mut Tx| s.media.dropping_on_chat = over)
+        .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| s.refuse_files(&Then::Mention))
 }
 
 fn chats(s: &mut Studio, tx: &mut Tx) {

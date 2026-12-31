@@ -9,6 +9,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod templates;
+
 const SELECT_EMOTION: &[&str] = &["agent", "menu:emotion", "wait-save"];
 const EMOTION_NOTICE: &[&str] = &[
     "agent",
@@ -479,6 +481,86 @@ const CASES: &[(&str, &[&str])] = &[
     ("narrow", &[]),
     ("scroll", &["start-#", "scroll"]),
     ("home", &["home"]),
+    ("template-home-small", &["home"]),
+    ("template-empty-small", &["video-templates"]),
+    ("template-list-small", &["video-templates", "wait-save"]),
+    (
+        "template-details-small",
+        &[
+            "video-templates",
+            "wait-save",
+            "template-more-ad",
+            "menu:details",
+            "wait-save",
+            "scroll:templates-details",
+        ],
+    ),
+    (
+        "template-form-small",
+        &[
+            "video-templates",
+            "wait-save",
+            "template-use-ad",
+            "wait-save",
+            "scroll:templates-form",
+            "fill-0-slot-7",
+            "type:Mua ngay hôm nay",
+        ],
+    ),
+    (
+        "template-files-small",
+        &[
+            "video-templates",
+            "wait-save",
+            "template-use-ad",
+            "wait-save",
+            "drop:page",
+            "wait-save",
+        ],
+    ),
+    (
+        "template-review-small",
+        &[
+            "key:cmd+k",
+            "type:Save as video template",
+            "key:Enter",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "template-save-small",
+        // On a Mac the space bar presses the focused button.
+        &[
+            "video-templates",
+            "wait-save",
+            "template-new",
+            "wait-proposal",
+            "focus:review-save",
+            "key: ",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "template-agent-small",
+        &[
+            "composer",
+            "type:Save this as a template",
+            "send",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "template-proposal-small",
+        &[
+            "composer",
+            "type:Save this as a template",
+            "send",
+            "wait-proposal",
+            "review-template",
+            "wait-proposal",
+        ],
+    ),
     ("search", &["search"]),
     ("settings", &["settings"]),
     ("update-ready", &["update-notice"]),
@@ -1236,6 +1318,12 @@ const CASES: &[(&str, &[&str])] = &[
     ("workflow", &["start-/"]),
     ("catalog", &["segment2"]),
     ("focus", &["focus-preview"]),
+    ("chat-files", &["drop:Chat", "wait-save"]),
+    ("chat-files-refused", &["drop-font:Chat"]),
+    (
+        "chat-files-focus",
+        &["focus-preview", "drop:stage", "wait-save"],
+    ),
     ("forward", &["forward"]),
     ("keyboard", &["key:."]),
     ("export", &["export"]),
@@ -1486,6 +1574,9 @@ fn check_home(
             fs::write(dir.join("head.json"), serde_json::to_vec(&child)?)?;
         }
     }
+    if name.starts_with("template-") && name != "template-empty-small" {
+        templates::seed(&home.path().join("projects"))?;
+    }
     let mut full = steps.to_vec();
     if name.starts_with("emotion-dnaready-") || name.starts_with("emotion-brandready-") {
         full.splice(..0, ["agent", "menu:antigravity", "wait-save"]);
@@ -1540,6 +1631,8 @@ fn check_home(
                 json!({"t":t,"type":"scroll","key":"dna-content-References","dy":-420,"dur":0.22})
             } else if *key == "scroll" {
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
+            } else if let Some(key) = key.strip_prefix("scroll:") {
+                json!({"t":t,"type":"scroll","key":key,"dy":-3000,"dur":0.2})
             } else if let Some(key) = key.strip_prefix("select:") {
                 json!({"t":t,"type":"triple-click","key":key})
             } else if let Some(key) = key.strip_prefix("focus:") {
@@ -1552,6 +1645,11 @@ fn check_home(
                 json!({"t":t,"type":"key","name":key})
             } else if let Some(id) = key.strip_prefix("menu:") {
                 json!({"t":t,"type":"menu-pick","id":id})
+            } else if let Some(key) = key.strip_prefix("drop:") {
+                let file = crate::workspace_root().join("crates/app/assets/brand/mark.png");
+                json!({"t":t,"drop_files":{"paths":[file],"key":key,"hover":0.1}})
+            } else if let Some(key) = key.strip_prefix("drop-font:") {
+                json!({"t":t,"drop_files":{"paths":["/missing/font.ttf"],"key":key,"hover":0.1}})
             } else if let Some(file) = key.strip_prefix("save:") {
                 json!({"t":t,"type":"file-dialog","path":home.path().join(file)})
             } else {
@@ -1722,6 +1820,7 @@ fn check_home(
     if generation_chat
         || name.starts_with("chat-")
         || matches!(name, "dna-agent" | "dna-proposal" | "brand-proposal")
+        || matches!(name, "template-agent-small" | "template-proposal-small")
     {
         #[cfg(unix)]
         {
@@ -1732,6 +1831,7 @@ fn check_home(
             fs::copy(
                 crate::workspace_root().join(match name {
                     _ if name.starts_with("chat-") => "tests/ui/chat-reply.sh",
+                    _ if name.starts_with("template-") => "tests/ui/template.sh",
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
                     _ if generation_chat => "tests/ui/generation.sh",
@@ -1754,6 +1854,10 @@ fn check_home(
         command
             .arg("--realtime")
             .env("EMOTION_STUDIO_API", "http://127.0.0.1:1");
+    }
+    if name.starts_with("template-") {
+        // Templates are read, tried and drawn off the main thread, in wall time.
+        command.arg("--realtime");
     }
     let mut child = command
         .env("HOME", home.path())
@@ -1847,6 +1951,7 @@ fn check_home(
         ensure!(gone("gen-create") && !nodes.iter().any(|n| n["label"] == "Submitted"));
     }
     match name {
+        _ if name.starts_with("template-") => templates::check(name, nodes, home.path(), rect)?,
         "generation-no-speech" => {
             rect("attachment-0")?;
             ensure!(gone("speech-source"));
@@ -2164,7 +2269,7 @@ fn check_home(
         }
         "scroll" => {
             let [_, top, _, height] = rect("chat-options")?;
-            let [_, y, _, h] = rect("suggestion-11")?;
+            let [_, y, _, h] = rect("suggestion-12")?;
             ensure!(
                 y >= top && y + h <= top + height + 0.1,
                 "last ability clipped after scroll"
@@ -2804,6 +2909,43 @@ fn check_home(
             rect("Chat")?;
             ensure!(find("Media").is_none() && find("timeline-panel").is_none());
         }
+        "chat-files" | "chat-files-focus" => {
+            let saved = fs::read_dir(home.path().join("projects"))?
+                .flatten()
+                .map(|entry| entry.path().join("project.json"))
+                .find(|file| file.is_file())
+                .context("missing Demo project")?;
+            let saved: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let asset = saved["assets"]
+                .as_array()
+                .and_then(|assets| assets.iter().find(|a| a["name"] == "mark.png"))
+                .context("the file is not in the project")?;
+            let on_timeline = saved["clips"]
+                .as_array()
+                .context("missing clips")?
+                .iter()
+                .any(|clip| {
+                    clip.to_string()
+                        .contains(asset["id"].as_str().unwrap_or("?"))
+                });
+            if name == "chat-files" {
+                rect("attachments")?;
+                ensure!(!on_timeline, "a file for the message became a clip");
+            } else {
+                ensure!(on_timeline, "a file dropped on the preview is not a clip");
+                ensure!(find("attachments").is_none(), "it went to the message too");
+            }
+        }
+        "chat-files-refused" => {
+            ensure!(
+                nodes.iter().any(|n| {
+                    n["text"] == "Only videos, images and audio can be imported."
+                        && n["rect"][0].as_f64().is_some_and(|x| x < 560.)
+                }),
+                "the chat does not say why the file was refused"
+            );
+            ensure!(find("attachments").is_none() && find("problem").is_none());
+        }
         "forward" | "keyboard" => ensure!(find("time").is_some_and(|x| x["text"] == "00:00:01")),
         "export" => {
             rect("export-dialog-dialog")?;
@@ -2974,7 +3116,13 @@ fn check_home(
     }
     let pixels = decode(&snap, w, h)?;
     if matches!(name, "desktop" | "narrow" | "typing" | "chat") {
-        let expected = decode(&Path::new("tests/ui").join(format!("{name}.png")), w, h)?;
+        let expected = decode(
+            &crate::workspace_root()
+                .join("tests/ui")
+                .join(format!("{name}.png")),
+            w,
+            h,
+        )?;
         let mut delta = Vec::with_capacity(pixels.len() / 4);
         for (a, b) in pixels
             .as_chunks::<4>()
@@ -3022,18 +3170,21 @@ fn decode(path: &Path, w: u32, h: u32) -> Result<Vec<u8>> {
 fn emotion_chat_windows() {
     let exe = Path::new("../target/debug/emotion-studio");
     let mut failed = vec![];
-    for &(name, steps) in CASES
-        .iter()
-        .filter(|(name, _)| name.starts_with("emotion-") || name.starts_with("chat-"))
-        .filter(|(name, _)| {
-            std::env::var("EMOTION_CASES").map_or(true, |filter| {
-                filter.split(',').any(|c| {
-                    name.starts_with(&format!("emotion-{c}-"))
-                        || name.starts_with(&format!("chat-{c}"))
-                })
-            })
+    let wanted = std::env::var("EMOTION_CASES").ok();
+    for &(name, steps) in CASES.iter().filter(|(name, _)| {
+        let Some(wanted) = &wanted else {
+            return ["emotion-", "chat-", "template-"]
+                .iter()
+                .any(|kind| name.starts_with(kind));
+        };
+        // A whole name takes any scenario, the main window's included.
+        wanted.split(',').any(|c| {
+            *name == c
+                || name.starts_with(&format!("emotion-{c}-"))
+                || name.starts_with(&format!("chat-{c}"))
+                || name.starts_with(&format!("template-{c}-"))
         })
-    {
+    }) {
         let dir = Path::new("../out/verification/ui").join(name);
         fs::create_dir_all(&dir).unwrap();
         if let Err(error) = check(exe, &dir, name, steps) {

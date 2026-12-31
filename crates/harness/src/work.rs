@@ -14,6 +14,8 @@ pub struct Work {
     pub good: Project,
     pub draft: Project,
     pub errors: String,
+    /// What to review against after a video template was filled, instead of `base`.
+    allowed: Option<Project>,
     // The exact result of the last read, separate from the editor's in-memory numbers.
     disk: Project,
 }
@@ -94,7 +96,22 @@ impl Work {
             base,
             disk,
             errors: String::new(),
+            allowed: None,
         })
+    }
+
+    /// The person reviewed the template in the draft when it was saved. Its fonts and locked
+    /// tracks are no invention of the model.
+    pub(crate) fn allow(&mut self) {
+        let mut allowed = self.draft.clone();
+        for track in &mut allowed.tracks {
+            track.locked = false;
+        }
+        self.allowed = Some(allowed);
+    }
+
+    fn known(&self) -> &Project {
+        self.allowed.as_ref().unwrap_or(&self.base)
     }
 
     pub(crate) fn refresh(&mut self, folder: &Path) -> Result<(), &'static str> {
@@ -105,6 +122,9 @@ impl Work {
         }
         take_imports(&mut self.base, &disk)?;
         take_imports(&mut self.good, &disk)?;
+        if let Some(allowed) = &mut self.allowed {
+            take_imports(allowed, &disk)?;
+        }
         take_imports(&mut self.draft, &disk)
     }
 
@@ -124,7 +144,7 @@ impl Work {
         }
         let draft = &self.draft;
         self.errors = draft
-            .review(&self.base)
+            .review(self.known())
             .iter()
             .map(|e| {
                 let mut text = e.to_string();
@@ -180,7 +200,7 @@ impl Work {
         }
         let _guard = publication(folder).map_err(|_| CHANGED)?;
         self.refresh(folder)?;
-        if !self.draft.review(&self.base).is_empty() {
+        if !self.draft.review(self.known()).is_empty() {
             return Err(CHANGED);
         }
         if stop.stopped() {
@@ -192,6 +212,10 @@ impl Work {
         SAVES.with(|n| n.set(n.get() + 1));
         self.disk = saved(folder, &mut self.draft)?;
         take_imports(&mut self.base, &self.disk)?;
+        if self.allowed.is_some() {
+            // From here its locked tracks are as safe as those of the person.
+            self.allowed = Some(self.draft.clone());
+        }
         self.good = self.draft.clone();
         Ok(format!(
             "Saved. Length {}.",

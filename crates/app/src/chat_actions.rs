@@ -218,6 +218,15 @@ impl Studio {
         tx.scroll_to_bottom("attachments");
     }
 
+    /// Leaves words about a template in the message field, for the person to send.
+    pub(crate) fn start_with_template(&mut self, words: String) {
+        self.set_open(Panel::Chat, true);
+        self.attach(Attachment::Tool(AgentTool::Ability(Ability::VideoTemplate)));
+        self.chat.composer = rune::TextEdit::new(words);
+        self.chat.composer.focused = true;
+        self.save_chats();
+    }
+
     /// Keeps a request until the person sends all of them.
     pub fn add_waiting(&mut self, request: Request) {
         self.chat.chats.now_mut().waiting.push(request);
@@ -644,11 +653,12 @@ impl Studio {
         // The agent has to find what is on screen.
         self.save();
         self.projects.saver.flush();
-        if let Err(error) = emotion_library::keep_before(&folder, &before) {
+        let known = self.known(&before);
+        if let Err(error) = emotion_library::keep_before(&folder, &known) {
             tracing::warn!(%error, "the agent cannot compare with the document before");
         }
         let waker = self.chat.waker();
-        let watcher = Watcher::spawn(folder.clone(), before.clone(), waker.clone());
+        let watcher = Watcher::spawn(folder.clone(), known, waker.clone());
         let wake = move || {
             if let Some(w) = &waker {
                 w()
@@ -743,7 +753,7 @@ impl Studio {
     }
 
     /// Shows the document an agent wrote. All of a turn is one step to undo.
-    fn take(&mut self, project: Project) {
+    pub(crate) fn take(&mut self, project: Project) {
         let Some(working) = &self.chat.working else {
             return;
         };

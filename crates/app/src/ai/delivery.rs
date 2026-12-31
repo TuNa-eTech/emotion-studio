@@ -13,6 +13,45 @@ pub(crate) fn register(
     before: Option<&mut Arc<Project>>,
     assets: &[Asset],
 ) -> Answer<()> {
+    let media = "Generated media";
+    add(library, open, owner, history, before, None, media, assets)
+}
+
+/// Adds media in the middle of a turn. `allowed` is what the agent's document is reviewed against
+/// and gets the media too.
+pub(crate) fn register_as(
+    label: &str,
+    library: &Library,
+    open: &str,
+    history: &mut History,
+    before: &mut Arc<Project>,
+    allowed: &mut Arc<Project>,
+    assets: &[Asset],
+) -> Answer<()> {
+    let allowed = Some(allowed);
+    add(
+        library,
+        open,
+        open,
+        history,
+        Some(before),
+        allowed,
+        label,
+        assets,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add(
+    library: &Library,
+    open: &str,
+    owner: &str,
+    history: &mut History,
+    before: Option<&mut Arc<Project>>,
+    allowed: Option<&mut Arc<Project>>,
+    label: &str,
+    assets: &[Asset],
+) -> Answer<()> {
     if owner != open || open.is_empty() {
         return Err("Open the original project to collect this result.".into());
     }
@@ -25,8 +64,12 @@ pub(crate) fn register(
     if disk != *live && before.is_none() {
         return Err(changed.into());
     }
-    let baseline = before.as_deref().unwrap_or(&live);
-    let mut base = (**baseline).clone();
+    let baseline = allowed
+        .as_deref()
+        .or(before.as_deref())
+        .unwrap_or(&live)
+        .clone();
+    let mut base = Project::clone(&baseline);
     let mut next = disk.clone();
     let mut edits = vec![];
     for asset in assets {
@@ -39,7 +82,10 @@ pub(crate) fn register(
         let edit = Edit::AddAsset {
             asset: asset.clone(),
         };
-        base.apply(edit.clone()).map_err(|_| changed)?;
+        // A template that is filled and not written yet has its media already.
+        if base.asset(&asset.id).is_none() {
+            base.apply(edit.clone()).map_err(|_| changed)?;
+        }
         next.apply(edit.clone()).map_err(|_| changed)?;
         edits.push(edit);
     }
@@ -61,22 +107,25 @@ pub(crate) fn register(
     }
     if tmp.persist(path).is_err() {
         if before.is_some() {
-            let _ = emotion_library::keep_before(&folder, baseline);
+            let _ = emotion_library::keep_before(&folder, &baseline);
         }
         return Err(failed.into());
+    }
+    if let Some(allowed) = allowed {
+        *allowed = Arc::new(base);
     }
     // Rebase any earlier edits in this same turn over the import. History::take
     // coalesces on Arc identity, so keep the exact new Arc for subsequent edits.
     if let Some(before) = before {
         history.take("Agent", Author::Agent, before, (**before).clone());
         history
-            .edit("Generated media", Author::You, edits)
+            .edit(label, Author::You, edits)
             .map_err(|_| changed)?;
         *before = history.project().clone();
         history.take("Agent", Author::Agent, before, next);
     } else {
         history
-            .edit("Generated media", Author::You, edits)
+            .edit(label, Author::You, edits)
             .map_err(|_| changed)?;
     }
     Ok(())

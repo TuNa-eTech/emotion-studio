@@ -12,7 +12,7 @@ use image::{ExtendedColorType, ImageEncoder};
 
 use crate::composition::with_composition;
 use crate::sources::Sources;
-use crate::{Error, FrameRender, preview_context};
+use crate::{ClipBox, Error, FrameRender, preview_context};
 
 /// Size of a poster against the composition: 192 x 108 pixels in 16:9.
 const SCALE: f64 = 0.1;
@@ -59,6 +59,15 @@ pub fn cover(project: &Project, files: &Arc<Files>, output: &Path) -> Result<(),
     })?;
     write(&picture.bgra, [picture.width, picture.height], output)
         .map_err(|error| std::io::Error::other(error).into())
+}
+
+/// Where the clips are in a frame, in drawing order, in pixels of the composition.
+pub fn boxes(
+    project: &Arc<Project>,
+    files: &Arc<Files>,
+    frame: u32,
+) -> Result<Vec<ClipBox>, Error> {
+    FrameRender::new()?.with_project(project, files, 1.0, |frames| frames.boxes(frame))
 }
 
 /// The stage has no holes, so the picture has no use for its alpha.

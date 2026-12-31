@@ -276,7 +276,7 @@ fn folder() -> PathBuf {
 }
 
 /// `title`, or `title 2`, `title 3`... when it is taken.
-fn free_title<'a>(title: &str, taken: impl Iterator<Item = &'a str>) -> String {
+pub(crate) fn free_title<'a>(title: &str, taken: impl Iterator<Item = &'a str>) -> String {
     let taken: Vec<_> = taken.collect();
     let base = match title.rsplit_once(' ') {
         Some((base, number)) if number.parse::<u32>().is_ok() => base,

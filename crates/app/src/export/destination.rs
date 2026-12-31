@@ -129,6 +129,10 @@ pub(super) fn run(r: &Request, policy: Policy, progress: &Arc<Progress>) -> Resu
             Some(old)
         }
     };
+    if r.compile && !r.doc.scenes.is_empty() {
+        emotion_scenes::build(&r.doc.scenes, &r.files.cache)
+            .map_err(|e| format!("Its scenes do not compile. {e}"))?;
+    }
     let target = r.how.target_bytes(&r.doc, r.frames.len() as u32, r.audio());
     check_space(&dest, target)?;
     check_space(&std::env::temp_dir(), target)?;
@@ -188,6 +192,7 @@ mod tests {
             frames: 0..10,
             how: super::super::Choice::default().how(),
             file: alias.join("source.mp4"),
+            compile: false,
         };
         let progress = Arc::new(Progress::default());
         assert!(run(&request, Policy::Ask, &progress).is_err());

@@ -1,4 +1,4 @@
-//! Native templates. A thumbnail, a preview and the final insertion all use the same clips.
+//! Designs of the Catalog, drawn natively. A thumbnail, a preview and the final insertion all use the same clips.
 use emotion_project::{Clip, Content, Edit, Project, Prop, Props, Scenes, Size, Track};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

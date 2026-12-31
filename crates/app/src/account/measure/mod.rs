@@ -61,6 +61,7 @@ fn starting_projects_and_solutions() {
 mod meter;
 mod report;
 mod runner;
+mod templates;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Row {

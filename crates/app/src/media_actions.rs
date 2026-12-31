@@ -34,8 +34,68 @@ impl Studio {
             options.filter("Video, images and audio", &all),
             move |s: &mut Studio, answer, _| match answer {
                 Ok(files) => s.import(files.unwrap_or_default(), then.clone()),
-                Err(error) => tracing::warn!(%error, "no open dialog"),
+                Err(error) => s.import_problem(&then, no_dialog(&error)),
             },
+        );
+    }
+
+    /// Asks for a file to show in the place of what a clip shows.
+    pub fn replace_media(&mut self, clip: &str, tx: &mut Tx) {
+        let Some(found) = self.history.project().clip(clip) else {
+            return;
+        };
+        let options = FileDialogOptions {
+            title: "Replace media".into(),
+            confirm_label: Some("Replace".into()),
+            ..FileDialogOptions::default()
+        };
+        let options = match found.content {
+            Content::Audio { .. } => options.filter("Audio", &SOUNDS),
+            _ => options.filter("Video and images", &[&VIDEOS[..], &IMAGES[..]].concat()),
+        };
+        let then = Then::Replace { clip: clip.into() };
+        let project = self.projects.open.clone();
+        tx.open_files(options, move |s: &mut Studio, answer, _| match answer {
+            Ok(files) if s.projects.open == project => {
+                let first = files.into_iter().flatten().take(1);
+                s.import(first.collect(), then.clone());
+            }
+            Ok(_) => {}
+            Err(error) => s.import_problem(&then, no_dialog(&error)),
+        });
+    }
+
+    pub fn choose_media_folder(&mut self, tx: &mut Tx) {
+        let project = self.projects.open.clone();
+        tx.open_folder(
+            FileDialogOptions::default(),
+            move |s: &mut Studio, answer, _| match answer {
+                Ok(Some(folder)) if s.projects.open == project => {
+                    s.import(vec![folder], Then::Nothing);
+                }
+                Ok(_) => {}
+                Err(error) => s.import_problem(&Then::Nothing, no_dialog(&error)),
+            },
+        );
+    }
+
+    /// Says why files did not come in, where it can be seen: in the chat if they were for the
+    /// message, else in the Media panel, or in the header while that panel is away.
+    fn import_problem(&mut self, then: &Then, problem: String) {
+        if *then == Then::Mention {
+            self.local_error(problem);
+        } else if self.panels.media_open && !self.review.focus {
+            self.media.complain(problem);
+        } else {
+            self.projects.problem = Some(problem);
+        }
+    }
+
+    /// Files of a kind the app does not read were let go of.
+    pub fn refuse_files(&mut self, then: &Then) {
+        self.import_problem(
+            then,
+            "Only videos, images and audio can be imported.".into(),
         );
     }
 
@@ -118,13 +178,16 @@ impl Studio {
     ) {
         match failed {
             [] => {}
-            [(name, why)] => self
-                .media
-                .complain(format!("Couldn't import {name}: {why}.")),
-            [(name, why), rest @ ..] => self.media.complain(format!(
-                "Couldn't import {name} ({why}) and {}.",
-                count(rest.len() as u64, "other file")
-            )),
+            [(name, why)] => {
+                self.import_problem(&then, format!("Couldn't import {name}: {why}."));
+            }
+            [(name, why), rest @ ..] => {
+                let others = count(rest.len() as u64, "other file");
+                self.import_problem(
+                    &then,
+                    format!("Couldn't import {name} ({why}) and {others}."),
+                );
+            }
         }
         let restored: Vec<_> = assets
             .iter()
@@ -203,7 +266,29 @@ impl Studio {
                 }
             }
         }
-        if let Then::Add { track, at } = then {
+        let mut swapped = false;
+        let mut told = None;
+        if let Then::Replace { clip } = &then {
+            let draft = with(project, edits.clone());
+            let asset = ids.first().and_then(|id| draft.asset(id));
+            match asset.map(|a| emotion_project::template::swap(&draft, clip, a)) {
+                Some(Ok((content, notes))) => {
+                    edits.push(Edit::SetContent {
+                        clip: clip.clone(),
+                        content,
+                    });
+                    swapped = true;
+                    if !notes.is_empty() {
+                        let notes = notes.join(", ");
+                        told = Some(format!("Replaced. Look at it: {notes}."));
+                    }
+                }
+                Some(Err(why)) => told = Some(format!("Couldn't replace the clip: {why}.")),
+                None => {}
+            }
+        }
+        if let Then::Add { track, at } = &then {
+            let at = *at;
             // Where a clip goes depends on those before it.
             let mut draft = Project::clone(project);
             for edit in edits.iter().cloned() {
@@ -241,11 +326,15 @@ impl Studio {
             }
         }
         if !edits.is_empty() {
-            let label = match layers.is_empty() {
-                true => "Import media",
-                false => "Add a picture to the cover",
+            let label = match (layers.is_empty(), swapped) {
+                (_, true) => "Replace media",
+                (true, _) => "Import media",
+                (false, _) => "Add a picture to the cover",
             };
             self.edit(label, edits);
+        }
+        if let Some(words) = told {
+            self.import_problem(&then, words);
         }
         if self.media.browser.source != MediaSource::Catalog && !ids.is_empty() {
             let visible: std::collections::HashSet<_> = self.media_ids().into_iter().collect();
@@ -345,10 +434,10 @@ impl Studio {
             confirm_label: Some("Choose".into()),
             ..FileDialogOptions::default()
         };
-        tx.open_file(options, move |s: &mut Studio, answer, _| {
-            if let Ok(Some(file)) = answer {
-                s.put_back(&asset, file);
-            }
+        tx.open_file(options, move |s: &mut Studio, answer, _| match answer {
+            Ok(Some(file)) => s.put_back(&asset, file),
+            Ok(None) => {}
+            Err(error) => s.import_problem(&Then::Nothing, no_dialog(&error)),
         });
     }
 
@@ -470,13 +559,27 @@ impl Studio {
     /// Follows files dragged in from another app. They are not read before they are dropped, so
     /// only the place is known.
     pub fn files_over(&mut self, at: [f32; 2], free: bool) {
+        self.media.landing = self.files_landing(at, free);
+    }
+
+    /// Focus mode hides the timeline, which still remembers where it was.
+    fn files_landing(&self, at: [f32; 2], free: bool) -> Option<Landing> {
+        if self.review.focus {
+            return None;
+        }
         let project = self.history.project();
-        self.media.landing = self.timeline.land(at, 0, free, None, project);
+        self.timeline.land(at, 0, free, None, project)
+    }
+
+    /// Imports files and attaches them to the message being typed.
+    pub fn drop_files_on_chat(&mut self, files: &[PathBuf]) {
+        self.media.dropping_on_chat = false;
+        self.chat.local.notice = None;
+        self.import(files.to_vec(), Then::Mention);
     }
 
     pub fn drop_files(&mut self, files: &[PathBuf], at: Option<[f32; 2]>, free: bool) {
-        let project = self.history.project();
-        let landing = at.and_then(|at| self.timeline.land(at, 0, free, None, project));
+        let landing = at.and_then(|at| self.files_landing(at, free));
         (self.media.landing, self.media.dropping) = (None, false);
         let then = match landing {
             Some(landing) => Then::Add {
@@ -665,13 +768,13 @@ impl Studio {
                         return;
                     }
                     let (edits, clips) = v.insert(p, at);
-                    self.edit("Insert template", edits);
+                    self.edit("Insert design", edits);
                     self.timeline.selected = clips.into_iter().collect();
                     self.timeline.show_selected(self.history.project());
                 } else {
                     if then == Then::Cover {
                         self.media
-                            .complain("Templates go on the timeline, not on the cover.".into());
+                            .complain("Designs go on the timeline, not on the cover.".into());
                     }
                     return;
                 }
@@ -746,6 +849,11 @@ impl Studio {
             }
         }
     }
+}
+
+fn no_dialog(error: &impl std::fmt::Display) -> String {
+    tracing::warn!(%error, "no file dialog");
+    format!("Couldn't open the file dialog: {error}.")
 }
 
 #[cfg(test)]
