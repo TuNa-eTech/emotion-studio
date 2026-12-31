@@ -13,6 +13,7 @@ use unicode_normalization::UnicodeNormalization;
 mod exceptions;
 mod package;
 mod variants;
+pub mod video;
 pub use variants::{Conflict, Sync};
 #[cfg(test)]
 mod tests;

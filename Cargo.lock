@@ -727,13 +727,16 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "emotion-project",
+ "image",
  "objc2-foundation",
  "png 0.18.1",
+ "rustybuzz",
  "serde",
  "serde_json",
  "sha2",
  "tempfile",
  "thiserror 2.0.21",
+ "tiny-skia",
  "ttf-parser",
  "unicode-normalization",
 ]

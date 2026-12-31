@@ -1,0 +1,10 @@
+{
+  "schema":"brand-video.v1", "session":"P2", "revision":1, "mode":"create", "language":"en",
+  "intent":"Build a reusable kit from this clip. Focus on my channel logo and where it sits.",
+  "rangeMs":[0,3000],
+  "samples":[
+    {"id":"L","atMs":500,"scene":"C1","width":640,"height":360},
+    {"id":"M","atMs":1500,"scene":"C2","width":640,"height":360},
+    {"id":"N","atMs":2500,"scene":"C3","width":640,"height":360}
+  ]
+}

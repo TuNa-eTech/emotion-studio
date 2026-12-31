@@ -1,0 +1,10 @@
+{
+  "schema":"brand-video.v1", "session":"P4", "revision":1, "mode":"create", "language":"en",
+  "intent":"Extract the reusable on-screen location title style for my travel series. Include its placement if consistent. Skip the other graphics.",
+  "rangeMs":[0,3000],
+  "samples":[
+    {"id":"T1","atMs":500,"scene":"C1","width":640,"height":360},
+    {"id":"T2","atMs":1500,"scene":"C2","width":640,"height":360},
+    {"id":"T3","atMs":2500,"scene":"C3","width":640,"height":360}
+  ]
+}

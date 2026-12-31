@@ -7,7 +7,14 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[[example]]
+name = "brand_video"
+test = true
+
 [dependencies]
+image = { version = "0.25", default-features = false }
+rustybuzz = "0.20"
+tiny-skia = "0.12"
 base64 = "0.22"
 ttf-parser = "0.25.1"
 emotion-project.workspace = true
