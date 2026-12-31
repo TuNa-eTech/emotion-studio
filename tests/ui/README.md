@@ -49,6 +49,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | sign-in-offline | With no server to reach, signing in says why it failed and can be tried again. |
 | chat, reference, workflow, escape | Start suggestions using the three shortcuts. Escape dismisses abilities while keeping the draft and focus. |
 | catalog, focus | Catalog offers an insertion action. Focus mode retains Chat and Preview and hides Media and Timeline. |
+| chat-files, chat-files-refused, chat-files-focus | Drop a picture on Chat: it is in the project and attached to the message, not on the timeline. A font is refused with the reason in Chat. In focus mode a picture dropped on the preview becomes a clip. |
 | forward, keyboard | The button and period shortcut each move forward one frame. |
 | post, post-undo | At 860 × 560, type a title and a description with every clip selected. ⌘D and ⌘G stay away from the timeline, the button says "Copied", and undo takes back only the description. Redo is then enabled in the timeline actions menu, as the toolbar has no room for its button at this size. |
 | cover, cover-delete | At 860 × 560, add a line of text to the cover, hide the video's text and go one frame on. Delete removes the layer and leaves the clips alone. |

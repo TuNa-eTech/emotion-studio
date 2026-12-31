@@ -360,9 +360,11 @@ impl Studio {
             confirm_label: Some("Choose".into()),
             ..FileDialogOptions::default()
         };
-        tx.open_folder(options, |s: &mut Studio, answer, _| {
-            if let Ok(Some(folder)) = answer {
-                s.look_in(folder);
+        tx.open_folder(options, |s: &mut Studio, answer, _| match answer {
+            Ok(Some(folder)) => s.look_in(folder),
+            Ok(None) => {}
+            Err(error) => {
+                s.projects.problem = Some(format!("Couldn't open the file dialog: {error}."));
             }
         });
     }

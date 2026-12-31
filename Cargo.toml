@@ -30,6 +30,7 @@ rune = { git = "https://github.com/anomalyco/rune", rev = "1d1f137e66098df549ae0
     "media", "macos-media",                       # NativeSurface (preview), audio mixer, thumbnails, waveforms
     "accessibility", "a11y-tree",
     "desktop-shell", "macos-standard-menus",
+    "native-file-dialog",                         # without it every Open, Save and folder dialog fails
     "devtools", "headless", "json",               # --snap/--tree/--script in debug builds, prefs
 ] }
 # Only the widgets this editor needs; `studio` and `syntax` (80 lexers) are off.

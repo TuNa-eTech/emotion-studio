@@ -37,6 +37,9 @@ fn allowed(name: &str) -> Result<&'static [&'static str]> {
     })
 }
 
+/// Rune leaves Open, Save and folder dialogs out unless asked.
+const DIALOGS: &str = "native-file-dialog";
+
 fn architecture(meta: &Value) -> Result<()> {
     for package in meta["packages"]
         .as_array()
@@ -54,6 +57,14 @@ fn architecture(meta: &Value) -> Result<()> {
             }
             if target == "rune" || target.starts_with("rune-") {
                 ensure!(name == APP, "{name} must remain independent of Rune");
+            }
+            // Scripted runs answer dialogs themselves, so only this notices that the app cannot.
+            if target == "rune" && dep["features"].is_array() {
+                let features = dep["features"].as_array().context("Rune features")?;
+                ensure!(
+                    features.iter().any(|f| f == DIALOGS),
+                    "Rune needs {DIALOGS}, or no file dialog opens"
+                );
             }
         }
     }
@@ -362,6 +373,17 @@ mod tests {
         i.add("crates/harness/src/lib.rs");
         assert!(i.packages.contains(HARNESS));
         assert_eq!(i.risk, 4);
+        execute("architecture").unwrap();
+    }
+
+    #[test]
+    fn the_app_can_open_file_dialogs() {
+        let app = |features: &[&str]| {
+            let rune = json!({"name":"rune","path":null,"features":features});
+            architecture(&json!({"packages":[{"name":APP,"dependencies":[rune]}]}))
+        };
+        assert!(app(&["desktop-shell", DIALOGS]).is_ok());
+        assert!(app(&["desktop-shell"]).is_err());
         execute("architecture").unwrap();
     }
 
