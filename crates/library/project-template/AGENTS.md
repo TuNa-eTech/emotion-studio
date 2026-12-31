@@ -6,6 +6,8 @@ For creative work, read `studio skill fframes-video` and `studio skill fframes-v
 
 For a cover, a thumbnail or the title and description of a post, use [social-post](.agents/skills/social-post/SKILL.md), also with `studio skill social-post`, instead of the video skill.
 
+To save a video as a reusable template or make one from a template, use [video-template](.agents/skills/video-template/SKILL.md), also with `studio skill video-template`.
+
 # How to work
 
 1. Read the current `project.json` each turn. Handle each `<request>` separately. Resolve “here” and numbered targets from its `<context>`, playhead, selection and pins. Verify IDs and frame ranges against the current timeline. Never substitute a similar clip. Ask only when missing information affects the result.

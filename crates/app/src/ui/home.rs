@@ -7,7 +7,7 @@ use rune::{El, Icon, Tx, col, el, icon, row, text};
 use rune::{PopupItem, PopupMenu};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 
-use super::page::{GAP, grid, heading, muted, room, sheet, small, title};
+use super::page::{grid, heading, muted, room, sheet, small, title};
 use super::{icons, sidebar};
 use crate::pages::Page;
 use crate::projects::age;
@@ -44,6 +44,14 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             |s, _| s.new_project(),
         ),
         start(
+            &icons::TEMPLATE,
+            "New from template",
+            "Put new footage into a video you made before",
+            "home-template",
+            k,
+            |s, _| s.go(Page::Templates),
+        ),
+        start(
             &icons::IMPORT,
             "Import projects",
             "Copy projects from another folder",
@@ -60,8 +68,7 @@ pub fn view(s: &Studio, width: f32, k: &Kit) -> El {
             |s, _| s.go(Page::Projects),
         ),
     ];
-    let side = ((room - 2.0 * GAP) / 3.0).floor();
-    let ways = row().gap(GAP).children(ways.map(|way| way.w(side)));
+    let ways = grid(room, 240.0, ways.len(), |i, width| ways[i].clone().w(width));
     let shelf = &s.projects.shelf;
     let mut recent = shelf.sorted(&s.projects.entries);
     recent.retain(|e| !shelf.is_archived(&e.id));

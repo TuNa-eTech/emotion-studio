@@ -650,20 +650,42 @@ impl Studio {
         self.finish_writing();
         self.save();
         self.projects.saver.flush();
-        let before = self.chat.working.as_mut().map(|w| &mut w.before);
-        super::delivery::register(
-            &ctx.library,
-            &self.projects.open,
-            &ctx.project,
-            &mut self.history,
-            before,
-            assets,
-        )?;
+        let old = self.chat.working.as_ref().map(|w| w.before.clone());
+        let known = old.as_ref().map(|before| self.known(before));
+        match (&mut self.chat.working, known) {
+            // A template was filled in this turn. Its fonts are not in the turn's first document.
+            (Some(w), Some(mut allowed))
+                if !Arc::ptr_eq(&allowed, &w.before) && self.projects.open == ctx.project =>
+            {
+                super::delivery::register_as(
+                    "Generated media",
+                    &ctx.library,
+                    &ctx.project,
+                    &mut self.history,
+                    &mut w.before,
+                    &mut allowed,
+                    assets,
+                )?;
+                if let Some(old) = &old {
+                    self.rebase_template(old, allowed);
+                }
+            }
+            (working, _) => super::delivery::register(
+                &ctx.library,
+                &self.projects.open,
+                &ctx.project,
+                &mut self.history,
+                working.as_mut().map(|w| &mut w.before),
+                assets,
+            )?,
+        }
         let waker = self.chat.waker();
+        let known = self.chat.working.as_ref().map(|w| self.known(&w.before));
         if let Some(w) = &mut self.chat.working
+            && let Some(known) = known
             && !w.watcher.finished()
         {
-            w.watcher = Watcher::spawn(ctx.library.folder(&ctx.project), w.before.clone(), waker);
+            w.watcher = Watcher::spawn(ctx.library.folder(&ctx.project), known, waker);
         }
         for a in assets {
             self.media.importer.prepare(a, &ctx.files, ctx.doc.fps);

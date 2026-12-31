@@ -1,6 +1,6 @@
 # Rune UI checks
 
-Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh), [Brand Chat](brand-chat.sh) [Chat replies](chat-reply.sh) and [generation](generation.sh) CLI stubs. Generation cases use a loopback HTTP simulator and a temporary session. The debug fixture is limited to scripted Rune runs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
+Run `cargo xtask verify --ui` from the workspace on a macOS development machine with the normal app build dependencies. The runner builds the debug app once and launches a fresh process with a temporary home, preferences and project library per case. It uses the Demo project. The agent scenarios use private copies of the offline [Editor](dna-agent.sh), [DNA Chat](dna-chat.sh), [Brand Chat](brand-chat.sh) [Chat replies](chat-reply.sh), [Video template](template.sh) and [generation](generation.sh) CLI stubs. Generation cases use a loopback HTTP simulator and a temporary session. The debug fixture is limited to scripted Rune runs. Each case times out after 60 seconds. Avoid simultaneous runs in one checkout because they write the same evidence paths.
 
 Review `out/verification/ui/<case>/` for the Rune script, stderr log, final element tree and screenshot. A failed image comparison also saves a white-on-black difference mask. A scenario that fails before its screenshot may only have a log and script.
 
@@ -11,7 +11,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | brand-update, brand-sources | Resolve a color conflict, retain a custom role and publish from kit chat. Open /sources and type a URL without fetching. |
 | brand-author, brand-exception | At 860 × 560, enter a custom style and publish it or persist a clip exception and reopen Review. |
 | desktop, narrow | Panel and composer controls fit and do not overlap their neighbours. Always allow is focusable. Sidebar collapses at 1024 × 650. |
-| scroll | Scroll the abilities list on a narrow window. The last of twelve items must fit inside the popup. |
+| scroll | Scroll the abilities list on a narrow window. The last of thirteen items must fit inside the popup. |
 | billing-signed-out, billing-free, billing-keyboard | Open Plans & credits from the sidebar or via ⌘K at 860 × 560. Signed-out users see Sign in. A signed-in Free user sees the published Pro offer and upgrade action. |
 | billing-sandbox | Use a simulated Free account at 860 × 560. Check the test-card warning and upgrade action. Ordinary sessions must never show the sandbox warning. |
 | billing-pro, billing-custom, billing-invalid | Open the page from the account menu at 1280 × 720. Check the preset USD amount and credit preview, then replace the amount from the sidebar at 860 × 560. Verify focus, the preview for $7 and a disabled action above the $100 fixture limit. No checkout opens. |
@@ -24,6 +24,10 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | generation-reattach | Pin a Preview frame, interrupt submission and expire the upload. Reattach a frame after confirmed absence, confirm the new quote and check one Media result. |
 | generation-recover, generation-failed | Inspect explicit recovery for a missing POST and verify that terminal success and failure offer New request. |
 | generation-no-speech, generation-speech, generation-speech-tool | Check the Voiceover source from the Chat ability and Tools. Require verified availability, explicit selection, prompt focus and a priced action before spending. |
+| template-home-small, template-empty-small, template-list-small, template-details-small | At 860 × 560, reach the templates from Home and the sidebar, whose last place stays on screen. Check the empty list, a saved template with its slots, the old Brand kit by name and an older version. |
+| template-form-small, template-files-small | Fill a template with eight slots. Scroll to the last and type in it. Empty fields are not shown as errors. A dropped picture goes to the first slot that takes one. Create project stays off until nothing is missing. |
+| template-review-small, template-save-small | Save the Demo project as a template from the command palette or the page. Nothing is on disk before Save, which the space bar presses. |
+| template-agent-small, template-proposal-small | A disposable agent proposes a template with the real `studio template` commands while Always allow is on. Chat offers Review, and nothing is saved. The review shows the agent's name for it. |
 | home, search | Opening the page or command palette focuses its input. |
 | dna-style, dna-pin | Find Bếp using `@Bep`, supply the matching dish and use a rule once at 860 × 560 or pin its version for the project. |
 | dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, select a project observation and accept it, or approve one simulated proposal in a disposable folder. |
@@ -59,6 +63,8 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | export | The dialog is on screen with focus on its close action. |
 
 To check just the chat approval flow with a freshly built debug app, run `EMOTION_CASES=allow,permission,retry,reply,notice cargo test -p xtask emotion_chat_windows -- --ignored`.
+
+The same test takes the names of the template scenarios, for example `EMOTION_CASES=home,list,details,form,files,review,save,agent,proposal`. A whole scenario name works too, for example `EMOTION_CASES=desktop,narrow,catalog`.
 
 The four PNGs here are macOS reference images captured with Rune at scale 1. For desktop, narrow, chat and typing, a pixel counts as changed if any RGBA channel differs by more than 32. More than 1% changed pixels fails the scenario. This catches broad changes while allowing small rasterization differences. The tree checks cover specific controls that may be smaller than this threshold.
 

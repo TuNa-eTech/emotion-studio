@@ -22,6 +22,7 @@ pub enum Command {
     SaveBrand,
     ApplyBrand,
     CheckBrand,
+    SaveTemplate,
     Reveal,
     Export,
     ToggleSidebar,
@@ -49,6 +50,7 @@ impl Command {
             Self::ApplyBrand => "Apply brand",
             Self::CheckBrand => "Check brand",
             Self::SaveDna => "Save as Creative DNA",
+            Self::SaveTemplate => "Save as video template",
             Self::Reveal => "Show project in Finder",
             Self::Export => "Export video",
             Self::ToggleSidebar => "Open or collapse the sidebar",
@@ -100,6 +102,7 @@ impl Studio {
             Page::Home => self.pages.idea.focused = true,
             Page::CreativeDna => self.refresh_dna(),
             Page::BrandKits => self.refresh_brands(),
+            Page::Templates => self.open_templates(),
             _ => {}
         }
     }
@@ -124,6 +127,13 @@ impl Studio {
                 self.brand_back();
                 return Some(true);
             }
+        }
+        if self.pages.now == Page::Templates
+            && self.pages.palette.is_none()
+            && event.key == Key::Escape
+            && self.templates_back()
+        {
+            return Some(true);
         }
         if self.pages.now == Page::CreativeDna
             && self.pages.palette.is_none()
@@ -204,6 +214,7 @@ impl Studio {
             Command::ApplyBrand,
             Command::CheckBrand,
             Command::SaveDna,
+            Command::SaveTemplate,
             Command::Reveal,
             Command::Export,
             Command::ToggleSidebar,
@@ -257,6 +268,7 @@ impl Studio {
             Command::Open(id) => self.visit(&id),
             Command::New => self.new_project(),
             Command::SaveDna => self.dna_from_project(),
+            Command::SaveTemplate => self.template_from_project(),
             Command::SaveBrand => self.brand_capture_start(),
             Command::ApplyBrand => self.brand_use_default(false),
             Command::CheckBrand => self.brand_use_default(true),

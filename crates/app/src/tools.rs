@@ -26,7 +26,9 @@ studio ai providers    lists supported providers. Use studio ai models or studio
 studio ai voices CONNECTION   lists voices and aliases
 studio ai usage        shows project request limits and reservations
 studio ai status PLAN  checks a proposal. Use studio ai results PLAN for outputs.
+studio template facts  lists the parts of this video. Use studio template save, list, show, fill and measure as studio skill video-template says.
 studio skill           lists the built-in skills
+studio skill video-template  reads how to save a video as a template and make videos from one
 studio skill social-post     reads how to make a cover and write a post
 studio skill fframes-video   reads the bundled fframes guide
 studio skill fframes-video REFERENCE   reads 3d, api, audio, captions or design
@@ -57,6 +59,10 @@ const COMPILES: Duration = Duration::from_secs(90);
 pub fn install() -> std::io::Result<tempfile::TempDir> {
     let folder = command_dir()?;
     let exe = std::env::current_exe()?;
+    // A test is no `studio`. Runs that measure agents bring a built one.
+    #[cfg(test)]
+    let exe = std::env::var_os("EMOTION_MEASURE_HELPERS")
+        .map_or(exe, |folder| PathBuf::from(folder).join(NAME));
     std::fs::copy(
         &exe,
         folder
@@ -152,9 +158,14 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
         ["help" | "--help"] => Ok(HELP.into()),
         ["schema"] => Ok(emotion_library::skills::PROJECT_FORMAT.into()),
         ["tools", ..] => crate::agent_tools::command(args, folder),
+        ["template", rest @ ..] => crate::templates::agent::command(rest, folder),
         ["ai"] | ["ai", "help" | "--help"] => Ok(HELP.into()),
         ["ai", rest @ ..] => crate::ai::bridge::command(rest, folder),
-        ["skill"] => Ok("studio skill fframes-video\nstudio skill social-post".into()),
+        ["skill"] => Ok(
+            "studio skill fframes-video\nstudio skill social-post\nstudio skill video-template"
+                .into(),
+        ),
+        ["skill", "video-template"] => Ok(emotion_library::skills::VIDEO_TEMPLATE.into()),
         ["skill", "social-post"] => Ok(emotion_library::skills::SOCIAL_POST.into()),
         ["skill", "fframes-video"] => Ok(emotion_library::skills::FFRAMES_VIDEO.into()),
         ["skill", _] => Err("Unknown skill. Use studio skill to list them.".into()),

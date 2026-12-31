@@ -130,7 +130,8 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     let body = match args {
         ["image" | "video", _, "--stdin"]
         | ["propose" | "generate", "--stdin"]
-        | ["tools", "run" | "place", "--stdin"] => {
+        | ["tools", "run" | "place", "--stdin"]
+        | ["template", "save" | "fill", "--stdin"] => {
             let mut data = String::new();
             std::io::stdin()
                 .take(LIMIT + 1)
@@ -140,7 +141,8 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         }
         ["image" | "video", _, json]
         | ["propose" | "generate", json]
-        | ["tools", "run" | "place", json] => json.to_string(),
+        | ["tools", "run" | "place", json]
+        | ["template", "save" | "fill", json] => json.to_string(),
         _ => String::new(),
     };
     if body.len() > LIMIT as usize {
@@ -152,6 +154,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         args: match args {
             [op @ ("generate" | "propose"), _] => vec![op.to_string()],
             ["tools", op @ ("run" | "place"), _] => vec!["tools".into(), op.to_string()],
+            ["template", op @ ("save" | "fill"), _] => vec!["template".into(), op.to_string()],
             [tool @ ("image" | "video"), n, _] => vec![tool.to_string(), n.to_string()],
             _ => args.iter().map(|s| s.to_string()).collect(),
         },
@@ -215,6 +218,7 @@ impl Studio {
             let args: Vec<_> = q.args.iter().map(String::as_str).collect();
             match args.as_slice() {
                 ["tools", rest @ ..] => self.agent_tools(rest, &q.body, draft.as_deref()),
+                ["template", rest @ ..] => self.template_command(rest, &q.body, draft.as_deref()),
                 _ => self.ai_command(&args, &q.body),
             }
             .and_then(|v| serde_json::to_string(&v).map_err(|_| "Result too large".into()))

@@ -28,6 +28,7 @@ mod index;
 mod review;
 pub mod skills;
 mod source;
+pub mod templates;
 pub use index::{LibraryIndex, LibraryItem};
 
 pub use review::{Problem, keep_before, review};

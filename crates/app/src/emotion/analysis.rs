@@ -130,7 +130,7 @@ fn decode(
     reader.join().map_err(|_| "Cannot decode media.".into())
 }
 
-pub(super) fn measure(
+pub(crate) fn measure(
     folder: &Path,
     p: &Project,
     args: &Value,

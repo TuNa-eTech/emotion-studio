@@ -86,3 +86,31 @@ EMOTION_MEASURE_RESUME=1234567890 EMOTION_MEASURE_CHOICES=/absolute/path/choices
 Replace the numeric placeholder before running. The offline command joins letters with `key.json` and writes `judgement.json`. Best outranks Equal, which outranks Unusable. Matching scores tie. Each pair has wins, equals and losses by category and overall. The lost list names requests and competitors.
 
 Read `summary.md` for the four targets and `results.json` for individual observations. Missing values mean unavailable or inapplicable. Claude calls count distinct reported assistant message IDs. Codex turn totals do not establish a model-call count. Token counts use reported input plus output including cached input. First save is the first changed project observed through review, sampled about every 10 ms. The runner groups reviewed saves with History and compares one undo with the full original. A no-op has no undo result. Each pair folder holds the saved project and six pictures when rendering succeeds. Open-ended creative changes and chart source checks still need human review. Stills cannot establish the quality of audio edits.
+
+## Measure the video template skill
+
+Twenty [cases](../crates/app/src/account/measure/templates/cases.json) save or fill templates of films with a known answer, and twenty [requests](../crates/app/src/account/measure/templates/triggers.json) check whether an agent goes for templates at the right moment. Unlike the comparison above, every pair runs the whole app without its window in a process and library of its own, so the `studio template` commands work.
+
+The app alone costs nothing and is the mark to beat. This prints its result on the ten saves. It got 39 of 43 parts and 6 of 10 cases on 31 December 2026.
+
+```sh
+cargo test -p emotion-studio films_have_answers -- --nocapture
+```
+
+Check the runner with a fake Claude, also for free. Use a new isolated `HOME`, `RUNE_PREFS_DIR` and `EMOTION_STUDIO_LIBRARY` as described at the start of this page, and touch `$HOME/isolated-worker-test`. Copy a debug build to a private folder as `studio`.
+
+```sh
+EMOTION_MEASURE_HELPERS=/absolute/folder \
+"$TEST_BINARY" --ignored --exact account::measure::templates::run::scripted --nocapture
+```
+
+Only the account owner should run the next command. Sign in to the chosen agents in the isolated environment first. `EMOTION_MEASURE_REQUESTS` takes ids, or `save`, `fill` and `ask` for all of a kind. `EMOTION_MEASURE_SKILL=both` also runs each case with an agent that is told to leave the skill alone. `EMOTION_MEASURE_LANGUAGE=en` sends the English words. The limit counts every message, including the prepared answer to a question, and pairs of a run that is resumed.
+
+```sh
+EMOTION_MEASURE_PAID=yes EMOTION_MEASURE_AGENTS=Emotion,Claude EMOTION_MEASURE_MODEL=emotion-1 \
+EMOTION_MEASURE_REQUESTS=save,fill EMOTION_MEASURE_SKILL=both EMOTION_MEASURE_LIMIT=92 \
+EMOTION_MEASURE_HELPERS=/absolute/folder \
+"$TEST_BINARY" --ignored --exact account::measure::templates::run::paid --nocapture
+```
+
+Read `summary.md` for each agent against the targets, then `log.txt` and `plan.json` of the pairs that failed. Fix the cause they share in the skill, never one case. `blind.html` shows the filled videos without names and is judged as above. Token counts are not recorded here. Antigravity is not part of the comparison.

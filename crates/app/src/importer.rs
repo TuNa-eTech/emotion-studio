@@ -39,6 +39,10 @@ pub enum Then {
         track: Option<String>,
         at: u32,
     },
+    /// Show the first in the place of what a clip shows.
+    Replace {
+        clip: String,
+    },
     /// Put the pictures on the cover.
     Cover,
     /// Name them in the message being typed.
@@ -479,28 +483,7 @@ fn read(
     expected: Option<&Asset>,
 ) -> Result<Asset, String> {
     // Before copying, so that nothing is left of what cannot be used.
-    let found = emotion_render::probe(source).map_err(|e| reason(&e))?;
-    let frames = |seconds: f64| ((seconds * f64::from(fps)).round() as u32).max(1);
-    let media = match found {
-        Probe::Image {
-            size: [width, height],
-        } => Media::Image { width, height },
-        Probe::Video {
-            size: [width, height],
-            turn,
-            seconds,
-            sound,
-        } => Media::Video {
-            width,
-            height,
-            turn,
-            frames: frames(seconds),
-            sound,
-        },
-        Probe::Audio { seconds } => Media::Audio {
-            frames: frames(seconds),
-        },
-    };
+    let media = media(source, fps)?;
     // A library item may have changed since indexing. Verify the content before writing
     // it, preserving the project filename even if another copy used a different extension.
     let file = if let Some(a) = expected {
@@ -523,6 +506,46 @@ fn read(
         name: expected.map_or_else(|| name(path), |a| a.name.clone()),
         file: file.file,
         media,
+    })
+}
+
+/// What a file is, read where it lies. The id stands for its path, as nothing was copied.
+pub(crate) fn inspect(path: &Path, fps: u32) -> Result<Asset, String> {
+    if path.is_symlink() || !path.is_file() {
+        return Err("choose a video, picture or sound file".into());
+    }
+    let media = readable(path, |source| media(source, fps))?;
+    Ok(Asset {
+        id: emotion_ai_core::digest(path.as_os_str().as_encoded_bytes()),
+        name: name(path),
+        // It has none in a project yet. Documents want a name all the same.
+        file: "not-imported".into(),
+        media,
+    })
+}
+
+fn media(source: &Path, fps: u32) -> Result<Media, String> {
+    let found = emotion_render::probe(source).map_err(|e| reason(&e))?;
+    let frames = |seconds: f64| ((seconds * f64::from(fps)).round() as u32).max(1);
+    Ok(match found {
+        Probe::Image {
+            size: [width, height],
+        } => Media::Image { width, height },
+        Probe::Video {
+            size: [width, height],
+            turn,
+            seconds,
+            sound,
+        } => Media::Video {
+            width,
+            height,
+            turn,
+            frames: frames(seconds),
+            sound,
+        },
+        Probe::Audio { seconds } => Media::Audio {
+            frames: frames(seconds),
+        },
     })
 }
 

@@ -336,6 +336,7 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
     let mut selected = s.timeline.selected_clips(&project);
     let cuts = selected.any(|c| c.start < playhead && playhead < c.end());
     let open = !project.is_locked(&clip.track);
+    let shows = clip.content.asset().is_some();
     let id = clip.id.clone();
     let grouped = project.groups.iter().any(|g| g.contains(&id));
     let menu = PopupMenu::new()
@@ -343,6 +344,7 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
         .item(PopupItem::new("note", "Comment on time"))
         .item(PopupItem::new("loop", "Loop clip"))
         .item(PopupItem::new("after", "Add media after clip…").enabled(open))
+        .item(PopupItem::new("replace", "Replace media…").enabled(open && shows))
         .separator()
         .item(PopupItem::new("copy", "Copy   ⌘C"))
         .item(PopupItem::new("cut", "Cut   ⌘X").enabled(open))
@@ -366,6 +368,7 @@ fn clip_menu(s: &mut Studio, at: PointerEvent, tx: &mut Tx) {
             Some("chat") => s.attach_time(tx),
             Some("note") => s.comment_time(tx),
             Some("after") => after_menu(s, &id, tx),
+            Some("replace") => s.replace_media(&id, tx),
             Some("loop") => {
                 if let Some(c) = s.history.project().clip(&id) {
                     let start = c.start;

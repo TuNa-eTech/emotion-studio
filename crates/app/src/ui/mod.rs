@@ -30,6 +30,7 @@ mod settings;
 mod sidebar;
 pub(crate) mod splash;
 mod stage;
+mod templates;
 mod timeline;
 mod timeline_ink;
 mod toolbar;
@@ -101,6 +102,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         Page::Settings => unreachable!(),
         Page::BrandKits => Some(brand::view(s, l.content, &k)),
         Page::CreativeDna => Some(dna::view(s, l.content, &k)),
+        Page::Templates => Some(templates::view(s, l.content, &k)),
         Page::Inspirations => Some(later::inspirations(s, l.content, &k)),
         Page::Publish => Some(later::publish(s, l.content, &k)),
     };

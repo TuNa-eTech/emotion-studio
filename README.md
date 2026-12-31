@@ -160,9 +160,19 @@ Gõ **/tools** rồi nhấn Enter để tự chạy công cụ local, kể cả 
 4. Thử `/review` để kiểm tra dự án rồi render ảnh. `/voice-mix` hạ nhạc và thêm fade. `/captions` cho dán SRT/VTT hoặc chọn tệp UTF-8 từ menu thẻ. `/storyboard` dùng mỗi dòng làm một lớp chữ theo thứ tự thời gian. `/footage` so hai frame, `/podcast` đồng bộ hai bản thu trên hai track theo âm thanh.
 5. Công việc nặng có bước **Run** và cho xem kết quả trước khi giữ hoặc nhập vào Media. Chọn **To chat** để soạn yêu cầu khác. Dùng **Stop** hoặc `/stop` để dừng. Tác vụ chưa xong khi thoát sẽ chờ duyệt lại. File xem thử nằm trong bộ nhớ tạm, hãy nhập kết quả cần giữ trước khi chuyển dự án.
 
+### Video templates
+
+Lưu một video đã dựng thành mẫu, rồi làm video mới bằng cách thay cảnh quay và chữ. Nhịp cắt, logo, nhạc, màu và chuyển động giữ nguyên.
+
+1. Mở video, nhấn ⌘K và chọn **Save as video template**, hoặc nhờ agent trong Chat. App chia video thành các phần và gợi ý phần nào giữ, phần nào thay, phần nào phải làm lại cho từng video. Bạn sửa gợi ý, đặt tên cho từng chỗ cần thay, xem kết quả thử với cảnh cũ rồi mới lưu. Agent chỉ đề xuất được, không tự lưu, kể cả khi bật Always allow.
+2. Ở **Home**, chọn **New from template**, rồi **New video**. Thả cảnh quay, điền chữ và nhấn **Create project**. **Ask agent** tạo project với các file đã chọn và soạn sẵn tin nhắn để agent chọn đoạn đẹp trong cảnh quay.
+3. Thả nhiều file vào form để làm nhiều video một lượt, mỗi file một project. Sau đó **Export all** xuất lần lượt vào thư mục bạn chọn.
+
+Mẫu không chứa cảnh quay cũ, chỉ giữ một ảnh minh họa cho mỗi chỗ cần thay. Sửa hoặc xóa mẫu không ảnh hưởng các project đã tạo. Để chỉ đổi file của một clip mà giữ vị trí và thời lượng, mở menu của clip và chọn **Replace media…**. Chi tiết nằm trong [spec](docs/specs/video-templates.md).
+
 ### Skill cho agent
 
-Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và hai skill tích hợp. [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md) dùng để dựng video, kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D. [social-post](crates/library/project-template/.agents/skills/social-post/SKILL.md) dùng để làm cover và viết title, description đăng mạng xã hội.
+Mỗi project có [AGENTS.md](crates/library/project-template/AGENTS.md) và các skill tích hợp. [fframes-video](crates/library/project-template/.agents/skills/fframes-video/SKILL.md) dùng để dựng video, kèm năm tài liệu về thiết kế, âm thanh, phụ đề, API và 3D. [social-post](crates/library/project-template/.agents/skills/social-post/SKILL.md) dùng để làm cover và viết title, description đăng mạng xã hội. [video-template](crates/library/project-template/.agents/skills/video-template/SKILL.md) dùng để lưu video đã dựng thành mẫu và làm video mới từ mẫu.
 
 Trong Chat, bạn có thể nhắn “Emotion Studio, làm intro 5 giây” hoặc “Làm intro 5 giây”. Mỗi lượt chat đều kèm hướng dẫn dùng `fframes-video` mặc định khi dựng, chỉnh sửa, kiểm tra và xuất video. Bạn không cần gọi tên skill hay gắn thẻ `#`. Nếu bạn chỉ hỏi về app, agent sẽ trả lời và giữ nguyên project.
 
@@ -172,7 +182,7 @@ Mỗi project app tạo ra cũng là một crate Rust dùng fframes. Cảnh vi�
 
 App đóng gói sẵn nội dung và tạo một bộ dùng chung cho mỗi phiên bản trong thư mục `.emotion-studio` của thư viện. [Codex](https://developers.openai.com/codex/skills/) và [Antigravity](https://antigravity.google/docs/skills/) dùng `.agents/skills`. Khi chọn [Claude](https://code.claude.com/docs/en/skills), app bổ sung `CLAUDE.md` và `.claude/skills`. Trên macOS các file này là liên kết tương đối. App giữ lại file riêng của bạn và cập nhật liên kết do app quản lý khi mở project cũ. Nếu chuyển riêng một project sang thư viện khác, mở lại bằng Emotion Studio để khôi phục các liên kết.
 
-Agent có thể đọc skill bằng `studio skill fframes-video`, `studio skill social-post` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
+Agent có thể đọc skill bằng `studio skill fframes-video`, `studio skill social-post`, `studio skill video-template` và tra cứu âm thanh bằng `studio skill fframes-video audio` ngay cả khi không truy cập được liên kết. Việc đọc skill không cần mạng. Gửi tin cho agent vẫn dùng CLI và tài khoản bạn đã chọn.
 
 ### Thêm ngữ cảnh với dấu +
 

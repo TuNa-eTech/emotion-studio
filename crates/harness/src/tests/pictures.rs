@@ -28,6 +28,7 @@ fn looking_at_a_cover_with_no_frames_does_not_panic() {
                 pictures: &mut parts,
                 waited: Duration::ZERO,
                 limit: 12,
+                vision: true,
             };
             let look = tools::catalog(true)
                 .into_iter()

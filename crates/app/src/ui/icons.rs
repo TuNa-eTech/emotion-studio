@@ -70,6 +70,7 @@ phosphor! {
     HOME = "house";
     BRAND = "palette";
     DNA = "dna";
+    TEMPLATE = "layout";
     BOOKMARK = "bookmark-simple";
     PUBLISH = "paper-plane-tilt";
     PROJECTS = "cards-three";

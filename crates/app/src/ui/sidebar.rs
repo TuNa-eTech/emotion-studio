@@ -40,7 +40,12 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, over: &mut Vec<El>) -> El {
         .w(zone.size)
         .h_full()
         .gap(2.0);
-    let side = if open { side } else { side.items_center() };
+    // Folded, every place has to fit the smallest window.
+    let side = if open {
+        side
+    } else {
+        side.items_center().gap(0.0)
+    };
     let places = Page::PLACES.map(|page| place(s, page, open, k));
     let side = side
         .child(head(open, k))
@@ -202,6 +207,7 @@ fn place_named(s: &Studio, page: Page, name: impl Into<String>, open: bool, k: &
         Page::Home => (&icons::HOME, "home"),
         Page::BrandKits => (&icons::BRAND, "brand-kits"),
         Page::CreativeDna => (&icons::DNA, "creative-dna"),
+        Page::Templates => (&icons::TEMPLATE, "video-templates"),
         Page::Inspirations => (&icons::BOOKMARK, "inspirations"),
         Page::Publish => (&icons::PUBLISH, "publish"),
         Page::Import => (&icons::IMPORT, "import-projects"),

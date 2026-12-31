@@ -194,7 +194,7 @@ impl Studio {
         if changed && matches!(self.exporter.end, Some(End::Done { .. })) {
             self.remember("export-folders", &self.exporter.recent.clone());
         }
-        changed || suggested
+        self.poll_export_queue() || changed || suggested
     }
 
     pub fn confirm_export_quit(&mut self, tx: &mut Tx) -> QuitResponse {

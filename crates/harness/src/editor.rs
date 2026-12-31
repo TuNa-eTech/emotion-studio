@@ -21,6 +21,10 @@ pub trait Editor {
     fn published(&mut self, saved: &Project, stop: &Stop<'_>);
     fn asset(&self, project: &Project, id: &str, seconds: f64) -> Result<Picture>;
     fn wait_budget(&mut self) -> &mut Duration;
+    /// A picture of each slot of a video template, with its name.
+    fn samples(&self, _template: &str) -> Vec<(String, Picture)> {
+        Vec::new()
+    }
 }
 
 pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) {
@@ -34,6 +38,12 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
         }}}}),
         run:|ctx,a| if let Some(place)=a.get("place"){invoke(ctx,&["tools","place"],place)}else{invoke(ctx,&["tools","run"],a)}
     });
+    tools.push(Tool{name:"template",label:"Video template",kind:StepKind::Edit,
+        definition:json!({"type":"function","function":{"name":"template",
+        "description":"Video templates: save this video as one, or fill one with new footage and words. Read guide topic template first. facts lists the parts of this video. save takes the choices in body and waits for review. list, then show with id. fill takes body with template and slots, dry true for the report only.",
+        "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
+          "action":{"enum":["facts","save","list","show","fill"]},"id":{"type":"string"},"body":{"type":"object"}}}}}),
+        run:template});
     if generate {
         tools.push(Tool{name:"generate",label:"Media",kind:StepKind::Other,
           definition:json!({"type":"function","function":{"name":"generate",
@@ -61,6 +71,25 @@ fn invoke(ctx: &mut Context<'_, '_>, args: &[&str], body: &Value) -> Result<Outp
         Output::Edited(text)
     } else {
         Output::Reply(text)
+    })
+}
+fn template(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
+    let action = string(a, "action")?;
+    let args = match action {
+        "facts" | "list" | "save" | "fill" => vec!["template", action],
+        "show" => vec!["template", action, string(a, "id")?],
+        _ => return Err("Use facts, save, list, show or fill.".into()),
+    };
+    let output = invoke(ctx, &args, &a["body"])?;
+    if action == "show" && ctx.vision {
+        let editor = ctx.host.editor().ok_or("Unavailable.")?;
+        for (slot, picture) in editor.samples(args[2]).iter().take(ctx.limit) {
+            crate::pictures::append(ctx.pictures, &format!("Old video, {slot}"), picture)?;
+        }
+    }
+    Ok(match output {
+        Output::Edited(text) => Output::Filled(text),
+        output => output,
     })
 }
 fn media(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
@@ -157,6 +186,23 @@ pub(crate) fn publishing_guide() -> String {
     )
 }
 
+/// The skill is about judgment. Only its section on commands knows how they are called.
+pub(crate) fn template_guide() -> String {
+    let skill = emotion_library::skills::VIDEO_TEMPLATE;
+    let body = skill.splitn(3, "---\n").nth(2).unwrap_or(skill);
+    let (before, rest) = body.split_once("## Commands\n").unwrap_or((body, ""));
+    let examples = rest.split_once("Save takes").map_or("", |(_, s)| s);
+    format!(
+        "{before}## Actions of the template tool\n\n\
+         - facts lists the parts of the open video, each with a letter\n\
+         - save with body checks, rehearses and hands it over for review\n\
+         - list, then show with id for slots, limits and a picture of each slot\n\
+         - fill with body, dry true to only get the report. The timeline has to be empty, or as your last fill in this turn left it\n\
+         - analyze_media gives pauses, loudness and cuts of a file. look shows frames, or a file by its asset ID\n\n\
+         In a report `!` stops the work and `?` needs your eyes.\n\nSave takes{examples}"
+    )
+}
+
 #[test]
 fn native_guides_use_editor_tools() {
     let post = publishing_guide();
@@ -164,7 +210,16 @@ fn native_guides_use_editor_tools() {
         post.contains("hide_text") && post.contains("description") && post.contains("layer an id")
     );
     assert!(format_guide().contains("scene.seconds()"));
-    for text in [post, format_guide(), crate::rules()] {
+    let template = template_guide();
+    for part in [
+        "## Save a video",
+        "## Make a video",
+        "\"follows\"",
+        "\"dry\"",
+    ] {
+        assert!(template.contains(part), "{part}");
+    }
+    for text in [post, template, format_guide(), crate::rules()] {
         assert!(!text.contains("studio "));
     }
 }

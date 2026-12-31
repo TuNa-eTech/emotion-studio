@@ -17,6 +17,7 @@ mod history;
 mod publishing;
 mod review;
 mod scene;
+pub mod template;
 
 pub use arrange::{Gesture, Spot};
 pub use asset::{Asset, Files, Media};

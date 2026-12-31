@@ -38,6 +38,33 @@ impl Editor for EditorHost {
             self.waiting.as_ref().unwrap().send(()).unwrap();
             return Ok(json!([{"state":"Running"}]).to_string());
         }
+        if args == ["template", "fill"] {
+            draft.tracks = vec![emotion_project::Track {
+                id: "kept".into(),
+                name: "Kept".into(),
+                locked: true,
+                ..Default::default()
+            }];
+            draft.clips = vec![emotion_project::Clip {
+                id: "order".into(),
+                track: "kept".into(),
+                label: "Order".into(),
+                start: 0,
+                duration: 60,
+                content: emotion_project::Content::Text {
+                    x: 960.0,
+                    y: 500.0,
+                    size: 90.0,
+                    fill: "#ffffff".into(),
+                    text: "Order now".into(),
+                    font: Some("a".repeat(64)),
+                },
+                motion: [[0.0; 2]; 2],
+                fade: [0, 0],
+            }];
+            draft.settle();
+            return Ok("filled".into());
+        }
         assert_eq!(args, ["tools", "run"]);
         let value: Value = serde_json::from_str(body).unwrap();
         if let Some(id) = value["text"].as_str() {
@@ -62,6 +89,10 @@ impl Editor for EditorHost {
         Ok("ok".into())
     }
     fn published(&mut self, saved: &Project, _: &Stop<'_>) {
+        if saved.clip("order").is_some() {
+            self.published += 1;
+            return;
+        }
         assert_eq!(saved.title, "Spring!");
         assert!(saved.asset("late").is_some());
         self.published += 1;
@@ -110,6 +141,42 @@ fn edits_merge_media_before_and_after_and_publish_once() {
     let doc = c.lib.load(&c.id).unwrap();
     assert_eq!(doc.title, "Spring!");
     assert!(doc.asset("early").is_some() && doc.asset("late").is_some());
+}
+
+#[test]
+fn a_filled_template_brings_its_font_and_its_locked_track() {
+    let c = Case::new(Project::new("Before"));
+    let req = c.request();
+    let change = |field: Value| {
+        let edit = json!({"op":"set","id":"order","fields":field});
+        tool("edit_project", json!({"edits":[edit]}))
+    };
+    let mut script = Script::new(vec![
+        vec![tool("template", json!({"action":"fill","body":{}}))],
+        vec![change(json!({"start": 30}))],
+    ]);
+    let mut host = EditorHost {
+        folder: req.folder.clone(),
+        budget: Duration::ZERO,
+        waiting: None,
+        builds: 0,
+        published: 0,
+    };
+    let (tx, rx) = mpsc::channel();
+    let _run = Run::native(
+        || {},
+        move |link| {
+            let result = run(link, &mut script, &mut host, req);
+            tx.send(host).unwrap();
+            result
+        },
+    );
+    let host = rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(host.published, 1);
+    let doc = c.lib.load(&c.id).unwrap();
+    assert!(doc.tracks[0].locked);
+    let clip = doc.clip("order").unwrap();
+    assert_eq!(clip.start, 0, "a locked track of the template is safe");
 }
 
 #[test]

@@ -266,7 +266,7 @@ impl Attachment {
                 layers,
                 background,
             } => format!(
-                "Attached editable template {} ({}). These layers are ordered back to front, {}. Times are relative to the requested start. Use fresh track and clip ids. {}{}",
+                "Attached editable design {} ({}). These layers are ordered back to front, {}. Times are relative to the requested start. Use fresh track and clip ids. {}{}",
                 quoted(name),
                 quoted(id),
                 if *background {

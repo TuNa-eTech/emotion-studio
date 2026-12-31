@@ -242,7 +242,7 @@ pub fn toolbar(s: &Studio, n: usize, k: &Kit) -> El {
         sub = sub.gap(8.).child(category);
     }
     let label = match b.source {
-        Catalog => count(n as u64, "template"),
+        Catalog => count(n as u64, "design"),
         Library if b.index.skipped > 0 => {
             format!("{} · {} skipped", count(n as u64, "file"), b.index.skipped)
         }
@@ -583,7 +583,7 @@ pub fn footer(s: &Studio, k: &Kit) -> El {
                     .color(k.c.text_muted),
             ),
             Catalog => row.center().child(
-                text("Select a template to preview")
+                text("Select a design to preview")
                     .font(k.ty.small)
                     .color(k.c.text_muted),
             ),

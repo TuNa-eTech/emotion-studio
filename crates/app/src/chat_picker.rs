@@ -877,6 +877,10 @@ mod tests {
             ("#thumbnail", Cover),
             ("#tiêu đề", SocialPost),
             ("#bai dang", SocialPost),
+            ("#khuôn", VideoTemplate),
+            ("#mẫu", VideoTemplate),
+            ("#series", VideoTemplate),
+            ("#hang tuan", VideoTemplate),
         ] {
             let (_, sign, q) = token(input, input.len()).unwrap();
             assert_eq!(sign, '#');

@@ -89,6 +89,28 @@ fn summary(rows: &[Row]) -> String {
 pub fn publish(root: &Path, rows: &[Row]) {
     write(&root.join("results.json"), &rows);
     fs::write(root.join("summary.md"), summary(rows)).unwrap();
+    blind(root, rows);
+}
+
+/// Every request by id, with its kind and the words the person wrote.
+fn known() -> Vec<[String; 3]> {
+    let words = |c: &Case| {
+        let said = [Some(&c.words), c.next.as_ref(), c.answer.as_ref()];
+        let said: Vec<_> = said.into_iter().flatten().cloned().collect();
+        said.join(" / ")
+    };
+    let mut all: Vec<_> = cases()
+        .iter()
+        .map(|c| [c.id.clone(), c.category.clone(), words(c)])
+        .collect();
+    let templates = templates::cases().into_iter();
+    all.extend(templates.map(|c| [c.id, "template".into(), format!("{} / {}", c.vi, c.en)]));
+    all
+}
+
+/// Versions of each request under letters, for somebody who must not know who made them.
+pub fn blind(root: &Path, rows: &[Row]) {
+    const LETTERS: [&str; 6] = ["A", "B", "C", "D", "E", "F"];
     let path = root.join("key.json");
     let mut key = if path.exists() {
         read(&path)
@@ -96,8 +118,8 @@ pub fn publish(root: &Path, rows: &[Row]) {
         json!({})
     };
     let mut page = vec![];
-    for c in cases() {
-        let mut group: Vec<_> = rows.iter().filter(|r| r.id == c.id).collect();
+    for [id, _, words] in known() {
+        let mut group: Vec<_> = rows.iter().filter(|r| r.id == id).collect();
         if group.is_empty() {
             continue;
         }
@@ -105,18 +127,18 @@ pub fn publish(root: &Path, rows: &[Row]) {
         group.sort_by_cached_key(|_| uuid::Uuid::new_v4());
         let mut versions = BTreeMap::new();
         for r in group {
-            let order = &mut key[&c.id];
-            let letter = ["A", "B", "C"]
+            let order = &mut key[&id];
+            let letter = LETTERS
                 .into_iter()
                 .find(|&l| order[l] == r.agent)
-                .or_else(|| ["A", "B", "C"].into_iter().find(|&l| order[l].is_null()))
+                .or_else(|| LETTERS.into_iter().find(|&l| order[l].is_null()))
                 .unwrap();
             order[letter] = json!(r.agent);
-            let relative = format!("views/{}/{letter}", c.id);
+            let relative = format!("views/{id}/{letter}");
             let dest = root.join(&relative);
             if !dest.exists() {
                 fs::create_dir_all(&dest).unwrap();
-                let source = root.join(format!("{}-{}", c.id, r.agent));
+                let source = root.join(format!("{id}-{}", r.agent));
                 for phase in ["before", "after"] {
                     for i in 0..3 {
                         let name = format!("{phase}{i}.png");
@@ -131,12 +153,7 @@ pub fn publish(root: &Path, rows: &[Row]) {
                 json!({"letter":letter,"path":relative,"answer":redact(r.answer.clone())}),
             );
         }
-        let words = [Some(c.words), c.next, c.answer]
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
-            .join(" / ");
-        page.push(json!({"id":c.id,"words":words,"frames":frames,"versions":versions.into_values().collect::<Vec<_>>()}))
+        page.push(json!({"id":id,"words":words,"frames":frames,"versions":versions.into_values().collect::<Vec<_>>()}))
     }
     write(&path, &key);
     let html = include_str!("blind.html")
@@ -146,11 +163,11 @@ pub fn publish(root: &Path, rows: &[Row]) {
 fn evaluate(key: &Value, choices: &Value) -> Value {
     let mut stats: BTreeMap<String, [usize; 3]> = BTreeMap::new();
     let mut lost = BTreeMap::<String, Vec<&str>>::new();
-    for c in cases() {
-        let Some(agents) = key[&c.id].as_object() else {
+    for [id, category, _] in known() {
+        let Some(agents) = key[&id].as_object() else {
             continue;
         };
-        let score = |letter: &str| match choices[&c.id][letter]["choice"].as_str()? {
+        let score = |letter: &str| match choices[&id][letter]["choice"].as_str()? {
             "Best" => Some(2),
             "Equal" => Some(1),
             "Unusable" => Some(0),
@@ -163,7 +180,7 @@ fn evaluate(key: &Value, choices: &Value) -> Value {
                     continue;
                 }
                 if let (Some(x), Some(y)) = (score(l), score(r)) {
-                    for cat in [c.category.as_str(), "all"] {
+                    for cat in [category.as_str(), "all"] {
                         stats.entry(format!("{cat} | {a} vs {b}")).or_default()[if x > y {
                             0
                         } else if x == y {
@@ -173,7 +190,7 @@ fn evaluate(key: &Value, choices: &Value) -> Value {
                         }] += 1;
                     }
                     if x < y && a == "Emotion" {
-                        lost.entry(c.id.clone()).or_default().push(b)
+                        lost.entry(id.clone()).or_default().push(b)
                     }
                 }
             }

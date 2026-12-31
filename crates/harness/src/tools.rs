@@ -171,6 +171,8 @@ pub struct Context<'a, 'b> {
     pub pictures: &'a mut Vec<Value>,
     pub waited: Duration,
     pub limit: usize,
+    /// The model can see pictures.
+    pub vision: bool,
 }
 
 fn ask(context: &mut Context<'_, '_>, args: &Value) -> Result<String> {
@@ -308,6 +310,7 @@ fn guide(a: &Value) -> Result<String> {
     let body = match topic {
         "format" => return Ok(scene::lines(&crate::editor::format_guide(), a)),
         "scenes" => skills::FFRAMES_VIDEO,
+        "template" => return Ok(scene::lines(&crate::editor::template_guide(), a)),
         "post" | "cover" => return Ok(scene::lines(&crate::editor::publishing_guide(), a)),
         _ => {
             skills::FFRAMES_REFERENCES
@@ -325,6 +328,8 @@ fn guide(a: &Value) -> Result<String> {
 pub enum Output {
     Reply(String),
     Edited(String),
+    /// A video template was put on the timeline, with fonts and locked tracks of its own.
+    Filled(String),
 }
 
 pub struct Tool {
@@ -392,7 +397,7 @@ pub fn catalog(vision: bool) -> Vec<Tool> {
     );
     tool!(
         "guide","editing guide",Read,
-        "Topics: format, scenes, api (drawing), design, captions, audio, 3d, post, cover. Optional inclusive line range.",
+        "Topics: format, scenes, api (drawing), design, captions, audio, 3d, post, cover, template (video templates). Optional inclusive line range.",
         {"topic":string,"from":number,"to":number},
         ["topic"], |_, args| guide(args).map(Output::Reply)
     );

@@ -2,6 +2,7 @@
 mod actions;
 mod cover;
 mod destination;
+mod queue;
 use destination::Policy;
 
 use std::ops::Range;
@@ -139,6 +140,8 @@ struct Request {
     frames: Range<u32>,
     how: Export,
     file: PathBuf,
+    /// The scenes may never have been compiled, as the project was not opened yet.
+    compile: bool,
 }
 impl Request {
     fn audio(&self) -> bool {
@@ -197,6 +200,8 @@ pub struct Exporter {
     waker: Option<Waker>,
     /// The cover is saved apart from the video, and may be while a video is exported.
     pub cover: cover::CoverSaver,
+    /// Projects made together that are exported one after another.
+    pub queue: queue::Queue,
 }
 impl Exporter {
     pub fn new(choice: Choice) -> Self {
@@ -219,6 +224,7 @@ impl Exporter {
             job: None,
             waker: None,
             cover: Default::default(),
+            queue: Default::default(),
         }
     }
     // A previous export may have been on a disconnected volume. Do not block
@@ -303,6 +309,7 @@ impl Exporter {
             files,
             file,
             how: self.choice.how(),
+            compile: false,
         });
         self.launch(Policy::Ask)
     }

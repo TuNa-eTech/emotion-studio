@@ -39,6 +39,32 @@ impl Studio {
         );
     }
 
+    /// Asks for a file to show in the place of what a clip shows.
+    pub fn replace_media(&mut self, clip: &str, tx: &mut Tx) {
+        let Some(found) = self.history.project().clip(clip) else {
+            return;
+        };
+        let options = FileDialogOptions {
+            title: "Replace media".into(),
+            confirm_label: Some("Replace".into()),
+            ..FileDialogOptions::default()
+        };
+        let options = match found.content {
+            Content::Audio { .. } => options.filter("Audio", &SOUNDS),
+            _ => options.filter("Video and images", &[&VIDEOS[..], &IMAGES[..]].concat()),
+        };
+        let then = Then::Replace { clip: clip.into() };
+        let project = self.projects.open.clone();
+        tx.open_files(options, move |s: &mut Studio, answer, _| match answer {
+            Ok(files) if s.projects.open == project => {
+                let first = files.into_iter().flatten().take(1);
+                s.import(first.collect(), then.clone());
+            }
+            Ok(_) => {}
+            Err(error) => s.import_problem(&then, no_dialog(&error)),
+        });
+    }
+
     pub fn choose_media_folder(&mut self, tx: &mut Tx) {
         let project = self.projects.open.clone();
         tx.open_folder(
@@ -240,7 +266,29 @@ impl Studio {
                 }
             }
         }
-        if let Then::Add { track, at } = then {
+        let mut swapped = false;
+        let mut told = None;
+        if let Then::Replace { clip } = &then {
+            let draft = with(project, edits.clone());
+            let asset = ids.first().and_then(|id| draft.asset(id));
+            match asset.map(|a| emotion_project::template::swap(&draft, clip, a)) {
+                Some(Ok((content, notes))) => {
+                    edits.push(Edit::SetContent {
+                        clip: clip.clone(),
+                        content,
+                    });
+                    swapped = true;
+                    if !notes.is_empty() {
+                        let notes = notes.join(", ");
+                        told = Some(format!("Replaced. Look at it: {notes}."));
+                    }
+                }
+                Some(Err(why)) => told = Some(format!("Couldn't replace the clip: {why}.")),
+                None => {}
+            }
+        }
+        if let Then::Add { track, at } = &then {
+            let at = *at;
             // Where a clip goes depends on those before it.
             let mut draft = Project::clone(project);
             for edit in edits.iter().cloned() {
@@ -278,11 +326,15 @@ impl Studio {
             }
         }
         if !edits.is_empty() {
-            let label = match layers.is_empty() {
-                true => "Import media",
-                false => "Add a picture to the cover",
+            let label = match (layers.is_empty(), swapped) {
+                (_, true) => "Replace media",
+                (true, _) => "Import media",
+                (false, _) => "Add a picture to the cover",
             };
             self.edit(label, edits);
+        }
+        if let Some(words) = told {
+            self.import_problem(&then, words);
         }
         if self.media.browser.source != MediaSource::Catalog && !ids.is_empty() {
             let visible: std::collections::HashSet<_> = self.media_ids().into_iter().collect();
@@ -716,13 +768,13 @@ impl Studio {
                         return;
                     }
                     let (edits, clips) = v.insert(p, at);
-                    self.edit("Insert template", edits);
+                    self.edit("Insert design", edits);
                     self.timeline.selected = clips.into_iter().collect();
                     self.timeline.show_selected(self.history.project());
                 } else {
                     if then == Then::Cover {
                         self.media
-                            .complain("Templates go on the timeline, not on the cover.".into());
+                            .complain("Designs go on the timeline, not on the cover.".into());
                     }
                     return;
                 }

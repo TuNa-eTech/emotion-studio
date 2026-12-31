@@ -324,7 +324,9 @@ impl Conversation<'_> {
                     results.push(Err(e.into()));
                     continue;
                 }
+                let vision = self.steps.tools.iter().any(|tool| tool.name == "look");
                 let mut context = Context {
+                    vision,
                     draft: &mut self.work.draft,
                     good: &self.work.good,
                     host,
@@ -335,6 +337,9 @@ impl Conversation<'_> {
                 };
                 let output = self.steps.execute(&mut context, &call["function"]);
                 self.stop.deadline += context.waited;
+                if matches!(output, Ok(Output::Filled(_))) {
+                    self.work.allow();
+                }
                 output
             };
             results.push(output);
@@ -462,7 +467,7 @@ struct Results {
 impl Results {
     fn push(&mut self, output: Result<Output, String>) {
         let text = match output {
-            Ok(Output::Edited(text)) => {
+            Ok(Output::Edited(text) | Output::Filled(text)) => {
                 self.pending.push(self.text.len());
                 text
             }

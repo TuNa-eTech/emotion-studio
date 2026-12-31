@@ -114,6 +114,11 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
             .children((!modal && !picking).then(|| missing(s, k)).flatten())
             .children(
                 (!modal && !picking)
+                    .then(|| super::templates::waiting(s, k))
+                    .flatten(),
+            )
+            .children(
+                (!modal && !picking)
                     .then(|| super::chat_tools::bar(s, k))
                     .flatten(),
             )
