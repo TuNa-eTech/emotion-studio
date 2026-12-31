@@ -12,6 +12,9 @@ ignore = [
     # We read font names with ttf-parser, and so does usvgr, which fframes draws with. It gets no
     # more fixes, but has no known hole. Moving to skrifa is only worth it once fframes does.
     { id = "RUSTSEC-2026-0192", reason = "unmaintained, no safe upgrade, still used by fframes" },
+    # Brand Kit measures text with rustybuzz, the same shaper usvgr uses to draw it for fframes.
+    # It gets no more fixes, but has no known hole. Move to harfrust once fframes does.
+    { id = "RUSTSEC-2026-0206", reason = "unmaintained, no safe upgrade, still used by fframes" },
 ]
 
 [licenses]
