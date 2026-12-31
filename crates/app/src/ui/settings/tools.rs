@@ -5,7 +5,7 @@ use crate::{
     models::{ENGINE, MODELS, State, engine, runtime::RUNTIMES},
 };
 use emotion_agent::{Agent, Missing};
-use rune_kit::CopyButton;
+use rune_kit::{Collapsible, ControlSize, CopyButton};
 fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
     if agent == Agent::Emotion {
         let mut words = match s.chat.found(agent) {
@@ -47,18 +47,16 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
         Some(Found::Looking) => ("Checking…".to_owned(), None),
         None => ("Not checked yet".to_owned(), None),
         Some(Found::Ready(_)) => ("Ready".to_owned(), None),
-        Some(Found::Missing(Missing::NotInstalled)) => (
-            "Not installed. Run in Terminal:".into(),
-            agent.cli().map(|cli| cli.install),
-        ),
-        Some(Found::Missing(Missing::SignedOut)) => (
-            "Not signed in. Run in Terminal:".into(),
-            agent.cli().map(|cli| cli.sign_in),
-        ),
+        Some(Found::Missing(Missing::NotInstalled)) => {
+            ("Not installed".into(), agent.cli().map(|cli| cli.install))
+        }
+        Some(Found::Missing(Missing::SignedOut)) => {
+            ("Not signed in".into(), agent.cli().map(|cli| cli.sign_in))
+        }
         Some(Found::Missing(Missing::Broken(why))) => (format!("Not responding ({why})"), None),
     };
-    let command = command.map(|command| {
-        row()
+    let setup = command.map(|command| {
+        let line = row()
             .w_full()
             .gap(6.)
             .center_y()
@@ -78,13 +76,34 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
                     .copied_help("Copied")
                     .build(k)
                     .key(format!("copy-command-{}", agent.id())),
+            );
+        let open = s.settings.agent_setup == Some(agent);
+        Collapsible::new("Setup instructions", open)
+            .key(format!("setup-{}", agent.id()))
+            .control_size(ControlSize::Small)
+            .arrow_always()
+            .arrow_start()
+            .on_toggle(move |s: &mut Studio| s.settings.agent_setup = (!open).then_some(agent))
+            .child(
+                col()
+                    .w_full()
+                    .pt(6.)
+                    .gap(4.)
+                    .child(
+                        small("Run this in Terminal, then check again.", k)
+                            .w_full()
+                            .wrap()
+                            .key(format!("setup-tip-{}", agent.id())),
+                    )
+                    .child(line),
             )
+            .build(k)
     });
     let state = col()
         .w_full()
         .gap(4.0)
         .child(small(state, k).w_full().wrap())
-        .children(command);
+        .children(setup);
     let found = s.chat.found(agent);
     let check = Button::new(if found.is_none() {
         "Check"
@@ -96,7 +115,10 @@ fn agent(s: &Studio, agent: Agent, k: &Kit) -> El {
         matches!(found, Some(Found::Looking))
             || s.chat.working.as_ref().is_some_and(|w| w.agent == agent),
     )
-    .on_press(move |s: &mut Studio| s.chat.look_again(agent))
+    .on_press(move |s: &mut Studio| {
+        s.settings.agent_setup = None;
+        s.chat.look_again(agent)
+    })
     .build(k)
     .key(format!("check-{}", agent.id()));
     setting(s, agent.name(), state, check, k)
@@ -107,15 +129,15 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
     let trusted = s.project_trusted();
     let title = &s.history.project().title;
     let status = if s.projects.trust_key.is_none() {
-        format!("Cannot verify the folder for “{title}”. Each message needs approval.")
+        format!("Cannot verify the folder for “{title}”. Copy your draft and restart Studio.")
     } else if trusted {
-        format!("Messages in “{title}” go straight to the agent you choose on this device.")
+        format!("In “{title}”, any agent you choose can start as soon as you send a message.")
     } else {
-        format!("Studio asks before sending each message in “{title}” on this device.")
+        format!("In “{title}”, Studio asks before sending each message to any agent.")
     };
     vec![
         group(
-            "Message approval",
+            "Project permissions",
             vec![setting(
                 s,
                 "Always allow",
@@ -129,10 +151,10 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
             k,
         ),
         note(
-            "Agents may edit project files, send data to their providers and use credits. They can still ask for permission during a task.",
+            "AI handles routine edits in this project. It can share data with its provider and use credits. Some actions still need your approval.",
             k,
         ),
-        group("Command-line tools", items, k),
+        group("Your agents", items, k),
         group(
             "Using Chat",
             vec![setting(
@@ -148,7 +170,7 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
             )],
             k,
         ),
-        note("Checking a CLI may contact its provider.", k),
+        note("Checking an agent may contact its provider.", k),
     ]
 }
 pub(super) fn models(s: &Studio, k: &Kit) -> Vec<El> {

@@ -934,6 +934,31 @@ impl Studio {
         self.remember(SHELF, &self.projects.shelf.clone());
     }
 
+    // A copied chat may display its history but must not resume another
+    // folder's CLI session. Keep the association on this device only.
+    fn cli_session_key(&self, agent: emotion_agent::Agent, id: &str) -> Option<String> {
+        let folder = self.projects.trust_key.as_deref()?;
+        if agent == emotion_agent::Agent::Emotion || id.is_empty() {
+            return None;
+        }
+        let fingerprint =
+            emotion_ai_core::digest(format!("{folder}:{}:{id}", agent.id()).as_bytes());
+        Some(format!("chat-session-{fingerprint}"))
+    }
+
+    pub(crate) fn remember_cli_session(&mut self, agent: emotion_agent::Agent, id: &str) {
+        if let Some(key) = self.cli_session_key(agent, id)
+            && self.prefs.get::<bool>(&key) != Some(true)
+        {
+            self.remember(&key, &true);
+        }
+    }
+
+    pub(crate) fn owns_cli_session(&self, agent: emotion_agent::Agent, id: &str) -> bool {
+        self.cli_session_key(agent, id)
+            .is_some_and(|key| self.prefs.get::<bool>(&key) == Some(true))
+    }
+
     pub fn project_trusted(&self) -> bool {
         self.settings
             .always_allow(&self.prefs, self.projects.trust_key.as_deref())

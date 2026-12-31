@@ -148,7 +148,7 @@ impl Studio {
             self.pictures
                 .want(self.history.project(), &self.media.files);
             // The saver leaves out the thumbnail of scenes that are not compiled.
-            self.projects.saver.draw_thumbnail(&self.projects.open);
+            self.projects.draw_thumbnail(&self.projects.open);
         }
         true
     }

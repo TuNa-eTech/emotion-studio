@@ -674,9 +674,23 @@ mod studio_tests {
         assert!(!s.chat.is_working());
         assert_eq!(s.chat.chats.now().waiting[0].words, "Check the opening");
         s.send_waiting();
-        assert!(s.chat.local.outgoing.is_some());
-        s.cancel_outgoing();
+        assert!(s.chat.local.outgoing.is_none());
+        assert_eq!(s.chat.chats.now().waiting[0].words, "Check the opening");
+        s.remove_waiting(0);
         s.projects.trust_key = key;
+
+        // Copying a chat file must not open a provider session from another project.
+        let id = "local-conversation";
+        s.chat.chats.now_mut().session_mut(Agent::Claude).id = id.into();
+        s.save_chats();
+        s.projects.saver.flush();
+        assert!(s.read_chats().now().session(Agent::Claude).is_none());
+        s.remember_cli_session(Agent::Claude, id);
+        assert_eq!(s.read_chats().now().session(Agent::Claude).unwrap().id, id);
+        let key = s.projects.trust_key.replace("another-folder".into());
+        assert!(s.read_chats().now().session(Agent::Claude).is_none());
+        s.projects.trust_key = key;
+        s.chat.chats.now_mut().forget_session(Agent::Claude);
 
         // Restored instructions, including lines beyond the preview,
         // need review before they can travel with a new message.
@@ -708,6 +722,59 @@ mod studio_tests {
         s.media.importer.waiting = 0;
         assert!(s.chat.queue.is_empty());
         assert_eq!(s.chat.chats.now().waiting[0].words, "Change the title");
+
+        // One project choice applies even after changing agents. Block the
+        // queue so no provider starts while we exercise each send path.
+        s.media.importer.waiting = 1;
+        for agent in Agent::ALL {
+            if agent != Agent::Emotion {
+                s.chat
+                    .set_found(agent, Found::Ready(emotion_agent::Ready { models: vec![] }));
+            }
+            s.choose_agent(agent);
+            assert!(s.project_trusted());
+            s.send_waiting();
+            assert_eq!(s.chat.queue.len(), 1, "{agent:?}");
+            s.toggle_always_allow();
+            assert!(s.chat.queue.is_empty());
+            s.send_waiting();
+            assert!(s.chat.local.outgoing.is_some(), "{agent:?}");
+            s.allow_agent_turn();
+            assert_eq!(s.chat.queue.len(), 1);
+            assert!(!s.project_trusted());
+            s.give_back_queue();
+            s.toggle_always_allow();
+        }
+
+        // A one-time approval belongs to the original folder too. Simulate
+        // replacing it with another project while a send waits on an import.
+        s.choose_agent(Agent::Claude);
+        s.toggle_always_allow();
+        s.send_waiting();
+        s.allow_agent_turn();
+        assert_eq!(s.chat.queue.len(), 1);
+        s.projects.saver.flush();
+        let folder = s.projects.library().folder(&s.projects.open);
+        let original = folder.with_file_name("original");
+        let key = s.projects.trust_key.clone();
+        std::fs::rename(&folder, &original).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("chat.json"), b"other").unwrap();
+        s.save_chats();
+        s.prepare_skills(Agent::Claude);
+        s.media.importer.waiting = 0;
+        s.poll_chat();
+        assert!(!s.chat.is_working());
+        assert!(s.chat.queue.is_empty());
+        assert_eq!(s.chat.chats.now().waiting[0].words, "Change the title");
+        s.projects.saver.flush();
+        assert_eq!(std::fs::read(folder.join("chat.json")).unwrap(), b"other");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_file(folder.join("chat.json")).unwrap();
+        std::fs::remove_dir(&folder).unwrap();
+        std::fs::rename(&original, &folder).unwrap();
+        s.projects.trust_key = key;
+        s.toggle_always_allow();
     }
 
     #[test]
@@ -721,6 +788,7 @@ mod studio_tests {
                 .env("LOCALAPPDATA", home)
                 .env("XDG_DATA_HOME", home)
                 .env("EMOTION_TEST_CHAT_HOME", home)
+                .env("EMOTION_STUDIO_AGENTS", home.join("missing-agents"))
                 .env("EMOTION_STUDIO_ENGINE", home.join("missing-engine"))
                 .env("RUNE_PREFS_DIR", home.join("prefs"))
                 .env("EMOTION_STUDIO_LIBRARY", home.join("projects"))

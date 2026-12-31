@@ -9,7 +9,36 @@ thread_local! {
 
 const CHANGED: &str = "The project changed elsewhere. I stopped to keep those changes.";
 
+// A replacement may contain an identical project.json. Bind the worker to
+// the directory, since every normal save replaces the document itself.
+#[cfg(unix)]
+type FolderId = (u64, u64);
+#[cfg(windows)]
+type FolderId = std::time::SystemTime;
+
+fn folder_id(folder: &Path) -> Result<FolderId, &'static str> {
+    let meta = folder.symlink_metadata().map_err(|_| CHANGED)?;
+    if !meta.is_dir() {
+        return Err(CHANGED);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Ok((meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(CHANGED);
+        }
+        meta.created().map_err(|_| CHANGED)
+    }
+}
+
 pub struct Work {
+    folder: Option<FolderId>,
     pub(crate) base: Project,
     pub good: Project,
     pub draft: Project,
@@ -86,11 +115,13 @@ pub fn publication(folder: &Path) -> std::io::Result<fs::File> {
 impl Work {
     /// A text-only conversation needs a cache folder but no project on disk.
     pub fn open(folder: Option<&Path>, mut base: Project) -> Result<Self, &'static str> {
+        let identity = folder.map(folder_id).transpose()?;
         let disk = match folder {
             Some(folder) => saved(folder, &mut base)?,
             None => base.clone(),
         };
         Ok(Self {
+            folder: identity,
             draft: base.clone(),
             good: base.clone(),
             base,
@@ -114,7 +145,17 @@ impl Work {
         self.allowed.as_ref().unwrap_or(&self.base)
     }
 
+    pub(crate) fn verify_folder(&self, folder: &Path) -> Result<(), &'static str> {
+        if let Some(id) = self.folder
+            && folder_id(folder)? != id
+        {
+            return Err(CHANGED);
+        }
+        Ok(())
+    }
+
     pub(crate) fn refresh(&mut self, folder: &Path) -> Result<(), &'static str> {
+        self.verify_folder(folder)?;
         let disk = read(folder)?;
         take_imports(&mut self.disk, &disk)?;
         if disk != self.disk {
@@ -198,6 +239,9 @@ impl Work {
         if stop.stopped() {
             return Ok("Stopped before saving.".into());
         }
+        // A build may outlive the original folder. Even acquiring the lock
+        // would create a cache in its replacement.
+        self.verify_folder(folder)?;
         let _guard = publication(folder).map_err(|_| CHANGED)?;
         self.refresh(folder)?;
         if !self.draft.review(self.known()).is_empty() {
@@ -206,6 +250,7 @@ impl Work {
         if stop.stopped() {
             return Ok("Stopped before saving.".into());
         }
+        self.verify_folder(folder)?;
         emotion_library::save_project(folder, &self.draft)
             .map_err(|_| "I couldn't save the project. Check the folder and free space.")?;
         #[cfg(test)]

@@ -259,7 +259,7 @@ fn is_plain(id: &str) -> bool {
 }
 
 pub(crate) fn load(folder: &Path) -> Result<Project, String> {
-    emotion_library::review(folder, None)
+    crate::watch::review(folder, None)
         .map_err(|problems| format!("project.json cannot be used:\n{}", list(&problems)))
 }
 
@@ -408,9 +408,37 @@ fn ask_app(path: &Path, patience: Duration) -> Result<(), Option<String>> {
     Err(told)
 }
 
+// A request comes from an agent-writable cache. Publish a new file
+// atomically instead of following an existing destination link in Studio.
+fn publish_preview(
+    path: &Path,
+    write: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<(), String> {
+    let cache = path.parent().ok_or("Missing preview folder")?;
+    let identity = crate::file_access::directory_id(cache).map_err(|e| e.to_string())?;
+    let suffix = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or_default();
+    let temp = tempfile::Builder::new()
+        .suffix(&format!(".{suffix}"))
+        .tempfile_in(cache)
+        .map_err(|e| e.to_string())?;
+    write(temp.path())?;
+    if crate::file_access::directory_id(cache).ok() != Some(identity) {
+        return Err("Preview folder changed".into());
+    }
+    temp.persist(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Makes what [`ask_app`] asks for, in the app.
 pub fn draw_wanted(folder: &Path) {
-    let Ok(cache) = std::fs::read_dir(folder.join(".cache")) else {
+    let dir = folder.join(".cache");
+    if crate::file_access::directory_id(&dir).is_err() {
+        return;
+    }
+    let Ok(cache) = std::fs::read_dir(dir) else {
         return;
     };
     let cache = cache.flatten().map(|entry| entry.path());
@@ -420,8 +448,12 @@ pub fn draw_wanted(folder: &Path) {
             let files = files(folder);
             let path = wanted.with_extension("png");
             let drawn = match parse_name(name) {
-                Some((frame, around)) => draw(&Arc::new(project), &files, frame, around, &path),
-                None if name == COVER => draw_cover(&project, &files, &path),
+                Some((frame, around)) => publish_preview(&path, |out| {
+                    draw(&Arc::new(project), &files, frame, around, out)
+                }),
+                None if name == COVER => {
+                    publish_preview(&path, |out| draw_cover(&project, &files, out))
+                }
                 None if name == CODE => {
                     let missing = emotion_scenes::Error::NoEngine;
                     let answer = match emotion_scenes::build(&project.scenes, &files.cache) {
@@ -430,15 +462,18 @@ pub fn draw_wanted(folder: &Path) {
                         Err(error) => Err(error.to_string()),
                     };
                     answer.and_then(|answer| {
-                        std::fs::write(wanted.with_extension("txt"), answer)
-                            .map_err(|e| e.to_string())
+                        publish_preview(&wanted.with_extension("txt"), |out| {
+                            std::fs::write(out, answer).map_err(|e| e.to_string())
+                        })
                     })
                 }
                 None => Ok(()),
             };
             if let Err(error) = drawn {
                 tracing::warn!(%error, name, "no still for the agent");
-                let _ = std::fs::write(wanted.with_extension("why"), error);
+                let _ = publish_preview(&wanted.with_extension("why"), |out| {
+                    std::fs::write(out, error).map_err(|e| e.to_string())
+                });
             }
         }
         let _ = std::fs::remove_file(wanted);
@@ -450,6 +485,32 @@ mod tests {
     use emotion_library::Library;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn preview_requests_cannot_write_through_a_link_to_another_project() {
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let lib = Library::open(temp.path()).unwrap();
+        let first = lib.create(&Project::demo()).unwrap();
+        let second = lib.create(&Project::demo()).unwrap();
+        let folder = lib.folder(&first);
+        let cache = folder.join(".cache");
+        let other = lib.folder(&second).join("draft");
+        std::fs::write(&other, "private").unwrap();
+        symlink(&other, cache.join(format!("{CODE}.txt"))).unwrap();
+        std::fs::write(cache.join(format!("{CODE}.want")), "").unwrap();
+        draw_wanted(&folder);
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "private");
+
+        let source = temp.path().join("linked");
+        std::fs::create_dir(&source).unwrap();
+        symlink(&cache, source.join(".cache")).unwrap();
+        let request = cache.join(format!("{CODE}.want"));
+        std::fs::write(&request, "").unwrap();
+        draw_wanted(&source);
+        assert!(request.is_file());
+    }
 
     #[test]
     fn studio_helper_carries_only_bundled_windows_runtimes() {

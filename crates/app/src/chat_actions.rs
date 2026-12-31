@@ -23,6 +23,8 @@ pub use emotion_library::skills::RULES;
 
 /// How often an agent is asked to fix a document that cannot be used.
 const FIXES: u32 = 2;
+const FOLDER_CHANGED: &str =
+    "The project folder changed. Copy your draft and restart Studio before sending.";
 pub const STEP: &str = "Agent edit";
 pub const CHAT: &str = "chat";
 
@@ -116,7 +118,17 @@ impl Studio {
         self.stage_message(message, false);
     }
 
+    fn chat_folder_changed(&mut self) {
+        self.give_back_queue();
+        self.show_chat_decision();
+        self.local_error(FOLDER_CHANGED);
+    }
+
     fn stage_message(&mut self, mut message: Message, restored: bool) {
+        if !self.projects.verify_trust_folder() {
+            self.chat.chats.now_mut().waiting.extend(message.0);
+            return self.chat_folder_changed();
+        }
         if self.chat.local.outgoing.is_some() || self.chat.local.review.is_some() {
             self.chat.chats.now_mut().waiting.extend(message.0);
         } else {
@@ -137,12 +149,7 @@ impl Studio {
                 self.save_chats();
                 return;
             }
-            if !restored
-                && !split
-                && !self.needs_consent()
-                && self.project_trusted()
-                && self.projects.verify_trust_folder()
-            {
+            if !restored && !split && !self.needs_consent() && self.project_trusted() {
                 return self.queue_agent_turn(message, true);
             }
             self.chat.local.outgoing = Some(message);
@@ -152,6 +159,9 @@ impl Studio {
     }
 
     pub fn allow_agent_turn(&mut self) {
+        if !self.projects.verify_trust_folder() {
+            return self.chat_folder_changed();
+        }
         if self.chat.local.outgoing.is_some() && self.needs_consent() {
             let Some(path) = self.emotion_consent() else {
                 return self.local_error("Sign in before sending.");
@@ -177,6 +187,9 @@ impl Studio {
 
     pub fn trust_and_send(&mut self) {
         if self.chat.local.outgoing.is_some() {
+            if !self.projects.verify_trust_folder() {
+                return self.chat_folder_changed();
+            }
             self.set_project_trusted(true);
             if self.project_trusted() {
                 self.allow_agent_turn();
@@ -463,8 +476,8 @@ impl Studio {
         }
     }
 
-    pub(crate) fn prepare_skills(&self, agent: Agent) {
-        if agent.cli().is_none() {
+    pub(crate) fn prepare_skills(&mut self, agent: Agent) {
+        if agent.cli().is_none() || !self.projects.verify_trust_folder() {
             return;
         }
         if let Err(error) = self
@@ -522,6 +535,9 @@ impl Studio {
     }
 
     pub fn allow(&mut self, yes: bool) {
+        if yes && !self.projects.verify_trust_folder() {
+            return self.stop_agent();
+        }
         if let (Some(asking), Some(working)) = (self.chat.asking.take(), &self.chat.working) {
             let reply = if yes { Reply::Allow } else { Reply::Refuse };
             working.run.answer(&asking.ask, &reply);
@@ -598,11 +614,11 @@ impl Studio {
         let Some(next) = self.chat.queue.front() else {
             return;
         };
-        // Import, a CLI check or another turn can delay dispatch. Don't use
-        // automatic approval if the project is no longer the one verified.
-        if self.needs_consent()
-            || (next.automatic && (!self.project_trusted() || !self.projects.verify_trust_folder()))
-        {
+        // An import, a CLI check or another turn can delay either kind of send.
+        if !self.projects.verify_trust_folder() {
+            return self.chat_folder_changed();
+        }
+        if self.needs_consent() || (next.automatic && !self.project_trusted()) {
             self.give_back_queue();
             self.show_chat_decision();
             self.local_error("Check the project and account before sending the waiting messages.");
@@ -646,13 +662,30 @@ impl Studio {
         fixes: u32,
         since: Instant,
     ) {
+        // Session recovery and scene fixes also enter here without queueing.
         self.prepare_skills(agent);
-        let folder = self.projects.library().folder(&self.projects.open);
-        // Agents compare the paths of files with that of their folder.
-        let folder = folder.canonicalize().unwrap_or(folder);
-        // The agent has to find what is on screen.
-        self.save();
-        self.projects.saver.flush();
+        if self.projects.verify_trust_folder() {
+            // The agent has to find what is on screen.
+            self.save();
+            self.projects.saver.flush();
+        }
+        let Some(folder) = self.projects.verified_folder() else {
+            // The folder may have changed during the save. Return an unsent
+            // request to drafts, but never queue a continuation or paid retry.
+            let chat = self.chat.chats.now_mut();
+            if chat.items.len() == asked + 1
+                && !chat.continued.contains(&asked)
+                && !chat.may_bill(asked..chat.items.len())
+                && let Some(Item::You(message)) = chat.items.last()
+            {
+                self.chat.queue.push_front(Queued {
+                    message: message.clone(),
+                    automatic: false,
+                });
+                chat.items.pop();
+            }
+            return self.chat_folder_changed();
+        };
         let known = self.known(&before);
         if let Err(error) = emotion_library::keep_before(&folder, &known) {
             tracing::warn!(%error, "the agent cannot compare with the document before");
@@ -676,7 +709,7 @@ impl Studio {
                 }
                 Err(error) => {
                     tracing::warn!(%error, "the agent gets no commands");
-                    std::env::temp_dir().join("studio-tools-unavailable")
+                    std::path::PathBuf::new()
                 }
             };
             let (model, effort) = self.chat.model();
@@ -684,6 +717,7 @@ impl Studio {
             let chat = self.chat.chats.now();
             let turn = Turn {
                 agent,
+                verified_project: true,
                 document: folder.join("project.json"),
                 folder: folder.clone(),
                 command: (tools::NAME.into(), command),
@@ -732,7 +766,12 @@ impl Studio {
         news |= !events.is_empty() || seen.is_some();
         // The time it takes is on screen.
         let seconds = working.since.elapsed().as_secs();
-        news |= std::mem::replace(&mut working.seconds, seconds) != seconds;
+        let tick = std::mem::replace(&mut working.seconds, seconds) != seconds;
+        news |= tick;
+        let stale = (tick || seen.is_some()) && !self.projects.verify_trust_folder();
+        if stale {
+            working.run.stop();
+        }
         let snapshot = working.agent == Agent::Emotion
             && !events.is_empty()
             && (working.snapshot.elapsed().as_secs() >= 1
@@ -740,7 +779,9 @@ impl Studio {
         if snapshot {
             working.snapshot = Instant::now();
         }
-        if let Some(project) = seen {
+        if let Some(project) = seen
+            && !stale
+        {
             self.take(project);
         }
         for event in events {
@@ -776,6 +817,9 @@ impl Studio {
         let Some(agent) = self.chat.working.as_ref().map(|w| w.agent) else {
             return;
         };
+        if let Event::Session(id) = &event {
+            self.remember_cli_session(agent, id);
+        }
         let chat = self.chat.chats.now_mut();
         match event {
             Event::Session(id) => chat.session_mut(agent).id = id,
@@ -807,12 +851,16 @@ impl Studio {
         self.chat.asking = None;
         self.chat.queued_asks.clear();
         let last = working.watcher.finish();
-        if working.agent == Agent::Emotion {
+        let verified = self.projects.verify_trust_folder();
+        if !verified {
+            how = Err(Failure::Other(FOLDER_CHANGED.into()));
+        } else if working.agent == Agent::Emotion {
             self.settle_placements();
         }
         self.chat.chats.now_mut().end_steps();
-        let wrong = if how == Err(Failure::SessionGone)
-            && self.chat.chats.now().session(working.agent).is_some()
+        let wrong = if !verified
+            || (how == Err(Failure::SessionGone)
+                && self.chat.chats.now().session(working.agent).is_some())
         {
             None
         } else {
@@ -926,7 +974,7 @@ impl Studio {
             }
         }
         let place = Place::of(&before, self.history.project());
-        if wrong.is_some() || changed {
+        if verified && (wrong.is_some() || changed) {
             // In the app's own writing, and over a document that cannot be used.
             self.scenes.saves(&self.history.project().scenes);
             self.projects.save(self.history.project().clone());
@@ -1053,10 +1101,16 @@ impl Studio {
 
     pub fn read_chats(&self) -> Chats {
         let folder = self.projects.library().folder(&self.projects.open);
-        Chats::load(&folder)
+        let mut chats = Chats::load(&folder);
+        chats.keep_cli_sessions(|agent, id| self.owns_cli_session(agent, id));
+        chats
     }
 
     pub fn save_chats(&mut self) {
+        // Returning a queued request must never overwrite the replacement's chat.
+        if !self.projects.verify_trust_folder() {
+            return;
+        }
         let now = self.chat.chats.now_mut();
         now.draft.clone_from(&self.chat.attachments);
         now.typed.clone_from(&self.chat.composer.text);

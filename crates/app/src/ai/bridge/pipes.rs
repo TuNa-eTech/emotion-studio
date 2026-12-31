@@ -110,7 +110,7 @@ fn exchange(dir: &File, inbox: &mut File, id: Id, query: &Query) -> io::Result<A
     // and no EOF race if the client publishes before the next UI poll.
     let mut writer = pipe(dir, &input, OFlags::RDWR)?;
     let mut reader = pipe(dir, &output, OFlags::RDWR)?;
-    let deadline = Instant::now() + TIMEOUT;
+    let deadline = Instant::now() + TIMEOUT + query.decode_budget();
     inbox.write_all(&id)?;
     send(&mut writer, &serde_json::to_vec(query)?, deadline)?;
     let reply = receive(&mut reader, 16 * 1024 * 1024, deadline)?;

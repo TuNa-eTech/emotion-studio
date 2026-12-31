@@ -1,6 +1,5 @@
-//! Templates in an agent's turn. Studio checks a fill, copies the template's files and hands the
-//! document back. The agent's own process writes it, under the permissions it works with. A new
-//! template only ever goes to the review.
+//! Templates in an agent's turn. Studio owns the shared catalog and publishes checked CLI fills.
+//! Emotion edits its own draft. A new template only ever goes to the review.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -81,47 +80,12 @@ fn text(reply: &Value) -> String {
 /// `studio template …` in the agent's process.
 pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
     match args {
-        ["facts"] => {
-            let (library, id) = super::library(folder)?;
-            Ok(describe(&library, &id, &tools::load(folder)?))
-        }
-        ["list"] => list(&super::library(folder)?.0.templates()),
-        ["show", id] => show(&super::library(folder)?.0.templates(), id, true),
-        ["measure", id] => {
-            let reply: Value = parse(&bridge::command(&["template", "measure"], folder)?)?;
-            let ffmpeg = reply["ffmpeg"].as_str().map(Path::new);
-            let what = json!({"id": id, "what": ["pauses", "loudness", "cuts"]});
-            let project = tools::load(folder)?;
-            crate::emotion::analysis::measure(folder, &project, &what, ffmpeg, || false)
-        }
-        ["save", _] => {
+        ["facts" | "list"] | ["show" | "save" | "fill" | "measure", _] => {
             let reply = bridge::command(&[&["template"], args].concat(), folder)?;
             Ok(text(&parse(&reply)?))
         }
-        ["fill", _] => {
-            let reply = parse(&bridge::command(&[&["template"], args].concat(), folder)?)?;
-            if reply.get("filled").is_none() {
-                return Ok(text(&reply));
-            }
-            write(folder, &reply)?;
-            // A lost confirmation cannot turn a filled template into a failed one.
-            let _ = bridge::command(&["template", "filled"], folder);
-            Ok(text(&reply))
-        }
         _ => Err(USAGE.into()),
     }
-}
-
-/// Puts a filled template into the project file, if that is still what Studio filled.
-fn write(folder: &Path, reply: &Value) -> Answer<()> {
-    let doc = handed(reply)?;
-    let (library, id) = super::library(folder)?;
-    let there = library.load(&id).map_err(|_| CHANGED)?;
-    if reply["before"] != revision(&there)? || folder.join("project.json").is_symlink() {
-        return Err(CHANGED.into());
-    }
-    emotion_library::save_project(folder, &doc)
-        .map_err(|_| "Could not save the video in the project folder.".into())
 }
 
 fn parse(reply: &str) -> Answer<Value> {
@@ -195,25 +159,71 @@ impl Studio {
         body: &str,
         current: Option<&Project>,
     ) -> Answer<Value> {
+        if self.chat.working.is_none() || !self.projects.verify_trust_folder() {
+            return Err(CHANGED.into());
+        }
         match args {
-            ["measure"] => {
-                let runtimes = &self.chat.choice.access.runtimes;
-                let ffmpeg = crate::models::runtime::binary(runtimes, "ffmpeg");
-                Ok(json!({"ffmpeg": ffmpeg.filter(|p| p.is_file())}))
+            ["facts"] => {
+                let doc = self.agent_document(current)?;
+                let facts = describe(self.projects.library(), &self.projects.open, &doc);
+                Ok(json!({"report": facts}))
+            }
+            ["list"] => Ok(json!({"report": list(&self.projects.library().templates())?})),
+            ["show", id] => {
+                // Sample file paths belong to the shared store outside the CLI sandbox.
+                let slots = show(&self.projects.library().templates(), id, false)?;
+                Ok(json!({"report": slots}))
             }
             ["save"] => self.propose_template(body, current),
             ["fill"] => self.fill_template(body, current),
-            ["filled"] => self.template_filled(),
+            ["filled"] if current.is_some() => self.template_filled(),
             _ => Err(USAGE.into()),
         }
+    }
+
+    /// The CLI names a clip or asset in the reviewed project. Studio keeps
+    /// the runtime private and decodes off the UI thread.
+    pub(crate) fn measure_template_source(
+        &mut self,
+        id: &str,
+        turn: std::sync::Weak<tempfile::TempDir>,
+        reply: std::sync::mpsc::Sender<Answer<String>>,
+    ) -> Answer<()> {
+        let folder = self.projects.verified_folder().ok_or(CHANGED)?;
+        let identity = crate::file_access::directory_id(&folder).map_err(|_| CHANGED)?;
+        let project = self.agent_document(None)?;
+        let what = json!({"id": id, "what": ["pauses", "loudness", "cuts"]});
+        let runtimes = &self.chat.choice.access.runtimes;
+        let ffmpeg = crate::models::runtime::binary(runtimes, "ffmpeg").filter(|p| p.is_file());
+        std::thread::Builder::new()
+            .name("template-measure".into())
+            .spawn(move || {
+                let stopped = || {
+                    turn.strong_count() == 0
+                        || crate::file_access::directory_id(&folder).ok().as_ref()
+                            != Some(&identity)
+                };
+                let report = crate::emotion::analysis::measure(
+                    &folder,
+                    &project,
+                    &what,
+                    ffmpeg.as_deref(),
+                    stopped,
+                );
+                let _ = reply.send(report.map(|report| json!({"report": report}).to_string()));
+            })
+            .map(|_| ())
+            .map_err(|_| "Cannot start media analysis.".into())
     }
 
     fn agent_document(&self, current: Option<&Project>) -> Answer<Project> {
         match current {
             Some(draft) => Ok(draft.clone()),
             None => {
-                let library = self.projects.library();
-                library.load(&self.projects.open).map_err(|e| e.to_string())
+                let folder = self.projects.library().folder(&self.projects.open);
+                let working = self.chat.working.as_ref().ok_or("No active turn")?;
+                crate::watch::review(&folder, Some(&self.known(&working.before)))
+                    .map_err(|problems| tools::list(&problems))
             }
         }
     }
@@ -270,8 +280,26 @@ impl Studio {
         let mut expected = doc;
         expected.assets.clone_from(&filled.assets);
         let before = revision(&expected)?;
-        if current.is_none() && library.load(&open).ok().as_ref() != Some(&expected) {
-            return Err(CHANGED.into());
+        let mut result = json!({
+            "status": "applied",
+            "report": made.report.text("Applied."),
+            "next": "The timeline is new. Read it again before other edits."
+        });
+        if current.is_none() {
+            // Keep the CLI away from the save journal and generated scene index.
+            let folder = self.projects.verified_folder().ok_or(CHANGED)?;
+            let _guard = emotion_harness::publication(&folder).map_err(|_| CHANGED)?;
+            let checked = crate::watch::review(&folder, Some(&expected)).map_err(|_| CHANGED)?;
+            if revision(&checked)? != before || !filled.review(&allowed).is_empty() {
+                return Err(CHANGED.into());
+            }
+            emotion_library::save_project(&folder, &filled)
+                .map_err(|_| "Could not save the video in the project folder.")?;
+            // Studio can confirm its own checked write before replying. Start
+            // the watcher against the final locks immediately.
+            self.take(filled.clone());
+            self.follow_fill(filled.clone(), base, filled)?;
+            return Ok(result);
         }
         self.follow_fill(allowed, base, filled.clone())?;
         let code: std::collections::BTreeMap<_, _> = filled
@@ -279,14 +307,10 @@ impl Studio {
             .iter()
             .map(|(name, code)| (name, code.as_ref()))
             .collect();
-        Ok(json!({
-            "status": "applied",
-            "filled": filled,
-            "scenes": code,
-            "before": before,
-            "report": made.report.text("Applied."),
-            "next": "The timeline is new. Read it again before other edits."
-        }))
+        result["before"] = json!(before);
+        result["filled"] = json!(filled);
+        result["scenes"] = json!(code);
+        Ok(result)
     }
 
     /// The document with the timeline it had before this turn filled a template, if nothing was

@@ -32,6 +32,9 @@ pub fn run(
             .unwrap_or_else(|| system(false))
     };
     let mut messages = vec![json!({"role":"system", "content":instructions})];
+    let folder = &request.folder;
+    let work = Work::open(request.tools.then_some(folder.as_path()), request.base)
+        .map_err(|reason| Failure::Other(reason.into()))?;
     let previous = request
         .session
         .as_deref()
@@ -44,12 +47,11 @@ pub fn run(
         })
         .transpose()?;
     let id = request.session.unwrap_or_else(key);
-    let folder = &request.folder;
-    let work = Work::open(request.tools.then_some(folder.as_path()), request.base)
-        .map_err(|reason| Failure::Other(reason.into()))?;
     if link.stopped() {
         return Err(Failure::Stopped);
     }
+    work.verify_folder(folder)
+        .map_err(|reason| Failure::Other(reason.into()))?;
     model.prepare(&id).map_err(Failure::Other)?;
     let terms = model.open().map_err(failure)?;
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -180,7 +182,15 @@ struct Conversation<'a> {
 }
 
 impl Conversation<'_> {
+    fn verify_folder(&self) -> Result<(), Failure> {
+        self.work
+            .verify_folder(self.folder)
+            .map_err(|reason| Failure::Other(reason.into()))
+    }
+
     fn save(&self, id: &str) -> Result<(), Failure> {
+        // The final history snapshot runs even after Stop.
+        self.verify_folder()?;
         // Recreate the fixed system message from the installed rules.
         history::save(self.folder, id, &self.session)
             .map_err(|_| Failure::Other("I couldn't save the conversation.".into()))
@@ -204,6 +214,7 @@ impl Conversation<'_> {
                 self.save(id)?;
             }
             let results = self.run_tools(host, calls, answer.finish);
+            self.verify_folder()?;
             model.checkpoint(&self.work.good);
             if self.work.good != self.session.project {
                 self.session.saved(&self.work.base, &self.work.good);

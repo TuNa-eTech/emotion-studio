@@ -17,6 +17,13 @@ case "$(pwd -P)" in
     *) exit 1 ;;
 esac
 printf '%s\n' "$request" >> "$HOME/requests"
+# Record only the launch mode, after excluding sign-in and model probes.
+while [ "$#" -gt 0 ]; do
+    if [ "$1" = --permission-mode ]; then
+        printf '%s\n' "$2" >> "$HOME/permission-modes"
+    fi
+    shift
+done
 use() {
     printf '{"type":"assistant","message":{"content":[{"type":"tool_use","id":"%s","name":"Bash","input":{"command":"%s"}}]}}\n' "$1" "$2"
 }

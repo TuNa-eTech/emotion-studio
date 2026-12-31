@@ -20,11 +20,18 @@ const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
 // A copied project starts with its own settings, even with the same id in another library.
 // Use the directory, since saving edits replaces project.json.
 pub(crate) fn trust_key(library: &Library, id: &str) -> Option<String> {
+    folder_identity(library, id).map(|(_, key)| key)
+}
+
+fn folder_identity(library: &Library, id: &str) -> Option<(PathBuf, String)> {
+    if std::path::Path::new(id).file_name()? != id {
+        return None;
+    }
     let folder = library.folder(id);
     let identity = crate::file_access::directory_id(&folder).ok()?;
     let path = folder.canonicalize().ok()?;
     let hash = Sha256::digest(path.as_os_str().as_encoded_bytes());
-    Some(format!("chat-trust-{hash:x}-{identity}"))
+    Some((path, format!("chat-trust-{hash:x}-{identity}")))
 }
 
 pub struct Projects {
@@ -82,7 +89,7 @@ impl Projects {
         for entry in &projects.entries {
             let id = &entry.id;
             if !projects.thumbnails.contains_key(id) && entry.title.is_some() {
-                projects.saver.draw_thumbnail(id);
+                projects.draw_thumbnail(id);
             }
         }
         Ok((projects, project))
@@ -119,19 +126,29 @@ impl Projects {
         self.thumbnails.get(id)
     }
 
+    pub fn draw_thumbnail(&self, id: &str) {
+        let key = if id == self.open {
+            self.trust_key.clone()
+        } else {
+            trust_key(&self.library, id)
+        };
+        self.saver.draw_thumbnail(id, key);
+    }
+
     /// Lists projects that were just copied into the library.
     pub fn take_in(&mut self, new: &[String]) {
         self.refresh();
         for id in new {
             if !self.thumbnails.contains_key(id) {
-                self.saver.draw_thumbnail(id);
+                self.draw_thumbnail(id);
             }
         }
     }
 
     /// Saves the open project in the background. Its row moves to the top at once.
     pub fn save(&mut self, project: Arc<Project>) {
-        self.saver.save(&self.open, project.clone());
+        self.saver
+            .save(&self.open, self.trust_key.clone(), project.clone());
         self.saving += 1;
         if let Some(index) = self.entries.iter().position(|e| e.id == self.open) {
             let mut entry = self.entries.remove(index);
@@ -143,8 +160,9 @@ impl Projects {
 
     /// Writes a file beside the open project's document, in the background.
     pub fn save_beside(&self, name: &str, bytes: Vec<u8>) {
-        let path = self.library.folder(&self.open).join(name);
-        self.saver.write(path, bytes);
+        if let Some(key) = &self.trust_key {
+            self.saver.write(&self.open, key, name, bytes);
+        }
     }
 
     /// Takes in what the saver finished. Returns whether something on screen changed.
@@ -187,7 +205,7 @@ impl Projects {
         let id = self.library.create(&project);
         let id = self.tell("Couldn't create a project", id)?;
         self.refresh();
-        self.saver.draw_thumbnail(&id);
+        self.draw_thumbnail(&id);
         Some(id)
     }
 
@@ -214,12 +232,21 @@ impl Projects {
         &self.library
     }
 
-    /// If the folder has been replaced, require approval until the project is reopened.
-    pub fn verify_trust_folder(&mut self) -> bool {
-        if self.trust_key.is_some() && self.trust_key != trust_key(&self.library, &self.open) {
-            self.trust_key = None;
+    /// Return the canonical path used for this identity check. A replacement
+    /// cannot inherit a running session, even after a one-time send approval.
+    pub fn verified_folder(&mut self) -> Option<PathBuf> {
+        let expected = self.trust_key.as_ref()?;
+        if let Some((path, key)) = folder_identity(&self.library, &self.open)
+            && &key == expected
+        {
+            return Some(path);
         }
-        self.trust_key.is_some()
+        self.trust_key = None;
+        None
+    }
+
+    pub fn verify_trust_folder(&mut self) -> bool {
+        self.verified_folder().is_some()
     }
 
     /// Where the files of the open project are.
@@ -350,6 +377,8 @@ mod tests {
         };
         assert!(trusted(&library, &id));
         assert!(!trusted(&library, "missing"));
+        assert!(!trusted(&library, "."));
+        assert!(!trusted(&library, &format!("../library/{id}")));
         Prefs::at(&prefs).set(&key, &false).unwrap();
         library.save(&id, &Project::new("Renamed")).unwrap();
         assert!(!trusted(&Library::open(library.root()).unwrap(), &id));

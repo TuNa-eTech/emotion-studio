@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(unix)]
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::{io::Read, time::Duration};
+use std::{io::Read, sync::Arc, time::Duration};
 #[cfg(windows)]
 use uds_windows::{UnixListener, UnixStream};
 
@@ -26,6 +26,16 @@ struct Query {
     args: Vec<String>,
     body: String,
 }
+impl Query {
+    // Source analysis can decode uncached media for up to one minute.
+    fn decode_budget(&self) -> Duration {
+        if matches!(self.args.as_slice(), [cmd, op, _] if cmd == "template" && op == "measure") {
+            Duration::from_secs(60)
+        } else {
+            Duration::ZERO
+        }
+    }
+}
 type Reply = mpsc::Sender<Answer<String>>;
 pub struct Bridge {
     listener: Option<UnixListener>,
@@ -34,7 +44,7 @@ pub struct Bridge {
     folder: PathBuf,
     pending: mpsc::Receiver<(Query, Reply)>,
     sender: mpsc::SyncSender<(Query, Reply)>,
-    _dir: Option<tempfile::TempDir>,
+    _dir: Option<Arc<tempfile::TempDir>>,
 }
 impl Bridge {
     pub fn open(dir: tempfile::TempDir, folder: PathBuf) -> Self {
@@ -58,7 +68,7 @@ impl Bridge {
             folder,
             pending,
             sender,
-            _dir: Some(dir),
+            _dir: Some(Arc::new(dir)),
         }
     }
     fn receive(&self) -> Option<(Query, Reply)> {
@@ -102,10 +112,10 @@ fn dispatch(tx: &mpsc::SyncSender<(Query, Reply)>, bytes: &[u8]) -> Answer<Strin
         return Err("Plan exceeds 128 KiB".into());
     }
     let (send, rx) = mpsc::channel();
+    let timeout = Duration::from_secs(10) + q.decode_budget();
     tx.try_send((q, send))
         .map_err(|_| "Studio session closed or busy")?;
-    rx.recv_timeout(Duration::from_secs(10))
-        .map_err(|_| UNKNOWN)?
+    rx.recv_timeout(timeout).map_err(|_| UNKNOWN)?
 }
 
 pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
@@ -179,7 +189,7 @@ pub fn command(args: &[&str], folder: &Path) -> Answer<String> {
         }
         Err(_) => return Err(CLOSED.into()),
     };
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(15)));
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(15) + q.decode_budget()));
     serde_json::to_writer(&mut stream, &q).map_err(|_| UNKNOWN)?;
     stream
         .shutdown(std::net::Shutdown::Write)
@@ -216,6 +226,20 @@ impl Studio {
                 == Some(q.folder);
         let answer = if valid && self.projects.verify_trust_folder() {
             let args: Vec<_> = q.args.iter().map(String::as_str).collect();
+            if let ["template", "measure", id] = args.as_slice() {
+                // Only one decoder per CLI turn. Dropping the bridge cancels it.
+                let result = match b._dir.as_ref() {
+                    Some(dir) if Arc::weak_count(dir) == 0 && !self.chat.emotion.stopping => {
+                        self.measure_template_source(id, Arc::downgrade(dir), reply.clone())
+                    }
+                    Some(_) => Err("Media analysis is busy or stopping.".into()),
+                    None => Err(CLOSED.into()),
+                };
+                if let Err(error) = result {
+                    let _ = reply.send(Err(error));
+                }
+                return true;
+            }
             match args.as_slice() {
                 ["tools", rest @ ..] => self.agent_tools(rest, &q.body, draft.as_deref()),
                 ["template", rest @ ..] => self.template_command(rest, &q.body, draft.as_deref()),

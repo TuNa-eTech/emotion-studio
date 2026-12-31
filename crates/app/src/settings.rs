@@ -51,7 +51,7 @@ impl Section {
             Export => "Choose starting values for your next export.",
             Storage => "Manage project locations and temporary files.",
             Shortcuts => "Search by action or key combination.",
-            Agents => "Choose when to confirm messages and check your command-line agents.",
+            Agents => "Choose when AI can start work on this project.",
             Models if cfg!(target_os = "macos") => {
                 "Run captions, edit suggestions and image cutouts on this device."
             }
@@ -120,7 +120,7 @@ pub const ITEMS: &[Item] = &[
     Item(
         Agents,
         "Always allow",
-        "trust this project allow once approval permissions revoke tin cay quyen luon cho phep",
+        "trust this project allow once approval permissions edits automatic revoke tin cay quyen luon cho phep tu dong chinh sua",
     ),
     Item(Agents, "Claude", "anthropic cli"),
     Item(Agents, "Codex", "openai cli"),
@@ -275,6 +275,7 @@ pub struct Settings {
     pub search: TextEdit,
     pub model_picker: rune_kit::SelectState,
     pub voice_picker: rune_kit::ComboboxState,
+    pub agent_setup: Option<emotion_agent::Agent>,
     pub last_query: String,
     pub marked: usize,
     pub target: Option<&'static str>,
@@ -376,6 +377,7 @@ impl Studio {
         self.settings.search = TextEdit::default();
         self.settings.last_query.clear();
         self.settings.restore_scroll = false;
+        self.settings.agent_setup = None;
         self.settings.section = section;
         if section == Voice
             && let Some(name) = target

@@ -84,14 +84,45 @@ pub struct Cli {
     pub sign_in: &'static str,
 }
 
+/// Keep original media, undo data and Studio-managed files readable. CLI
+/// adapters translate the trailing slash into their own directory rules.
+pub(crate) const PROTECTED_PATHS: &[&str] = &[
+    "assets/",
+    ".annotations/",
+    "chat.json",
+    ".studio-save",
+    ".cache/before.json",
+    ".cache/chat.json.bak",
+    ".cache/old-scenes/",
+    ".cache/emotion/",
+    "AGENTS.md",
+    "CLAUDE.md",
+    ".agents/",
+    ".claude/",
+    ".codex/",
+    ".gemini/",
+    ".antigravity/",
+    ".git/",
+    ".gitignore",
+    ".cargo/",
+    "Cargo.toml",
+    "Cargo.lock",
+    "build.rs",
+    "src/lib.rs",
+    "src/main.rs",
+    "src/scenes/mod.rs",
+];
+
 /// One message for an agent, and where and how it works on it.
 #[derive(Clone, Debug)]
 pub struct Turn {
     pub agent: Agent,
     /// The folder it works in, and the only one it may change.
     pub folder: PathBuf,
-    /// The only file in it that it may change, where the agent can be told so.
+    /// The main document. Claude can edit it even in manual mode.
     pub document: PathBuf,
+    /// Studio verified the working folder identity, independent of send approval.
+    pub verified_project: bool,
     /// A command it may run without asking, and the folder that has it.
     pub command: (String, PathBuf),
     /// How to work, for every turn.
@@ -102,6 +133,20 @@ pub struct Turn {
     pub effort: Option<String>,
     /// The session to go on with, from [`Event::Session`].
     pub session: Option<String>,
+}
+
+impl Turn {
+    /// The temporary installation belongs to this turn. Never turn an
+    /// unavailable helper into an empty PATH entry or a relative grant.
+    fn helpers(&self) -> Option<&std::path::Path> {
+        let (name, dir) = &self.command;
+        (dir.is_absolute()
+            && dir.parent().is_some()
+            && dir
+                .join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+                .is_file())
+        .then_some(dir)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,12 +304,14 @@ fn failure(words: &str) -> Failure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn turn(agent: Agent) -> Turn {
         Turn {
             agent,
             folder: "/My films/film".into(),
             document: "/My films/film/project.json".into(),
+            verified_project: true,
             command: ("studio".into(), "/tools".into()),
             rules: "Be \"brief\".".into(),
             prompt: "Hello".into(),
@@ -479,6 +526,103 @@ mod tests {
     }
 
     #[test]
+    fn claude_edits_working_files_but_keeps_permission_checks() {
+        for (verified, mode) in [(true, "acceptEdits"), (false, "manual")] {
+            for session in [None, Some("s1".into())] {
+                let mut turn = turn(Agent::Claude);
+                turn.session = session;
+                turn.verified_project = verified;
+                let launch = start(&turn);
+                let args = &launch.args;
+                let value =
+                    |flag: &str| args.windows(2).find(|pair| pair[0] == flag).unwrap()[1].as_str();
+                assert_eq!(value("--permission-mode"), mode);
+                assert_eq!(value("--permission-prompt-tool"), "stdio");
+                for flag in ["--restricted", "--safe-mode", "--strict-mcp-config"] {
+                    assert!(args.iter().any(|arg| arg == flag));
+                }
+                let settings: Value = serde_json::from_str(value("--settings")).unwrap();
+                let permissions = &settings["permissions"];
+                let denied = permissions["deny"].as_array().unwrap();
+                for path in [
+                    "assets/**",
+                    "chat.json",
+                    ".cache/before.json",
+                    ".cache/emotion/**",
+                    ".annotations/**",
+                    ".studio-save",
+                    ".agents/**",
+                    "Cargo.toml",
+                    "src/main.rs",
+                    "src/scenes/mod.rs",
+                    ".gitignore",
+                ] {
+                    assert!(
+                        denied.contains(&Value::String(format!("Edit(./{path})"))),
+                        "{path}"
+                    );
+                }
+                assert_eq!(permissions["blockReadsOutsideWorkingDirectories"], true);
+                assert_eq!(permissions["blockWritesOutsideWorkingDirectories"], true);
+                let sandbox = &settings["sandbox"];
+                assert_eq!(sandbox["enabled"], true);
+                assert_eq!(sandbox["failIfUnavailable"], true);
+                assert_eq!(sandbox["allowUnsandboxedCommands"], false);
+                assert_eq!(sandbox["autoAllowBashIfSandboxed"], verified);
+                assert!(
+                    sandbox["filesystem"]["denyRead"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("/My films"))
+                );
+                assert!(
+                    sandbox["filesystem"]["allowRead"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("/My films/film"))
+                );
+                assert!(
+                    sandbox["filesystem"]["denyWrite"]
+                        .as_array()
+                        .unwrap()
+                        .contains(&json!("./assets"))
+                );
+                assert!(!args.iter().any(|s| s.starts_with("Bash(")));
+                assert!(permissions.get("ask").is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn antigravity_only_automates_commands_inside_the_project_sandbox() {
+        for session in [None, Some("s1".to_string())] {
+            let mut turn = turn(Agent::Antigravity);
+            turn.session = session;
+            let args = start(&turn).args;
+            assert!(args.iter().any(|a| a == "--no-server"));
+            let value = &args[args.iter().position(|a| a == "--settings").unwrap() + 1];
+            let settings: Value = serde_json::from_str(value).unwrap();
+            assert_eq!(settings["toolPermission"], "proceed-in-sandbox");
+            assert_eq!(settings["allowNonWorkspaceAccess"], false);
+            let rules = &settings["permissions"];
+            assert!(
+                !rules["allow"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|v| v.as_str().unwrap().starts_with("command("))
+            );
+            let assets = turn.folder.join("assets");
+            assert!(
+                rules["deny"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(format!("write_file({})", assets.display())))
+            );
+        }
+    }
+
+    #[test]
     fn no_agent_may_skip_its_permission_checks() {
         for agent in Agent::PERSONAL {
             let args = start(&turn(agent)).args.join(" ");
@@ -496,8 +640,17 @@ mod tests {
         let args = start(&windows).args;
         assert!(args.contains(&"Edit(/src/scenes/**)".into()));
         let codex = start(&turn(Agent::Codex)).args;
+        assert!(codex.contains(&r#"default_permissions="studio""#.into()));
+        assert!(codex.contains(&"permissions.studio.network.enabled=false".into()));
+        assert!(codex.contains(&r#"approval_policy="never""#.into()));
         assert!(codex.contains(&r#"developer_instructions="Be \"brief\".""#.into()));
         let antigravity = start(&turn(Agent::Antigravity)).args;
+        assert!(
+            antigravity
+                .windows(2)
+                .any(|p| p == ["--mode", "accept-edits"])
+        );
+        assert!(antigravity.contains(&"--sandbox".into()));
         assert!(antigravity.contains(&"m-high".into()));
     }
 }

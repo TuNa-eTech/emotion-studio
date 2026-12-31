@@ -3,7 +3,7 @@ use super::{Agent, BTreeMap, Conversation, Deserialize, Request, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -59,8 +59,24 @@ impl Default for Chats {
 impl Chats {
     pub const FILE: &str = "chat.json";
 
+    pub fn keep_cli_sessions(&mut self, belongs: impl Fn(Agent, &str) -> bool) {
+        for entry in &mut self.all {
+            if let Entry::Known(chat) = entry {
+                chat.sessions.retain(|&agent, session| {
+                    agent == Agent::Emotion || belongs(agent, &session.id)
+                });
+            }
+        }
+    }
+
+    fn read_file(folder: &Path) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        crate::file_access::open_file(&folder.join(Self::FILE))?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
     pub fn load(folder: &Path) -> Self {
-        match fs::read(folder.join(Self::FILE)) {
+        match Self::read_file(folder) {
             Ok(bytes) => {
                 if let Ok(chats) = Self::parse(&bytes) {
                     return chats;
@@ -114,7 +130,7 @@ impl Chats {
                 return Err(io::Error::other("linked project cache"));
             }
             let mut backup = tempfile::NamedTempFile::new_in(&cache)?;
-            backup.write_all(&fs::read(folder.join(Self::FILE))?)?;
+            backup.write_all(&Self::read_file(folder)?)?;
             backup.as_file().sync_all()?;
             backup.persist(cache.join("chat.json.bak"))?;
             self.recovery = None;

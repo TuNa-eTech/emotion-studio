@@ -117,6 +117,8 @@ enum Mode {
     Panic,
     AddAsset,
     Conflict,
+    ReplaceFolder,
+    ReplaceAndStop,
     Refuse,
     Between,
     SlowPicture,
@@ -251,6 +253,15 @@ impl Host for Studio {
                 stop.wait(Duration::from_secs(60));
             }
             Mode::Panic => panic!("scripted host"),
+            Mode::ReplaceFolder | Mode::ReplaceAndStop => {
+                let old = self.folder.with_extension("original");
+                fs::rename(&self.folder, &old).unwrap();
+                fs::create_dir(&self.folder).unwrap();
+                fs::copy(old.join("project.json"), self.folder.join("project.json")).unwrap();
+                if self.mode == Mode::ReplaceAndStop {
+                    stop.wait(Duration::from_secs(60));
+                }
+            }
             Mode::AddAsset | Mode::Conflict => {
                 let mut disk = Project::new("Before");
                 if self.mode == Mode::Conflict {
@@ -360,7 +371,7 @@ impl Case {
         let log = script.log.clone();
         let mode = std::mem::take(&mut script.mode);
         let wait = mode == Mode::Wait;
-        let compile = mode == Mode::Compile;
+        let compile = matches!(mode, Mode::Compile | Mode::ReplaceAndStop);
         let between = mode == Mode::Between;
         #[cfg(not(windows))]
         let stop_script = mode == Mode::StopScript;

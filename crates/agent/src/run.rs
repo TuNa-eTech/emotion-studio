@@ -217,7 +217,7 @@ impl Run {
         Self::launch(
             turn.agent,
             &turn.folder,
-            Some(&turn.command.1),
+            turn.helpers(),
             start(turn),
             tools,
             wake,
@@ -249,6 +249,17 @@ impl Run {
             .command(agent, helpers)
             .ok_or_else(|| format!("{} is not installed", agent.name()))
             .and_then(|mut command| {
+                // Claude redirects shell output through TMPDIR. Give this turn a
+                // private scratch directory instead of exposing the user's temp files.
+                if agent == Agent::Claude
+                    && let Some(helpers) = helpers
+                {
+                    let scratch = helpers.join("scratch");
+                    std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+                    command
+                        .env("TMPDIR", &scratch)
+                        .env("CLAUDE_CODE_TMPDIR", scratch);
+                }
                 command
                     .args(&start.args)
                     .current_dir(folder)
@@ -497,6 +508,7 @@ mod tests {
             agent: Agent::Codex,
             folder: folder.into(),
             document: folder.join("project.json"),
+            verified_project: false,
             command: ("studio".into(), folder.into()),
             rules: String::new(),
             prompt: "hello".into(),

@@ -268,6 +268,42 @@ const CASES: &[(&str, &[&str])] = &[
     ("emotion-choose-small", SEND_EMOTION),
     ("emotion-choose-large", SEND_EMOTION),
     (
+        "chat-setup-small",
+        &["settings", "nav-Agents", "check-codex", "wait-save"],
+    ),
+    (
+        "chat-setup-details-small",
+        &[
+            "settings",
+            "nav-Agents",
+            "check-codex",
+            "wait-save",
+            "focus:setup-codex-trigger",
+            "key:Enter",
+            "scroll:settings-Agents",
+        ],
+    ),
+    (
+        "chat-permissions-small",
+        &["settings", "nav-Agents", "focus:project-trust"],
+    ),
+    (
+        "chat-confirm-once-small",
+        &[
+            "settings",
+            "nav-Agents",
+            "focus:project-trust",
+            "key:Enter",
+            "scroll:settings-Agents",
+            "back-chat",
+            "composer",
+            "type:Check the opening",
+            "send",
+            "allow-agent",
+            "wait-proposal",
+        ],
+    ),
+    (
         "chat-allow-small",
         &[
             "always-allow",
@@ -1972,6 +2008,17 @@ fn check_home(
         ensure!(find("gen-again").is_some_and(|n| n["label"] == "New request"));
         ensure!(gone("gen-create") && !nodes.iter().any(|n| n["label"] == "Submitted"));
     }
+    // Confirming a send once or allowing future sends must leave native edit checks intact.
+    if matches!(
+        name,
+        "chat-permission-small" | "chat-retry" | "chat-confirm-once-small"
+    ) {
+        let modes = fs::read_to_string(home.path().join("permission-modes"))?;
+        ensure!(
+            modes.lines().eq(["acceptEdits"]),
+            "expected one Claude launch in acceptEdits mode, got {modes:?}"
+        );
+    }
     match name {
         _ if name.starts_with("template-") => templates::check(name, nodes, home.path(), rect)?,
         "generation-no-speech" => {
@@ -2384,7 +2431,40 @@ fn check_home(
                 "the selected words were not copied"
             );
         }
-        "chat-allow-small"
+        "chat-setup-small" | "chat-setup-details-small" => {
+            let open = name == "chat-setup-details-small";
+            let [_, top, _, height] = rect("setup-codex-trigger")?;
+            ensure!(
+                nodes.iter().any(|n| n["text"]
+                    .as_str()
+                    .is_some_and(|t| t.contains("npm install")))
+                    == open,
+                "setup commands should appear only on request"
+            );
+            ensure!(gone("copy-command-codex") != open);
+            if open {
+                let [_, tip, _, _] = rect("setup-tip-codex")?;
+                ensure!(tip >= top + height + 4., "setup text touches focus ring");
+                rect("copy-command-codex")?;
+            }
+        }
+        "chat-permissions-small" => {
+            let [_, top, _, height] = rect("settings-Agents")?;
+            let [_, y, _, h] = rect("project-trust")?;
+            ensure!(y >= top && y + h <= top + height, "approval switch clipped");
+            ensure!(find("project-trust").is_some_and(|n| {
+                n["role"] == "switch"
+                    && n["label"] == "Always allow"
+                    && n["focusable"] == true
+                    && n["focused"] == true
+            }));
+            ensure!(
+                nodes.iter().filter(|n| n["role"] == "switch").count() == 1,
+                "expected one project setting shared by all agents"
+            );
+        }
+        "chat-confirm-once-small"
+        | "chat-allow-small"
         | "chat-permission-small"
         | "chat-permission-command-small"
         | "chat-permission-details-small" => {

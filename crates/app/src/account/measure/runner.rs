@@ -151,6 +151,7 @@ pub fn pair(setup: &Setup, c: &Case, agent: Agent, dir: &Path) -> Row {
             let turn = Turn {
                 agent,
                 document: folder.join("project.json"),
+                verified_project: true,
                 folder: folder.clone(),
                 command: (crate::tools::NAME.into(), setup.helpers.clone()),
                 rules: emotion_library::skills::RULES.into(),

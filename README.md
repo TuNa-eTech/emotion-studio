@@ -134,15 +134,17 @@ Chọn **Emotion**, **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **
 
 Với agent cá nhân, dùng tài khoản của CLI tương ứng. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. CLI có thể sửa tệp dự án và gửi dữ liệu đến nhà cung cấp, có thể phát sinh phí. Timeline khóa trong lúc agent chỉnh sửa.
 
-**Always allow** ở đầu khung Chat mặc định bật. Khi bạn nhấn gửi, Studio chuyển tin thẳng đến agent bạn chọn. Agent có thể sửa tệp, gửi dữ liệu cho nhà cung cấp và dùng dịch vụ trả phí trong lượt chat. Lần đầu dùng Emotion, bạn vẫn cần xác nhận việc chia sẻ dữ liệu và sử dụng tín dụng.
+**Always allow** ở đầu khung Chat mặc định bật và dùng chung cho Emotion, Claude, Codex và Antigravity trong dự án này. Khi bạn nhấn gửi, agent đã chọn có thể bắt đầu làm ngay. Agent có thể sửa dự án, gửi dữ liệu cho nhà cung cấp và dùng dịch vụ trả phí. Lần đầu dùng Emotion, bạn vẫn cần xác nhận việc chia sẻ dữ liệu và sử dụng tín dụng.
 
-Nếu AI cần xin phép cho một thao tác riêng, Chat sẽ hỏi ngắn gọn, chẳng hạn “Allow Claude to edit ‘notes.txt’?”. Chọn **Allow once** để đồng ý cho lần này hoặc **Don't allow** để từ chối. Chỉ khi bạn bấm **Show details**, Chat mới hiện câu lệnh hoặc đường dẫn đầy đủ.
+AI có thể tự tạo, sửa, đổi tên và dọn bản nháp trong dự án đang mở. Studio giới hạn công việc theo thư mục dự án, bảo vệ tư liệu gốc và lịch sử Chat. Muốn dùng tệp từ dự án khác, hãy nhập tệp đó vào dự án đang mở. Các tệp trong thư mục `drafts/` chỉ nằm ở dự án gốc. Khi nhân bản dự án hoặc hoàn tác trên timeline, Studio không sao chép hay khôi phục các tệp đó.
+
+Nếu agent cần thêm quyền, chọn **Allow once** để đồng ý cho thao tác đó hoặc **Don't allow** để từ chối. Chỉ khi bạn bấm **Show details**, Chat mới hiện câu lệnh hoặc đường dẫn đầy đủ.
 
 Tắt **Always allow** trong Chat hoặc **Settings → Chat agents** để duyệt từng tin. Tin chưa chạy sẽ trở về danh sách chờ. Lượt đang chạy vẫn tiếp tục cho đến khi hoàn tất hoặc bạn nhấn **Stop**. Khi Studio hỏi, chọn **Allow once** để gửi một lượt hoặc **Always allow** để gửi và bật lại cho dự án này.
 
-Studio nhớ lựa chọn theo từng thư mục dự án trên máy, kể cả khi bạn đã tắt **Trust this project** ở phiên bản cũ. Dự án chưa có lựa chọn và bản sao bắt đầu với **Always allow** bật. Nếu Studio không xác minh được thư mục, bạn cần duyệt từng tin. Khi mở lại cuộc trò chuyện còn yêu cầu chờ, bạn sẽ xem lại các yêu cầu đó trước khi gửi chung.
+Studio nhớ lựa chọn theo từng thư mục dự án trên máy, kể cả khi bạn đã tắt **Trust this project** ở phiên bản cũ. Dự án chưa có lựa chọn và bản sao bắt đầu với **Always allow** bật. Nếu thư mục dự án bị thay thế, Studio dừng Chat. Hãy sao chép tin đang soạn trước khi khởi động lại Studio. Nếu tệp Chat được chép từ dự án khác hoặc chưa có thông tin phiên trên máy, Studio giữ nội dung trò chuyện và bắt đầu phiên CLI mới. Khi mở lại cuộc trò chuyện còn yêu cầu chờ, bạn sẽ xem lại các yêu cầu đó trước khi gửi chung.
 
-Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
+Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng agent. Khi cần cài đặt hoặc đăng nhập, mở **Setup instructions** để xem hướng dẫn. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
 
 Gõ yêu cầu bình thường, ví dụ “Chia clip đang chọn ở vạch phát và hạ nhạc nền xuống 35%”. Agent CLI có thể gọi `studio tools list` và `studio tools run` để kiểm tra và chỉnh sửa dự án. Agent tự chọn công cụ theo yêu cầu, vùng chọn và các thẻ đã ghim. Các chỉnh sửa trực tiếp của agent cùng một lượt có thể hoàn tác bằng ⌘Z. Agent tự tạo âm thanh và đưa vào timeline. Xuất video và tải tệp lên dịch vụ để chép lời hoặc căn lời vẫn cần duyệt.
 

@@ -151,3 +151,18 @@ fn emotion_choice_and_charges_survive_saves() {
         assert!(loaded.now().went_wrong(0..2) && loaded.now().may_bill(0..2));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn linked_chat_cannot_load_a_neighboring_conversation() {
+    let temp = tempfile::tempdir().unwrap();
+    let other = temp.path().join("other.json");
+    let mut original = Chats::default();
+    original.now_mut().items.push(Item::You("Private".into()));
+    std::fs::write(&other, original.encode().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&other, temp.path().join(Chats::FILE)).unwrap();
+    let mut loaded = Chats::load(temp.path());
+    assert!(loaded.now().items.is_empty());
+    assert!(loaded.encode().is_err());
+    assert!(!temp.path().join(".cache/chat.json.bak").exists());
+}

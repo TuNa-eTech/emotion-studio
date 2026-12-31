@@ -63,7 +63,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
                 .pr(8.)
                 .preserve_focus_on_press(true)
                 .help(if s.projects.trust_key.is_none() {
-                    "Studio can’t verify this project folder. Confirm each message."
+                    "Studio can’t verify this project folder. Copy your draft and restart Studio."
                 } else {
                     "Send messages in this project without asking again. Agents may edit files and use credits."
                 }),

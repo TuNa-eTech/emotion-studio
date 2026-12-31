@@ -15,11 +15,29 @@ pub fn start(turn: &Turn) -> Start {
         "--mode",
         "accept-edits",
         "--sandbox",
+        "--no-server",
         "--settings",
     ]);
-    let read = format!("read_file({})", turn.folder.display());
-    let command = format!("command({})", turn.command.0);
-    list.push(json!({ "permissions": { "allow": [command, read] } }).to_string());
+    // An unconditional command(studio) rule also authorizes unsandboxed
+    // calls. Mount only the private helper and keep commands in the sandbox.
+    let mut allow = Vec::new();
+    if let Some(dir) = turn.helpers() {
+        allow.push(format!("read_file({})", dir.display()));
+    }
+    let deny: Vec<_> = crate::PROTECTED_PATHS
+        .iter()
+        .map(|file| {
+            format!(
+                "write_file({})",
+                turn.folder.join(file.trim_end_matches('/')).display()
+            )
+        })
+        .collect();
+    list.push(json!({
+        "allowNonWorkspaceAccess": false,
+        "toolPermission": if turn.verified_project { "proceed-in-sandbox" } else { "request-review" },
+        "permissions": {"allow": allow, "deny": deny}
+    }).to_string());
     // Its models have one name for each effort.
     if let Some(model) = &turn.model {
         let effort = turn.effort.iter().map(|effort| format!("-{effort}"));

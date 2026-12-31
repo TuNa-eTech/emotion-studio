@@ -114,6 +114,22 @@ fn questions_stop_panic_and_concurrent_changes() {
 }
 
 #[test]
+fn a_replaced_project_receives_neither_edits_nor_session_history() {
+    for mode in [Mode::ReplaceAndStop, Mode::ReplaceFolder] {
+        let case = Case::new(Project::new("Before"));
+        let request = case.request();
+        let folder = request.folder.clone();
+        let mut model = Script::new(vec![vec![title("Spring")]]);
+        model.mode = mode;
+        let report = case.play(model, request);
+        assert_eq!(report.disk.title, "Before");
+        assert_eq!(report.log.saves, 0);
+        assert!(!folder.join(".cache").exists());
+        assert!(matches!(report.events.last(), Some(Event::Ended(Err(_)))));
+    }
+}
+
+#[test]
 fn limits() {
     let r = play(vec![vec![tool("read_project", json!({}))]; 8]);
     assert_eq!(r.log.calls.len(), 4);

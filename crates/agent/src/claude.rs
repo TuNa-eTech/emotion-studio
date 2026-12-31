@@ -11,6 +11,57 @@ use crate::{
 
 const ASK: &str = "AskUserQuestion";
 
+/// File tools and Bash are checked separately by Claude. Require both
+/// boundaries, even when a command runs indirectly or the session resumes.
+fn project_settings(turn: &Turn) -> String {
+    let mut deny_read = vec![std::path::PathBuf::from("~")];
+    if let Some(library) = turn.folder.parent() {
+        deny_read.push(library.to_owned());
+    }
+    let mut allow_read = vec![turn.folder.clone()];
+    // A sandboxed shell needs Claude's own cwd marker under /tmp on macOS.
+    #[cfg(target_os = "macos")]
+    {
+        deny_read
+            .extend(["/Users", "/Volumes", "/private/tmp", "/private/var/folders"].map(Into::into));
+        let uid = rustix::process::getuid().as_raw();
+        allow_read.push(format!("/private/tmp/claude-{uid}").into());
+    }
+    let mut sockets = vec![];
+    if let Some(dir) = turn.helpers() {
+        let dir = dir.canonicalize().unwrap_or_else(|_| dir.to_owned());
+        sockets.push(dir.join("ai.sock"));
+        allow_read.push(dir);
+    }
+    let mut deny_edits = Vec::new();
+    let mut deny_writes = Vec::new();
+    for path in crate::PROTECTED_PATHS {
+        let glob = if path.ends_with('/') { "**" } else { "" };
+        deny_edits.push(format!("Edit(./{path}{glob})"));
+        deny_writes.push(format!("./{}", path.trim_end_matches('/')));
+    }
+    json!({
+        "permissions": {
+            "blockReadsOutsideWorkingDirectories": true,
+            "blockWritesOutsideWorkingDirectories": true,
+            "deny": deny_edits,
+        },
+        "sandbox": {
+            "enabled": true,
+            "failIfUnavailable": true,
+            "allowUnsandboxedCommands": false,
+            "autoAllowBashIfSandboxed": turn.verified_project,
+            "filesystem": {
+                "denyRead": deny_read,
+                "allowRead": allow_read,
+                "denyWrite": deny_writes,
+            },
+            "network": {"allowUnixSockets": sockets, "strictAllowlist": true}
+        }
+    })
+    .to_string()
+}
+
 pub fn start(turn: &Turn) -> Start {
     let mut list = args(&[
         "--print",
@@ -28,7 +79,11 @@ pub fn start(turn: &Turn) -> Start {
         "--safe-mode",
         "--strict-mcp-config",
         "--permission-mode",
-        "manual",
+        if turn.verified_project {
+            "acceptEdits"
+        } else {
+            "manual"
+        },
         "--permission-prompt-tool",
         "stdio",
         "--tools",
@@ -39,7 +94,9 @@ pub fn start(turn: &Turn) -> Start {
     // A single slash in a CLI rule anchors it at the project working directory.
     // Keep the glob independent of Windows separators and the folder's name.
     list.push("Edit(/src/scenes/**)".into());
-    list.push(format!("Bash({}:*)", turn.command.0));
+    // The generated scene index also lives under src/scenes. Its deny
+    // rule must take precedence over the scene grant in both modes.
+    list.extend(["--settings".into(), project_settings(turn)]);
     list.extend(["--append-system-prompt".into(), turn.rules.clone()]);
     let chosen = [
         ("--model", &turn.model),

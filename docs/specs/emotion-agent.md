@@ -36,6 +36,29 @@ starts with a short question. **Show details** reveals the command or file path
 without answering. **Allow once** approves only that action. Sign-in, upgrade,
 exhausted quota and temporary unavailability have separate explanations.
 
+All four agents share the same send preference. Studio verifies the folder
+identity for each dispatch, one-time approval, retry and repair. If the
+folder changed, stop the turn and keep unsent requests in memory. A local
+record binds a CLI session to the device, project folder and agent. A
+copied or older conversation without a matching record starts a fresh CLI
+session with the usual conversation recap. This never retries a paid turn.
+
+After dispatch, the agent handles routine work in the open project. Emotion
+uses checked editor operations. Claude uses restricted `acceptEdits` with
+working-directory checks and requires its native shell sandbox. Codex uses a
+named permission profile that restricts access to the project and private
+helper, with no network for commands and no privilege escalation. Antigravity
+uses `accept-edits` and `proceed-in-sandbox` in a private server, with
+non-workspace access off. CLI support and administrator policies still apply.
+These scopes cover the agent's work. The CLIs themselves need their own
+runtime, account state, temporary storage and provider connections.
+
+Original assets, annotations, chat, recovery files and Studio configuration
+stay protected. Studio mediates template access and publication so the CLI
+does not need direct access to shared template storage. Separate working
+files are outside timeline Undo. Brand and DNA writing sessions remain
+tool-free. Settings shows setup commands on request.
+
 One message opens one turn with a stable request key. The service reserves the
 lesser of the model ceiling and the available balance, plus one Trial message
 where applicable. Below a fifth of the ceiling it refuses and reports the

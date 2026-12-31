@@ -482,6 +482,10 @@ fn write_plan(
     prepare: impl FnOnce(&Project) -> Answer<local_tools::Plan>,
 ) -> Answer<String> {
     let changed = "Project changed. Read project.json again before continuing.";
+    let path = folder.join("project.json");
+    if path.is_symlink() {
+        return Err(changed.into());
+    }
     let mut doc = tools::load(folder)?;
     if revision(&doc)? != before {
         return Err(changed.into());
@@ -489,11 +493,24 @@ fn write_plan(
     let plan = prepare(&doc)?;
     let initial = doc.clone();
     prepare_write(&mut doc, &plan)?;
+    // These tools edit only project.json. Studio refreshes the protected
+    // scene index and crate files when it saves the completed turn.
+    if doc.scenes != initial.scenes {
+        return Err("This tool cannot edit scene files.".into());
+    }
     let io = "Could not save the edit in the project folder.";
-    if folder.join("project.json").is_symlink() || tools::load(folder)? != initial {
+    let mut tmp = tempfile::NamedTempFile::new_in(folder).map_err(|_| io)?;
+    serde_json::to_writer_pretty(&mut tmp, &doc).map_err(|_| io)?;
+    tmp.as_file().sync_all().map_err(|_| io)?;
+    let _guard = emotion_harness::publication(folder).map_err(|_| io)?;
+    // Leave interrupted multi-file saves to Studio's recovery path.
+    if !matches!(folder.join(".studio-save").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+        || path.is_symlink()
+        || tools::load(folder)? != initial
+    {
         return Err(changed.into());
     }
-    emotion_library::save_project(folder, &doc).map_err(|_| io)?;
+    tmp.persist(path).map_err(|_| io)?;
     Ok(
         json!({"status":"applied","details":plan.lines,"selection":plan.selection,
         "frames_to_render_with_studio_still":plan.frames})
@@ -505,6 +522,48 @@ fn write_plan(
 mod tests {
     use super::*;
     use emotion_library::Library;
+
+    #[test]
+    fn cli_edits_leave_the_scene_index_for_studio() {
+        let root = tempfile::tempdir().unwrap();
+        let lib = Library::open(root.path()).unwrap();
+        let id = lib.create(&Project::demo()).unwrap();
+        let folder = lib.folder(&id);
+        let index = folder.join("src/scenes/mod.rs");
+        let original = std::fs::read_to_string(&index).unwrap();
+        // The CLI added a scene earlier in this turn. Its index is read-only.
+        std::fs::write(folder.join("src/scenes/opening.rs"), "// intro").unwrap();
+        let doc = tools::load(&folder).unwrap();
+        let msg = Message::from("Split the title");
+        let edit = draft(
+            r#"{"steps":[{"id":"split"}],"clips":["title"],"frame":75}"#,
+            &msg,
+            &id,
+            &doc,
+        )
+        .unwrap();
+        let before = revision(&doc).unwrap();
+        let journal = folder.join(".studio-save");
+        std::fs::write(&journal, "pending").unwrap();
+        assert!(apply(&folder, &edit, &before).is_err());
+        assert_eq!(tools::load(&folder).unwrap(), doc);
+        assert_eq!(std::fs::read_to_string(&journal).unwrap(), "pending");
+        std::fs::remove_file(journal).unwrap();
+        apply(&folder, &edit, &before).unwrap();
+        let next = lib.load(&id).unwrap();
+        assert_eq!(next.clip("title").unwrap().end(), 75);
+        assert_eq!(next.scenes, doc.scenes);
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), original);
+
+        // Studio's normal end-of-turn save publishes the generated index.
+        lib.save(&id, &next).unwrap();
+        assert!(
+            std::fs::read_to_string(index)
+                .unwrap()
+                .contains("pub mod opening;")
+        );
+        assert_eq!(lib.load(&id).unwrap(), next);
+    }
 
     #[test]
     fn edits_same_project_document_and_rejects_stale_or_unapproved_work() {

@@ -1,23 +1,61 @@
 //! Codex: `codex exec --json`. It takes the prompt as plain text and cannot ask anything.
 
+use std::path::Path;
+
 use serde_json::Value;
 
 use crate::{Event, Reader, Start, Step, StepKind, Turn, args, failure, text};
+
+/// A TOML inline table keeps dots in filenames out of the config key path.
+/// Codex's built-in workspace-write sandbox can still read sibling projects.
+fn filesystem(turn: &Turn) -> String {
+    let mut rules = vec![r#"":minimal"="read""#.to_owned()];
+    let mut grant = |path: &Path, access: &str| {
+        let key = Value::from(path.to_string_lossy().as_ref());
+        rules.push(format!(r#"{key}="{access}""#));
+    };
+    // Libraries may be inside the system temp directory. A more specific
+    // grant for this project wins over the deny rule for its parent.
+    if let Some(parent) = turn.folder.parent() {
+        grant(parent, "deny");
+    }
+    if turn.verified_project {
+        grant(&turn.folder, "write");
+        for file in crate::PROTECTED_PATHS {
+            grant(&turn.folder.join(file.trim_end_matches('/')), "read");
+        }
+        // The private helper uses per-call FIFOs beside the executable.
+        if let Some(helpers) = turn.helpers() {
+            let name = &turn.command.0;
+            grant(helpers, "write");
+            grant(
+                &helpers.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)),
+                "read",
+            );
+        }
+    } else {
+        grant(&turn.folder, "read");
+    }
+    format!("permissions.studio.filesystem={{{}}}", rules.join(","))
+}
 
 pub fn start(turn: &Turn) -> Start {
     let mut list = args(&[
         "exec",
         "--json",
         "--skip-git-repo-check",
-        // Commands and edits can only write in the folder, and what the sandbox stops is
-        // refused: nobody is there to ask.
-        "--sandbox",
-        "workspace-write",
+        // --sandbox overrides the named profile, including its read limits.
+        "--strict-config",
+        "-c",
+        r#"default_permissions="studio""#,
+        "-c",
+        "permissions.studio.network.enabled=false",
         // The person's servers and hooks are about other work. The sign-in is kept.
         "--ignore-user-config",
         "-C",
     ]);
     list.push(turn.folder.display().to_string());
+    list.extend(["-c".into(), filesystem(turn)]);
     let mut set = |key: &str, value: &str| {
         // A JSON string is also a TOML string.
         list.extend(["-c".into(), format!("{key}={}", Value::from(value))]);
@@ -129,6 +167,131 @@ fn plain(command: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn project_turn(library: &Path) -> Turn {
+        let folder = library.join("My film, part 2");
+        let helpers = library.join("Turn helpers");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::create_dir(&helpers).unwrap();
+        std::fs::write(
+            helpers.join(format!("studio{}", std::env::consts::EXE_SUFFIX)),
+            [],
+        )
+        .unwrap();
+        Turn {
+            agent: crate::Agent::Codex,
+            document: folder.join("project.json"),
+            folder,
+            verified_project: true,
+            command: ("studio".into(), helpers),
+            rules: String::new(),
+            prompt: "Edit this draft".into(),
+            model: None,
+            effort: None,
+            session: None,
+        }
+    }
+
+    #[test]
+    fn codex_confines_new_and_resumed_turns_to_the_project() {
+        let library = tempfile::tempdir().unwrap();
+        let library = library.path().canonicalize().unwrap();
+        let mut turn = project_turn(&library);
+        let folder = &turn.folder;
+        let helpers = &turn.command.1;
+        for verified in [true, false] {
+            turn.verified_project = verified;
+            for session in [None, Some("s1".into())] {
+                turn.session = session;
+                let args = start(&turn).args;
+                assert!(args.iter().any(|flag| flag == "--strict-config"));
+                assert!(!args.iter().any(|flag| flag == "--sandbox"));
+                for setting in [
+                    r#"default_permissions="studio""#,
+                    r#"approval_policy="never""#,
+                    "permissions.studio.network.enabled=false",
+                ] {
+                    assert!(args.windows(2).any(|pair| pair == ["-c", setting]));
+                }
+                let rules = args
+                    .iter()
+                    .find_map(|arg| arg.strip_prefix("permissions.studio.filesystem="))
+                    .unwrap();
+                let check = |path: &Path, access: &str| {
+                    let key = Value::from(path.to_str().unwrap());
+                    assert!(rules.contains(&format!(r#"{key}="{access}""#)), "{rules}");
+                };
+                check(&library, "deny");
+                check(folder, if verified { "write" } else { "read" });
+                if verified {
+                    check(helpers, "write");
+                    check(
+                        &helpers.join(format!("studio{}", std::env::consts::EXE_SUFFIX)),
+                        "read",
+                    );
+                    for path in crate::PROTECTED_PATHS {
+                        check(&folder.join(path.trim_end_matches('/')), "read");
+                    }
+                } else {
+                    assert!(!rules.contains(r#""write""#));
+                }
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires Codex CLI with named permission profiles"]
+    fn codex_sandbox_blocks_neighboring_projects_in_temp() {
+        use std::{fs, os::unix::fs::symlink, process::Command};
+        let tmp = tempfile::tempdir_in("/tmp").unwrap();
+        let library = tmp.path().canonicalize().unwrap();
+        let turn = project_turn(&library);
+        let sibling = library.join("other");
+        fs::create_dir(&sibling).unwrap();
+        fs::write(sibling.join("draft"), "private").unwrap();
+        symlink(&sibling, turn.folder.join("link")).unwrap();
+        fs::create_dir(turn.folder.join("assets")).unwrap();
+        fs::write(turn.folder.join("assets/clip"), "original").unwrap();
+        let launch = start(&turn);
+        let mut command = Command::new("codex");
+        command
+            .current_dir(&turn.folder)
+            .env("HOME", &library)
+            .env("CODEX_HOME", &library)
+            .arg("sandbox");
+        for pair in launch.args.windows(2).filter(|p| p[0] == "-c") {
+            command.args(pair);
+        }
+        let output = command
+            .args([
+                "--",
+                "/bin/sh",
+                "-c",
+                r#"
+            echo working > draft && cat draft || exit 1
+            cat assets/clip || exit 1
+            echo changed > assets/clip && exit 1
+            for dir in ../other link; do
+                cat "$dir/draft" && exit 1
+                echo changed > "$dir/draft" && exit 1
+            done
+            exit 0
+        "#,
+            ])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"working\noriginal");
+        assert_eq!(
+            fs::read_to_string(sibling.join("draft")).unwrap(),
+            "private"
+        );
+        assert_eq!(
+            fs::read_to_string(turn.folder.join("assets/clip")).unwrap(),
+            "original"
+        );
+    }
 
     #[test]
     fn commands_show_without_their_shell() {

@@ -53,14 +53,7 @@ impl Run {
             counts: Arc::clone(&counts),
         });
         (
-            Self::launch(
-                turn.agent,
-                &turn.folder,
-                Some(&turn.command.1),
-                spec,
-                tools,
-                || {},
-            ),
+            Self::launch(turn.agent, &turn.folder, turn.helpers(), spec, tools, || {}),
             counts,
         )
     }

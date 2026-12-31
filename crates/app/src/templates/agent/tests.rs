@@ -194,18 +194,15 @@ fn end(s: &mut Studio) {
     s.projects.saver.flush();
 }
 
-/// `studio template fill`, as the agent's process does it.
+/// The CLI receives a report. Studio has already written and confirmed a real fill.
 fn fill(s: &mut Studio, template: &str, asset: &str, words: &str, dry: bool) -> Value {
     let body = json!({"template": template, "dry": dry, "slots": {
         "product": {"asset": asset}, "headline": {"text": words}
     }});
-    let reply = s.template_command(&["fill"], &body.to_string(), None);
-    let reply = reply.unwrap();
-    if reply.get("filled").is_some() {
-        let folder = s.projects.library().folder(&s.projects.open);
-        write(&folder, &reply).unwrap();
-        s.template_command(&["filled"], "", None).unwrap();
-    }
+    let reply = s
+        .template_command(&["fill"], &body.to_string(), None)
+        .unwrap();
+    assert!(reply.get("filled").is_none() && reply.get("scenes").is_none());
     reply
 }
 
@@ -227,6 +224,8 @@ fn an_agent_cannot_save_a_template_by_itself() {
         assert!(s.project_trusted(), "Always allow is on");
         let words = plan(&s);
         begin(&mut s);
+        let facts = s.template_command(&["facts"], "", None).unwrap();
+        assert!(text(&facts).contains("Đặt hàng hôm nay"));
         let told = s.template_command(&["save"], &words, None).unwrap();
         assert_eq!(told["status"], "awaiting_review", "{told}");
         end(&mut s);
@@ -319,6 +318,13 @@ fn filling_a_template_is_one_step() {
         until(&mut s, "import", |s| s.history.project().assets.len() == 1);
         let asset = s.history.project().assets[0].id.clone();
         begin(&mut s);
+
+        let catalog = s.template_command(&["list"], "", None).unwrap();
+        assert!(text(&catalog).contains(&template));
+        let shown = s.template_command(&["show", &template], "", None).unwrap();
+        assert!(text(&shown).contains("slot headline"));
+        assert!(!text(&shown).contains(".templates"));
+        assert!(s.template_command(&["filled"], "", None).is_err());
 
         let long = "Một cái tên dài hơn hẳn bề ngang của khung hình dọc này";
         let told = fill(&mut s, &template, &asset, long, false);
@@ -468,4 +474,76 @@ fn another_file_keeps_the_place_of_a_clip() {
         let back = s.history.project().clip("shot").unwrap();
         assert_eq!(back.content, old.content, "one step");
     });
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_measure_uses_private_runtime_and_returns_only_report() {
+    use std::fs;
+    use std::os::unix::{fs::PermissionsExt, net::UnixStream};
+
+    alone(
+        "cli_measure_uses_private_runtime_and_returns_only_report",
+        |home| {
+            let mut s = Studio::new();
+            let id = s.projects.create("Measurements").unwrap();
+            let library = s.projects.library().clone();
+            let folder = library.folder(&id).canonicalize().unwrap();
+            let mut doc = library.load(&id).unwrap();
+            let asset = Asset {
+                id: "sample".into(),
+                name: "sample.wav".into(),
+                file: "sample.wav".into(),
+                media: Media::Audio { frames: 30 },
+            };
+            let source = library.files(&id).asset(&asset);
+            fs::create_dir_all(source.parent().unwrap()).unwrap();
+            fs::write(&source, b"mock audio").unwrap();
+            doc.assets.push(asset);
+            library.save(&id, &doc).unwrap();
+            s.visit(&id);
+            begin(&mut s);
+            let runtime = home.join("private-media");
+            fs::create_dir(&runtime).unwrap();
+            let ffmpeg = runtime.join("ffmpeg");
+            fs::write(
+                &ffmpeg,
+                "#!/bin/sh\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\n",
+            )
+            .unwrap();
+            fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+            s.chat.choice.access.runtimes[crate::models::runtime::MEDIA] = Some(runtime);
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("ai.sock");
+            s.ai.bridge = Some(bridge::Bridge::open(dir, folder.clone()));
+            let mut measure = || {
+                let mut stream = UnixStream::connect(&socket).unwrap();
+                serde_json::to_writer(
+                    &mut stream,
+                    &json!({"folder":folder, "args":["template","measure","sample"],"body":""}),
+                )
+                .unwrap();
+                stream.shutdown(std::net::Shutdown::Write).unwrap();
+                let start = Instant::now();
+                while !s.poll_bridge() {
+                    assert!(start.elapsed() < Duration::from_secs(3));
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                serde_json::from_reader::<_, Answer<String>>(stream).unwrap()
+            };
+            let reply = parse(&measure().unwrap()).unwrap();
+            assert!(
+                reply["report"].as_str().unwrap().contains("Loudest"),
+                "{reply}"
+            );
+            assert_eq!(reply.as_object().unwrap().len(), 1);
+            fs::remove_file(&source).unwrap();
+            std::os::unix::fs::symlink(&ffmpeg, &source).unwrap();
+            assert!(measure().is_err());
+            end(&mut s);
+        },
+    );
 }

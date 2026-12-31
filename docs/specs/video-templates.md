@@ -90,11 +90,11 @@ Một bộ lệnh cho cả hai đường. CLI gọi `studio template …`. Emoti
 | `facts` | Liệt kê từng mục của dự án đang mở, kèm dữ kiện và gợi ý | Không |
 | `save JSON` | Kiểm tra, diễn tập, rồi đưa vào màn hình duyệt | Sau khi người dùng duyệt |
 | `list` | Các template: tên, dùng khi nào, tỉ lệ, độ dài | Không |
-| `show ID` | Các ô, giới hạn và đường dẫn khung hình mẫu | Không |
+| `show ID` | Các ô và giới hạn. Emotion nhận ảnh mẫu qua Studio. CLI nhận thông tin mẫu trong Chat | Không |
 | `fill JSON` | Điền template. `"dry": true` chỉ trả báo cáo | Một bước hoàn tác |
 | `measure ID` | Khoảng lặng, độ to và điểm cắt của một file | Không |
 
-`measure` đưa [phép đo sẵn có của Emotion](../../crates/app/src/emotion/analysis.rs) ra cho Claude, Codex và Antigravity. Emotion tiếp tục dùng `analyze_media`. Thiếu lệnh này thì các CLI phải đoán chỗ người nói ngừng.
+`measure` dùng [phép đo sẵn có của Emotion](../../crates/app/src/emotion/analysis.rs) cho Claude, Codex và Antigravity. CLI gửi ID clip hoặc tài nguyên trong dự án đang mở. Studio kiểm tra dự án, chạy FFmpeg ở luồng nền khi cần và chỉ trả kết quả đo. CLI không cần quyền đọc thư mục cài FFmpeg. Emotion tiếp tục dùng `analyze_media`.
 
 ### `facts`
 
