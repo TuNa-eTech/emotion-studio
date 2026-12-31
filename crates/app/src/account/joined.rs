@@ -17,6 +17,7 @@ fn browser(server: &Server, email: &str, code: &str, site: &str) {
     let user_code =
         ureq::http::Uri::try_from(format!("{origin}/auth/device?user_code={code}")).unwrap();
     let (status, _) = read(
+        "/auth/device",
         server
             .agent
             .get(user_code)
@@ -26,6 +27,7 @@ fn browser(server: &Server, email: &str, code: &str, site: &str) {
     .expect("confirm device");
     assert_eq!(status, 200);
     let (status, _) = read(
+        "/auth/device/approve",
         server
             .agent
             .post(format!("{origin}/auth/device/approve"))
@@ -45,7 +47,8 @@ fn otp(server: &Server, email: &str, site: &str) -> Token {
             .agent
             .post(format!("{origin}/auth/{path}"))
             .header("Origin", site);
-        let (status, data) = read(r.send_json(data)).expect("development browser request");
+        let (status, data) =
+            read("development OTP", r.send_json(data)).expect("development browser request");
         assert_eq!(status, 200, "{path}");
         data
     };

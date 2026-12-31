@@ -209,6 +209,7 @@ impl Account {
                 Some(Next::ComeForward)
             }
             Event::Failed(why) => {
+                tracing::warn!(reason = why, "sign-in failed");
                 self.fail(why);
                 Some(Next::ComeForward)
             }
@@ -260,8 +261,8 @@ impl Studio {
         let State::Waiting { url, .. } = &self.account.state else {
             return;
         };
-        if let Err(error) = tx.open_url_redacted(url) {
-            tracing::warn!(%error, "could not open the sign-in page");
+        if tx.open_url_redacted(url).is_err() {
+            tracing::warn!("could not open the sign-in page");
             self.account.fail(UNEXPECTED);
         }
     }
@@ -363,6 +364,7 @@ fn online() -> bool {
 
 fn sign_in(server: &Server, cancelled: &Receiver<()>, tell: &dyn Fn(Event) -> bool) {
     let signed_in = || -> Result<Option<(Token, String)>, &'static str> {
+        tracing::info!(default_api = server.origin == SERVER, "starting sign-in");
         let grant = server.begin()?;
         tell(Event::Page {
             code: grant.user_code,
@@ -528,12 +530,22 @@ impl Server {
             .ok_or(UNREACHABLE)?;
         let grant = parse::<Grant>(&body)
             .filter(|_| status == 200)
-            .ok_or(UNEXPECTED)?;
+            .ok_or(UNEXPECTED)
+            .inspect_err(|_| {
+                tracing::warn!(
+                    endpoint = "/auth/device/code",
+                    status,
+                    "sign-in grant missing or invalid"
+                )
+            })?;
         // It is about to be opened, so it must be a web page.
         let page = &grant.verification_uri_complete;
         match device_page_allowed(&self.origin, page, polar_sandbox()) {
             true => Ok(grant),
-            false => Err(UNEXPECTED),
+            false => {
+                tracing::warn!("sign-in verification URL rejected");
+                Err(UNEXPECTED)
+            }
         }
     }
 
@@ -544,7 +556,29 @@ impl Server {
             "client_id": CLIENT_ID,
         });
         match self.post("/auth/device/token", None, &question) {
-            Some((status, body)) => answer(status, &body),
+            Some((status, body)) => {
+                let result = answer(status, &body);
+                match &result {
+                    Answer::Over(reason) => tracing::warn!(
+                        endpoint = "/auth/device/token",
+                        status,
+                        reason,
+                        "sign-in token request failed"
+                    ),
+                    Answer::TooFast => tracing::warn!(
+                        endpoint = "/auth/device/token",
+                        status,
+                        "sign-in polling slowed down"
+                    ),
+                    Answer::NotYet if status >= 500 => tracing::warn!(
+                        endpoint = "/auth/device/token",
+                        status,
+                        "sign-in polling will retry"
+                    ),
+                    _ => {}
+                }
+                result
+            }
             // A lost connection says nothing about the sign-in.
             None => Answer::NotYet,
         }
@@ -559,12 +593,27 @@ impl Server {
             .agent
             .get(format!("{}/v1/me", self.origin))
             .header("Authorization", format!("Bearer {token}"));
-        match read(request.call()) {
-            Some((200, body)) => {
-                parse::<User>(&body).map_or(Person::Unknown, |u| Person::Is(u.email))
+        match read("/v1/me", request.call()) {
+            Some((200, body)) => parse::<User>(&body).map_or_else(
+                || {
+                    tracing::warn!(
+                        endpoint = "/v1/me",
+                        status = 200,
+                        "invalid account response"
+                    );
+                    Person::Unknown
+                },
+                |u| Person::Is(u.email),
+            ),
+            Some((status, _)) => {
+                tracing::warn!(endpoint = "/v1/me", status, "account lookup failed");
+                if status == 401 {
+                    Person::Refused
+                } else {
+                    Person::Unknown
+                }
             }
-            Some((401, _)) => Person::Refused,
-            _ => Person::Unknown,
+            None => Person::Unknown,
         }
     }
 
@@ -578,7 +627,7 @@ impl Server {
 
     fn post(
         &self,
-        path: &str,
+        path: &'static str,
         token: Option<&str>,
         body: &serde_json::Value,
     ) -> Option<(u16, Zeroizing<Vec<u8>>)> {
@@ -586,23 +635,54 @@ impl Server {
         if let Some(token) = token {
             request = request.header("Authorization", format!("Bearer {token}"));
         }
-        read(request.send_json(body))
+        read(path, request.send_json(body))
     }
 }
 
 type Reply = Result<ureq::http::Response<ureq::Body>, ureq::Error>;
 
-fn read(reply: Reply) -> Option<(u16, Zeroizing<Vec<u8>>)> {
+// Use fixed paths only. URLs, transport error messages and bodies can contain credentials.
+fn failure_kind(error: &ureq::Error) -> &'static str {
+    use ureq::Error::*;
+    match error {
+        Timeout(_) => "timeout",
+        HostNotFound => "dns",
+        ConnectionFailed => "connection",
+        Tls(_) | Rustls(_) => "tls",
+        BadUri(_) | RequireHttpsOnly(_) => "invalid endpoint",
+        BodyExceedsLimit(_) => "response too large",
+        Io(_) => "io",
+        _ => "other",
+    }
+}
+
+fn read(endpoint: &'static str, reply: Reply) -> Option<(u16, Zeroizing<Vec<u8>>)> {
     let mut reply = reply
-        .inspect_err(|error| tracing::warn!(%error, "the account server did not answer"))
+        .inspect_err(|error| {
+            tracing::warn!(
+                endpoint,
+                kind = failure_kind(error),
+                "account request failed"
+            )
+        })
         .ok()?;
+    let status = reply.status().as_u16();
+    tracing::info!(endpoint, status, "account API response");
     let body = reply
         .body_mut()
         .with_config()
         .limit(MAX_ANSWER)
         .read_to_vec()
+        .inspect_err(|error| {
+            tracing::warn!(
+                endpoint,
+                status,
+                kind = failure_kind(error),
+                "could not read account response"
+            )
+        })
         .ok()?;
-    Some((reply.status().as_u16(), Zeroizing::new(body)))
+    Some((status, Zeroizing::new(body)))
 }
 
 fn parse<T: DeserializeOwned>(body: &[u8]) -> Option<T> {
@@ -653,6 +733,36 @@ mod tests {
     use super::*;
 
     const SOON: Duration = Duration::from_millis(1);
+
+    #[test]
+    fn sign_in_logs_status_and_endpoint_without_response_data() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let server = Server::new(&format!("http://{}", listener.local_addr().unwrap()));
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            stream
+                .write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 7\r\n\r\nprivate")
+                .unwrap();
+        });
+        let output = tempfile::NamedTempFile::new().unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .with_writer(output.reopen().unwrap())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            assert!(matches!(server.begin(), Err(UNEXPECTED)));
+        });
+        worker.join().unwrap();
+        let log = std::fs::read_to_string(output.path()).unwrap();
+        assert!(log.contains("/auth/device/code") && log.contains("503"));
+        assert!(!log.contains("private"));
+    }
 
     #[test]
     fn sandbox_sign_in_stays_on_its_local_device_page() {
