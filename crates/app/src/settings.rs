@@ -51,7 +51,7 @@ impl Section {
             Export => "Choose starting values for your next export.",
             Storage => "Manage project locations and temporary files.",
             Shortcuts => "Search by action or key combination.",
-            Agents => "Manage project trust and check your command-line agents.",
+            Agents => "Choose when to confirm messages and check your command-line agents.",
             Models if cfg!(target_os = "macos") => {
                 "Run captions, edit suggestions and image cutouts on this device."
             }
@@ -119,8 +119,8 @@ pub const ITEMS: &[Item] = &[
     ),
     Item(
         Agents,
-        "Trust this project",
-        "allow once approval permissions revoke tin cay quyen",
+        "Always allow",
+        "trust this project allow once approval permissions revoke tin cay quyen luon cho phep",
     ),
     Item(Agents, "Claude", "anthropic cli"),
     Item(Agents, "Codex", "openai cli"),
@@ -286,6 +286,16 @@ pub struct Settings {
     pub disk: storage::Disk,
 }
 impl Settings {
+    /// Only a verified project without a choice defaults to direct sends. Keep
+    /// an unsaved opt-out in effect even if a later write reloads preferences.
+    pub fn always_allow(&self, prefs: &rune::prefs::Prefs, key: Option<&str>) -> bool {
+        let Some(key) = key else { return false };
+        if let Some(value) = self.failed.get(key) {
+            return value.as_bool() == Some(true);
+        }
+        !prefs.contains(key) || prefs.get::<bool>(key) == Some(true)
+    }
+
     pub fn save<T: serde::Serialize + ?Sized>(
         &mut self,
         prefs: &mut rune::prefs::Prefs,
@@ -490,6 +500,26 @@ impl Studio {
 mod tests {
     use super::*;
     #[test]
+    fn always_allow_keeps_a_failed_opt_out_until_retry() {
+        use rune::prefs::Prefs;
+        let tmp = tempfile::tempdir().unwrap();
+        let parent = tmp.path().join("blocked");
+        let path = parent.join("prefs.json");
+        std::fs::write(&parent, "blocked").unwrap();
+        let mut prefs = Prefs::at(&path);
+        let mut settings = Settings::default();
+        let key = "chat-trust-test";
+        settings.save(&mut prefs, key, &false);
+        assert!(settings.failed.contains_key(key));
+        std::fs::remove_file(&parent).unwrap();
+        settings.save(&mut prefs, "settings-section", &Agents);
+        assert!(!settings.always_allow(&prefs, Some(key)));
+        settings.retry(&mut prefs);
+        assert!(settings.failed.is_empty());
+        assert!(!settings.always_allow(&Prefs::at(&path), Some(key)));
+    }
+
+    #[test]
     fn retry_persists_only_last_choice_and_reads_old_prefs() {
         use rune::prefs::Prefs;
         let tmp = tempfile::tempdir().unwrap();
@@ -583,7 +613,9 @@ mod tests {
             ("gemini", "Google Gemini"),
             ("keychain", "Local key storage"),
             ("remove key", "Local key storage"),
-            ("tin cậy", "Trust this project"),
+            ("tin cậy", "Always allow"),
+            ("luôn cho phép", "Always allow"),
+            ("always allow", "Always allow"),
             ("cmd+k", "Find a project or run a command"),
         ] {
             assert_eq!(results(q).first().map(|item| item.1), Some(first), "{q}");

@@ -8,7 +8,7 @@ use emotion_project::{Author, Project};
 use rune::{TextEdit, Tx};
 
 use crate::abilities::Ability;
-use crate::chat::{Asking, Chats, Found, Item, Note, Working};
+use crate::chat::{Asking, Chats, Found, Item, Note, Queued, Working};
 use crate::layout::Panel;
 use crate::pages::Page;
 use crate::post::Tab;
@@ -95,20 +95,28 @@ impl Studio {
         }
         request.attachments.append(&mut self.chat.attachments);
         request.prefer_attached_time();
-        let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
-        requests.push(request);
-        self.send_message(Message(requests));
+        self.send_group(Some(request));
     }
 
     /// Sends the requests that wait. What is being typed stays.
     pub fn send_waiting(&mut self) {
         if self.chat.takes_messages() && !self.chat.chats.now().waiting.is_empty() {
-            let requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
-            self.send_message(Message(requests));
+            self.send_group(None);
         }
     }
 
-    pub fn send_message(&mut self, mut message: Message) {
+    fn send_group(&mut self, new: Option<Request>) {
+        let mut requests = std::mem::take(&mut self.chat.chats.now_mut().waiting);
+        let restored = self.chat.review_waiting && !requests.is_empty();
+        requests.extend(new);
+        self.stage_message(Message(requests), restored);
+    }
+
+    pub fn send_message(&mut self, message: Message) {
+        self.stage_message(message, false);
+    }
+
+    fn stage_message(&mut self, mut message: Message, restored: bool) {
         if self.chat.local.outgoing.is_some() || self.chat.local.review.is_some() {
             self.chat.chats.now_mut().waiting.extend(message.0);
         } else {
@@ -129,14 +137,15 @@ impl Studio {
                 self.save_chats();
                 return;
             }
-            self.chat.local.outgoing = Some(message);
-            if !split
+            if !restored
+                && !split
                 && !self.needs_consent()
                 && self.project_trusted()
                 && self.projects.verify_trust_folder()
             {
-                return self.allow_agent_turn();
+                return self.queue_agent_turn(message, true);
             }
+            self.chat.local.outgoing = Some(message);
             self.show_chat_decision();
         }
         self.save_chats();
@@ -151,11 +160,17 @@ impl Studio {
                 return self.local_error("Couldn’t save your choice. Try again.");
             }
         }
-        let Some(message) = self.chat.local.outgoing.take() else {
-            return;
-        };
+        if let Some(message) = self.chat.local.outgoing.take() {
+            if self.chat.chats.now().waiting.is_empty() {
+                self.chat.review_waiting = false;
+            }
+            self.queue_agent_turn(message, false);
+        }
+    }
+
+    fn queue_agent_turn(&mut self, message: Message, automatic: bool) {
         self.chat.check_selected_agent();
-        self.chat.queue.push_back(message);
+        self.chat.queue.push_back(Queued { message, automatic });
         self.save_chats();
         self.start_next();
     }
@@ -211,6 +226,9 @@ impl Studio {
 
     pub fn remove_waiting(&mut self, index: usize) {
         self.chat.chats.now_mut().waiting.remove(index);
+        if self.chat.chats.now().waiting.is_empty() {
+            self.chat.review_waiting = false;
+        }
         self.save_chats();
     }
 
@@ -310,7 +328,7 @@ impl Studio {
         }
         let mut message = message.clone();
         self.chat.billing = None;
-        // A request with references already went back to those that wait.
+        // Earlier versions also returned some billed requests to the waiting list.
         let waiting = &mut self.chat.chats.now_mut().waiting;
         waiting.retain(|request| !message.0.contains(request));
         // Saved without its place in the video if it had only words.
@@ -487,6 +505,7 @@ impl Studio {
             self.show_chat_decision();
             self.chat.asking = Some(Asking {
                 ask,
+                show_details: false,
                 answers: Vec::new(),
                 ticked: Default::default(),
             });
@@ -567,17 +586,27 @@ impl Studio {
         {
             return;
         }
-        let Some(message) = self.chat.queue.pop_front() else {
+        let Some(next) = self.chat.queue.front() else {
             return;
         };
-        if !message.dna_available(&self.dna_store()) {
-            self.chat.queue.push_front(message);
+        // Import, a CLI check or another turn can delay dispatch. Don't use
+        // automatic approval if the project is no longer the one verified.
+        if self.needs_consent()
+            || (next.automatic && (!self.project_trusted() || !self.projects.verify_trust_folder()))
+        {
+            self.give_back_queue();
+            self.show_chat_decision();
+            self.local_error("Check the project and account before sending the waiting messages.");
+            return;
+        }
+        if !next.message.dna_available(&self.dna_store()) {
             self.give_back_queue();
             self.local_error(
                 "Creative DNA was removed before this turn. Review your waiting requests.",
             );
             return;
         }
+        let message = self.chat.queue.pop_front().unwrap().message;
         self.finish_writing();
         self.cancel_canvas();
         self.timeline.cancel_drag();
@@ -903,8 +932,11 @@ impl Studio {
         if let Some(wrong) = wrong {
             chat.items.push(Item::Note(Note::Broken(wrong)));
         }
-        // Retain a failed review request for explicit retry alongside later queued messages.
+        // Waiting requests travel with the next message. Keep a potentially
+        // billed failure in history for explicit Retry or Continue only.
         if !went_well
+            && charge.is_none()
+            && !chat.may_bill(asked..chat.items.len())
             && let Some(Item::You(message)) = chat.items.get(asked)
             && (refused
                 || message.0.iter().any(|r| {
@@ -918,7 +950,10 @@ impl Studio {
                     })
                 }))
         {
-            self.chat.queue.push_front(message.clone());
+            self.chat.queue.push_front(Queued {
+                message: message.clone(),
+                automatic: false,
+            });
         }
         if let Err(failure) = how {
             if failure == Failure::SignedOut {
@@ -979,7 +1014,7 @@ impl Studio {
         if self.chat.queue.is_empty() {
             return;
         }
-        let queued = self.chat.queue.drain(..).flat_map(|message| message.0);
+        let queued = self.chat.queue.drain(..).flat_map(|turn| turn.message.0);
         let mut requests: Vec<_> = queued.collect();
         requests.append(&mut self.chat.chats.now_mut().waiting);
         self.chat.chats.now_mut().waiting = requests;
@@ -1021,6 +1056,7 @@ impl Studio {
             .chat
             .queue
             .iter()
+            .map(|turn| &turn.message)
             .chain(self.chat.local.outgoing.iter())
             .flat_map(|m| m.0.iter())
             .cloned()

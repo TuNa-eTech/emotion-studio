@@ -17,7 +17,7 @@ use crate::shelf::{self, Shelf};
 /// Puts the library somewhere else, for tests.
 const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
 
-// A copied project (even with the same id in another library) must ask again.
+// A copied project starts with its own settings, even with the same id in another library.
 // Use the directory, since saving edits replaces project.json.
 pub(crate) fn trust_key(library: &Library, id: &str) -> Option<String> {
     let folder = library.folder(id);
@@ -344,25 +344,28 @@ mod tests {
         let other = Library::open(tmp.path().join("other")).unwrap();
         let id = library.create(&Project::new("First")).unwrap();
         let key = trust_key(&library, &id).unwrap();
+        let settings = crate::settings::Settings::default();
         let trusted = |library: &Library, id: &str| {
-            trust_key(library, id)
-                .and_then(|key| Prefs::at(&prefs).get::<bool>(&key))
-                .unwrap_or(false)
+            settings.always_allow(&Prefs::at(&prefs), trust_key(library, id).as_deref())
         };
-        assert!(!trusted(&library, &id));
-        Prefs::at(&prefs).set(&key, &true).unwrap();
+        assert!(trusted(&library, &id));
+        assert!(!trusted(&library, "missing"));
+        Prefs::at(&prefs).set(&key, &false).unwrap();
         library.save(&id, &Project::new("Renamed")).unwrap();
-        assert!(trusted(&Library::open(library.root()).unwrap(), &id));
+        assert!(!trusted(&Library::open(library.root()).unwrap(), &id));
         let copy = library.create(&Project::new("Renamed")).unwrap();
-        assert!(!trusted(&library, &copy));
+        assert!(trusted(&library, &copy));
         std::fs::create_dir(other.folder(&id)).unwrap();
-        assert!(!trusted(&other, &id));
+        assert!(trusted(&other, &id));
         std::fs::rename(library.folder(&id), library.folder("original")).unwrap();
         std::fs::create_dir(library.folder(&id)).unwrap();
-        assert!(!trusted(&library, &id));
+        assert!(trusted(&library, &id));
         std::fs::remove_dir(library.folder(&id)).unwrap();
         std::fs::rename(library.folder("original"), library.folder(&id)).unwrap();
-        Prefs::at(&prefs).set(&key, &false).unwrap();
+        assert!(!trusted(&library, &id));
+        Prefs::at(&prefs).set(&key, &true).unwrap();
+        assert!(trusted(&library, &id));
+        Prefs::at(&prefs).set(&key, &"unknown").unwrap();
         assert!(!trusted(&library, &id));
     }
 

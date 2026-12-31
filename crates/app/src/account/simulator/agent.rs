@@ -662,6 +662,54 @@ mod studio_tests {
         }
     }
 
+    fn check_delayed_sends(s: &mut Studio) {
+        // A direct send can wait for an import. Losing the verified
+        // folder before it can start must put the message back.
+        s.media.importer.waiting = 1;
+        s.send_message("Check the opening".into());
+        assert_eq!(s.chat.queue.len(), 1);
+        let key = s.projects.trust_key.take();
+        s.media.importer.waiting = 0;
+        s.poll_chat();
+        assert!(!s.chat.is_working());
+        assert_eq!(s.chat.chats.now().waiting[0].words, "Check the opening");
+        s.send_waiting();
+        assert!(s.chat.local.outgoing.is_some());
+        s.cancel_outgoing();
+        s.projects.trust_key = key;
+
+        // Restored instructions, including lines beyond the preview,
+        // need review before they can travel with a new message.
+        s.add_waiting(s.request("Check the opening\nMake a new image".into()));
+        s.projects.saver.flush();
+        s.chat.show(s.read_chats());
+        s.chat.composer = rune::TextEdit::new("Change the title");
+        s.send();
+        let group = s
+            .chat
+            .local
+            .outgoing
+            .as_ref()
+            .expect("review restored requests");
+        assert!(group.told().contains("Make a new image"));
+        assert_eq!(group.0.len(), 2);
+        assert!(!s.chat.is_working());
+        s.cancel_outgoing();
+        s.remove_waiting(0);
+
+        s.media.importer.waiting = 1;
+        s.send();
+        assert_eq!(s.chat.queue.len(), 1);
+        s.chat.set_found(
+            Agent::Claude,
+            Found::Ready(emotion_agent::Ready { models: vec![] }),
+        );
+        s.choose_agent(Agent::Claude);
+        s.media.importer.waiting = 0;
+        assert!(s.chat.queue.is_empty());
+        assert_eq!(s.chat.chats.now().waiting[0].words, "Change the title");
+    }
+
     #[test]
     fn emotion_studio_turns() {
         // Isolate the desktop constructor and its preferences in a child process.
@@ -860,6 +908,12 @@ mod studio_tests {
                 matches!(s.chat.found(Agent::Emotion), Some(Found::Ready(_)))
             });
             let before = s.history.project().clone();
+            if mode == "emotion-resume" {
+                let timeline = s.timeline_reference();
+                s.chat
+                    .attachments
+                    .push(crate::request::Attachment::Timeline(Box::new(timeline)));
+            }
             if images {
                 let asset = &before.assets[0];
                 s.chat.attachments.push(crate::request::Attachment::Asset {
@@ -1128,6 +1182,13 @@ mod studio_tests {
                 s.open_project(&other);
                 assert_eq!(s.projects.open, id);
                 s.send_message("Next".into());
+                assert!(s.chat.local.outgoing.is_none(), "Always allow starts on");
+                assert_eq!(s.chat.queue.len(), 1);
+                s.set_project_trusted(false);
+                assert!(s.chat.is_working());
+                assert!(s.chat.queue.is_empty());
+                assert_eq!(s.chat.chats.now().waiting[0].words, "Next");
+                s.send_waiting();
                 assert!(s.chat.local.outgoing.is_some());
                 s.trust_and_send();
                 assert!(s.project_trusted());
@@ -1138,6 +1199,10 @@ mod studio_tests {
                 s.send_waiting();
                 assert!(s.chat.local.outgoing.is_some());
                 s.allow_agent_turn();
+                assert!(
+                    !s.project_trusted(),
+                    "Allow once must not turn on Always allow"
+                );
                 assert_eq!(s.chat.queue.len(), 1);
                 s.close_chat();
                 assert!(!s.chat.is_working());
@@ -1154,6 +1219,10 @@ mod studio_tests {
             }
             if matches!(mode, "emotion-budget" | "emotion-resume") {
                 assert!(s.can_continue(0));
+                assert!(
+                    s.chat.chats.now().waiting.is_empty(),
+                    "Don't bundle a possibly billed request into the next message"
+                );
                 let id = s
                     .chat
                     .chats
@@ -1187,6 +1256,10 @@ mod studio_tests {
                 assert_eq!(s.history.project().title, "Summer lights");
                 s.undo();
                 assert_eq!(s.history.project(), &before);
+                if mode == "emotion-ready" {
+                    check_delayed_sends(&mut s);
+                    assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+                }
             } else if mode.starts_with("refuse") {
                 assert_eq!(s.chat.chats.now().waiting[0].words, "Rename");
             } else if mode == "emotion-broken" {

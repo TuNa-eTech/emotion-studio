@@ -10,7 +10,7 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | brand-recovery, brand-variant | At 860 × 560, open /brand, request deletion in kit chat, confirm, restore and compare a version. Create a linked variant and check for updates. |
 | brand-update, brand-sources | Resolve a color conflict, retain a custom role and publish from kit chat. Open /sources and type a URL without fetching. |
 | brand-author, brand-exception | At 860 × 560, enter a custom style and publish it or persist a clip exception and reopen Review. |
-| desktop, narrow | Panel and composer controls fit and do not overlap their neighbours. Sidebar collapses at 1024 × 650. |
+| desktop, narrow | Panel and composer controls fit and do not overlap their neighbours. Always allow is focusable. Sidebar collapses at 1024 × 650. |
 | scroll | Scroll the abilities list on a narrow window. The last of twelve items must fit inside the popup. |
 | billing-signed-out, billing-free, billing-keyboard | Open Plans & credits from the sidebar or via ⌘K at 860 × 560. Signed-out users see Sign in. A signed-in Free user sees the published Pro offer and upgrade action. |
 | billing-sandbox | Use a simulated Free account at 860 × 560. Check the test-card warning and upgrade action. Ordinary sessions must never show the sandbox warning. |
@@ -32,12 +32,15 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | dna-notes, dna-scroll, dna-starter | Add and edit observations, cancel then confirm removal, scroll to learning controls and prefill a focused Chat message without sending. |
 | dna-variants | Compare a base and two variants against three saved cases at 860 × 560. Each version matches a different case. |
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
-| dna-agent | Approve an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
-| chat-permission-small, chat-permissionreply-small | Deliver a permission request and a choice together through the offline CLI stub. Show the full file path and both buttons. Decline, select Blue and verify the two independent replies. |
+| dna-agent | Send an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
+| chat-allow-small | At 860 × 560, turn off Always allow. Choose Always allow when sending, then send a second message directly. Check both requests reach the stub once and expand the full file path without answering the agent's permission request. |
+| chat-permission-small, chat-permissionreply-small | Send with Always allow on by default. Deliver a permission request and a choice together through the offline CLI stub. Show the file name and both buttons with the full path folded. Decline, select Blue and verify the two independent replies. |
+| chat-permission-command-small, chat-permission-details-small, chat-permission-next-small | Keep the command hidden in the pending step and prompt. Open details to read the exact command at 860 × 560 with both actions still accessible. Allow once answers only that request. The next request starts folded. No command runs. |
+| emotion-notice-small, emotion-notice-large | Show the first-send data sharing and credit notice above a long request, within the visible review area at both sizes. |
 | emotion-choices, emotion-choose, emotion-showreview | Scroll to the last of ten options, select it, confirm with Done and answer the following question. Open a pending export and verify the action is reachable without executing it. |
 | chat-copy | Select a paragraph of an answer, copy it with ⌘C while the timeline has clips, and paste it into the message. |
-| chat-reply | At 860 × 560, code is folded, wording stays in sight with its own copy button, and Show goes to the changed clip. |
-| chat-retry | At 860 × 560, retry a failed turn that may have been billed. Studio asks first, then waits for approval without sending. |
+| chat-reply | At 860 × 560, check Always allow fits beside history, new conversation and collapse. Code is folded, wording stays in sight with its own copy button, and Show goes to the changed clip. |
+| chat-retry | At 860 × 560, focus Always allow, turn it off with Enter and choose Allow once. Retry a failed turn that may have been billed. Studio asks first, then waits for a fresh send approval. |
 | brand-proposal | Approve a simulated text-only chat request, exclude one suggested style, publish the other and apply it to two text clips without changing position, text or timing. |
 | brand-preview | Find Mây Coffee using `@May Coffee`, review the full project and request before and after frames at 860 × 560. |
 | brand-audit, brand-undo | Pin a version, confirm a second check finds two matches and offers no fixes. Separately verify one undo restores both styles and enables redo. |
@@ -53,6 +56,8 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | post-ask | The Post tab's chat button adds the ability to the message and puts the cursor there. Nothing is sent. |
 | cover-tab, video-tab | The tools of the video leave with it, and picking one brings the video back. |
 | export | The dialog is on screen with focus on its close action. |
+
+To check just the chat approval flow with a freshly built debug app, run `EMOTION_CASES=allow,permission,retry,reply,notice cargo test -p xtask emotion_chat_windows -- --ignored`.
 
 The four PNGs here are macOS reference images captured with Rune at scale 1. For desktop, narrow, chat and typing, a pixel counts as changed if any RGBA channel differs by more than 32. More than 1% changed pixels fails the scenario. This catches broad changes while allowing small rasterization differences. The tree checks cover specific controls that may be smaller than this threshold.
 

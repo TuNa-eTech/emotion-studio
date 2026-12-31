@@ -27,7 +27,9 @@ pub fn work(s: &Studio, first: usize, items: &[Item], end: usize, k: &Kit) -> El
         Item::Step(step, State::Going) => Some(says(step)),
         _ => None,
     });
-    let title = match (now.filter(|_| last), steps) {
+    // The prompt describes the pending action. A progress label can include
+    // part of its input or describe only the first part of a compound command.
+    let title = match (now.filter(|_| last && s.chat.asking.is_none()), steps) {
         (Some(now), _) => now,
         (None, 0) => "Thought process".into(),
         (None, steps) => count(steps as u64, "step"),
@@ -242,9 +244,19 @@ fn studio(command: &str) -> String {
         ("ai", _) => "Check audio tools and results",
         ("still", _) => {
             let (frames, clip) = match rest.split_once(" --around ") {
-                Some((frames, clip)) => (frames, format!(" around {clip}")),
+                Some((frames, clip))
+                    if clip
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || "-_.".contains(c)) =>
+                {
+                    (frames, format!(" around {clip}"))
+                }
+                Some(_) => return "Run a task".into(),
                 None => (rest, String::new()),
             };
+            if frames.is_empty() || !frames.split_whitespace().all(|f| f.parse::<u64>().is_ok()) {
+                return "Run a task".into();
+            }
             let many = if frames.contains(' ') { "s" } else { "" };
             return format!("Render frame{many} {frames}{clip}");
         }
@@ -298,6 +310,16 @@ mod tests {
             (StepKind::Read, "/a/x/SKILL.md", "Read a guide"),
             (StepKind::Command, "studio check", "Check project"),
             (StepKind::Command, "studio still 0 75", "Render frames 0 75"),
+            (
+                StepKind::Command,
+                "studio still 0 && echo example",
+                "Run a task",
+            ),
+            (
+                StepKind::Command,
+                "studio still 2 --around a && echo example",
+                "Run a task",
+            ),
             (
                 StepKind::Command,
                 "studio still 75 --around clip-3",

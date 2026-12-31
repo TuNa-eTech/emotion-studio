@@ -1,13 +1,13 @@
 //! Where messages are typed: the questions of the agent, the messages that wait, the field, and
 //! the choice of agent.
 
-use emotion_agent::{About, Agent, Model, Question};
+use emotion_agent::{About, Agent, Model, Question, Step, StepKind};
 use rune::{El, KeyEvent, PopupItem, PopupMenu, ScrollSpec, Tx, col, icon, row, text};
 use rune_kit::{
     Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, ProgressCircle,
 };
 
-use super::chat::{mono, raw, says};
+use super::chat::{details, mono};
 use super::{icons, picks};
 use crate::chat::{Asking, Found};
 use crate::projects::count;
@@ -23,7 +23,8 @@ const UNSENT: f32 = 180.0;
 const FIELD_HEIGHT: f32 = 90.0;
 
 pub fn view(s: &Studio, width: f32, picking: bool, k: &Kit) -> El {
-    let queue = s.chat.queue.iter().enumerate().map(|(index, message)| {
+    let queue = s.chat.queue.iter().enumerate().map(|(index, turn)| {
+        let message = &turn.message;
         let about = message
             .dna()
             .map(|d| d.name.clone())
@@ -711,11 +712,59 @@ pub(super) fn prompt(s: &Studio, asking: &Asking, width: f32, k: &Kit) -> El {
         .gap(8.)
         .px(12.)
         .pb(12.)
-        .child(question(asking, k))
+        .child(question(s, asking, k))
         .children(s.questions_left().then(|| field(s, width, false, k)))
 }
 
-fn question(asking: &Asking, k: &Kit) -> El {
+/// A permission must not imply that a whole command is safe just because
+/// its first word looks familiar. Keep the original available on request.
+fn permission(
+    step: &Step,
+    agent: Agent,
+    project: &std::path::Path,
+) -> (String, Option<&'static str>) {
+    let mut notice = None;
+    let action = match step.kind {
+        StepKind::Read | StepKind::Edit => {
+            let verb = if step.kind == StepKind::Read {
+                "read"
+            } else {
+                "edit"
+            };
+            let path = std::path::Path::new(&step.what);
+            if (path.is_absolute() && !path.starts_with(project))
+                || path
+                    .components()
+                    .any(|c| c == std::path::Component::ParentDir)
+                || path.starts_with("~")
+            {
+                notice = Some("This file may be outside your project.");
+            }
+            let file = step.what.rsplit(['/', '\\']).next().unwrap_or_default();
+            if file.is_empty() || file.chars().any(char::is_control) {
+                format!("{verb} a file")
+            } else {
+                format!("{verb} “{file}”")
+            }
+        }
+        StepKind::Search => "search files".into(),
+        StepKind::Command | StepKind::Other => match (step.kind, step.what.trim()) {
+            (StepKind::Command, "studio check") => "check this project",
+            (StepKind::Command, "studio cover") => "create a cover image",
+            (StepKind::Command, "ls" | "ls -la") => "list files in this folder",
+            (StepKind::Other, "WebFetch") => "open a web page",
+            (StepKind::Other, "Task" | "Agent") => "ask another AI for help",
+            _ => {
+                notice = Some("This could change files, share data or use paid services.");
+                "run a task on your Mac"
+            }
+        }
+        .into(),
+    };
+    (format!("Allow {} to {action}?", agent.name()), notice)
+}
+
+fn question(s: &Studio, asking: &Asking, k: &Kit) -> El {
     let body = col()
         .key(format!("question-body-{}", asking.answers.len()))
         .w_full()
@@ -733,8 +782,7 @@ fn question(asking: &Asking, k: &Kit) -> El {
         .px(10.)
         .py(8.)
         .gap(8.0)
-        .border(1.0, k.c.icon_accent)
-        .child(text("Your turn").font(k.ty.small).color(k.c.text_accent));
+        .border(1.0, k.c.icon_accent);
     match &asking.ask.about {
         About::Permission(step) => {
             let button = |key: &'static str, name: &'static str, variant, yes| {
@@ -745,38 +793,46 @@ fn question(asking: &Asking, k: &Kit) -> El {
                     .build(k)
                     .key(key)
             };
-            // Two projects can have the same file name. Permission prompts
-            // must show the full path even when progress labels shorten it.
-            let target = match step.kind {
-                emotion_agent::StepKind::Read | emotion_agent::StepKind::Edit => {
-                    Some(step.what.as_str())
-                }
-                _ => raw(step),
-            };
-            let details = body
+            let agent = s
+                .chat
+                .working
+                .as_ref()
+                .map_or(s.chat.choice.agent, |w| w.agent);
+            let folder = s.projects.library().folder(&s.projects.open);
+            let (question, notice) = permission(step, agent, &folder);
+            let open = asking.show_details;
+            let body = body
                 .child(
-                    text("The agent asks to do this")
-                        .wrap()
-                        .font(k.ty.ui)
-                        .color(k.c.text_base),
-                )
-                .child(
-                    text(says(step))
+                    text(question)
                         .wrap()
                         .wrap_anywhere()
                         .selectable(true)
                         .font(k.ty.ui_medium)
                         .color(k.c.text_base),
                 )
-                .children(target.map(|raw| {
-                    text(raw.to_owned())
-                        .wrap()
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .font(mono(k))
-                        .color(k.c.text_muted)
-                }));
-            card.child(details).child(
+                .children(notice.map(|words| details(words, k)))
+                .children((!step.what.is_empty()).then(|| {
+                    row().child(
+                        Button::new(if open { "Hide details" } else { "Show details" })
+                            .variant(ButtonVariant::Ghost)
+                            .control_size(ControlSize::Small)
+                            .icon(if open {
+                                &icons::SMALL_DOWN
+                            } else {
+                                &icons::SMALL_RIGHT
+                            })
+                            .on_press(|s: &mut Studio| {
+                                if let Some(asking) = &mut s.chat.asking {
+                                    asking.show_details = !asking.show_details;
+                                }
+                            })
+                            .build(k)
+                            .key("permission-details")
+                            .expanded(open),
+                    )
+                }))
+                .children(open.then(|| details(&step.what, k).font(mono(k))));
+            card.child(body).child(
                 row()
                     .gap(8.0)
                     .child(button(
@@ -789,7 +845,10 @@ fn question(asking: &Asking, k: &Kit) -> El {
             )
         }
         About::Questions(questions) => match questions.get(asking.answers.len()) {
-            Some(question) => options(card, body, asking, question, questions.len(), k),
+            Some(question) => {
+                let card = card.child(text("Your turn").font(k.ty.small).color(k.c.text_accent));
+                options(card, body, asking, question, questions.len(), k)
+            }
             None => card,
         },
     }
@@ -856,4 +915,37 @@ fn options(card: El, body: El, asking: &Asking, question: &Question, count: usiz
         .children(options),
     )
     .children(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn permission_summaries_keep_commands_and_paths_folded() {
+        let ask = |kind, what: &str| {
+            let step = Step {
+                id: String::new(),
+                kind,
+                what: what.into(),
+            };
+            permission(&step, Agent::Claude, std::path::Path::new("/project"))
+        };
+        let edit = ask(StepKind::Edit, "/project/drafts/notes.txt");
+        assert_eq!(edit, ("Allow Claude to edit “notes.txt”?".into(), None));
+        for path in ["/project-backup/notes.txt", "../notes.txt", "~/notes.txt"] {
+            let (question, warning) = ask(StepKind::Edit, path);
+            assert_eq!(question, edit.0);
+            assert!(warning.is_some());
+        }
+        let check = ask(StepKind::Command, "studio check");
+        assert_eq!(check, ("Allow Claude to check this project?".into(), None));
+        let (question, warning) = ask(StepKind::Command, "studio check && echo example");
+        assert_eq!(question, "Allow Claude to run a task on your Mac?");
+        assert!(warning.is_some());
+        assert_eq!(
+            ask(StepKind::Search, "secret.*").0,
+            "Allow Claude to search files?"
+        );
+    }
 }

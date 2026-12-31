@@ -15,7 +15,7 @@ const EMOTION_NOTICE: &[&str] = &[
     "menu:emotion",
     "wait-save",
     "composer",
-    "type:Rename this project",
+    "type:Shots\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12",
     "send",
 ];
 const SEND_EMOTION: &[&str] = &[
@@ -265,13 +265,60 @@ const CASES: &[(&str, &[&str])] = &[
     ("emotion-choose-small", SEND_EMOTION),
     ("emotion-choose-large", SEND_EMOTION),
     (
+        "chat-allow-small",
+        &[
+            "always-allow",
+            "composer",
+            "type:Rename the subtitle",
+            "send",
+            "trust-project",
+            "wait-save",
+            "wait-save",
+            "composer",
+            "type:Check the opening",
+            "send",
+            "wait-proposal",
+            "permission-details",
+        ],
+    ),
+    (
         "chat-permission-small",
         &[
             "composer",
             "type:Check the opening",
             "send",
-            "allow-agent",
             "wait-proposal",
+        ],
+    ),
+    (
+        "chat-permission-command-small",
+        &[
+            "composer",
+            "type:Check the workspace",
+            "send",
+            "wait-proposal",
+        ],
+    ),
+    (
+        "chat-permission-details-small",
+        &[
+            "composer",
+            "type:Check the workspace",
+            "send",
+            "wait-proposal",
+            "permission-details",
+        ],
+    ),
+    (
+        "chat-permission-next-small",
+        &[
+            "composer",
+            "type:Check the workspace",
+            "send",
+            "wait-proposal",
+            "permission-details",
+            "allow",
+            "wait-save",
         ],
     ),
     (
@@ -280,7 +327,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Check the opening",
             "send",
-            "allow-agent",
             "wait-proposal",
             "refuse",
             "wait-save",
@@ -573,7 +619,6 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Generate an image of a slot with a sign saying ‘Please insert here’.",
             "wait-save",
             "send",
-            "allow-agent",
             "wait-proposal",
         ],
     ),
@@ -584,7 +629,6 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Generate a video of a street and add audio at 2 seconds",
             "wait-save",
             "send",
-            "allow-agent",
             "wait-proposal",
         ],
     ),
@@ -624,11 +668,9 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Generate an image only",
             "send",
-            "allow-agent",
             "wait-proposal",
             "retry-0",
             "retry-anyway",
-            "allow-agent",
             "wait-proposal",
         ],
     ),
@@ -703,7 +745,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Generate and insert at 12s",
             "send",
-            "allow-agent",
             "wait-proposal",
             "undo-turn",
             "wait-save",
@@ -748,7 +789,6 @@ const CASES: &[(&str, &[&str])] = &[
             "dna-once",
             "type:Color the scene",
             "send",
-            "allow-agent",
             "forward",
             "forward",
             "forward",
@@ -758,7 +798,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Next request",
             "send",
-            "allow-agent",
             "forward",
             "forward",
         ],
@@ -980,7 +1019,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename the subtitle",
             "send",
-            "allow-agent",
             "wait-proposal",
             "select:b0",
             "key:cmd+c",
@@ -994,7 +1032,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename the subtitle",
             "send",
-            "allow-agent",
             "wait-proposal",
             "show-0",
         ],
@@ -1002,6 +1039,8 @@ const CASES: &[(&str, &[&str])] = &[
     (
         "chat-retry",
         &[
+            "focus:always-allow",
+            "key:Enter",
             "composer",
             "type:Make a sound",
             "send",
@@ -1503,6 +1542,8 @@ fn check_home(
                 json!({"t":t,"type":"scroll","key":"chat-options","dy":-600,"dur":0.2})
             } else if let Some(key) = key.strip_prefix("select:") {
                 json!({"t":t,"type":"triple-click","key":key})
+            } else if let Some(key) = key.strip_prefix("focus:") {
+                json!({"t":t,"focus_key":key})
             } else if let Some(text) = key.strip_prefix("type:") {
                 json!({"t":t,"type":"type","text":text,"every":0.01})
             } else if let Some(key) = key.strip_prefix("key:cmd+") {
@@ -1679,16 +1720,8 @@ fn check_home(
         }
     }
     if generation_chat
-        || name.starts_with("chat-permission")
-        || matches!(
-            name,
-            "dna-agent"
-                | "dna-proposal"
-                | "brand-proposal"
-                | "chat-copy"
-                | "chat-reply"
-                | "chat-retry"
-        )
+        || name.starts_with("chat-")
+        || matches!(name, "dna-agent" | "dna-proposal" | "brand-proposal")
     {
         #[cfg(unix)]
         {
@@ -1698,10 +1731,9 @@ fn check_home(
             let stub = agents.join("claude");
             fs::copy(
                 crate::workspace_root().join(match name {
-                    _ if name.starts_with("chat-permission") => "tests/ui/chat-reply.sh",
+                    _ if name.starts_with("chat-") => "tests/ui/chat-reply.sh",
                     "brand-proposal" => "tests/ui/brand-chat.sh",
                     "dna-proposal" => "tests/ui/dna-chat.sh",
-                    "chat-copy" | "chat-reply" | "chat-retry" => "tests/ui/chat-reply.sh",
                     _ if generation_chat => "tests/ui/generation.sh",
                     _ => "tests/ui/dna-agent.sh",
                 }),
@@ -1783,6 +1815,25 @@ fn check_home(
             .iter()
             .any(|x| x["label"] == label && x["focused"] == true && x["text"] == text)
     };
+    if matches!(name, "desktop" | "narrow" | "chat-reply") {
+        ensure!(find("always-allow").is_some_and(|n| {
+            n["role"] == "switch" && n["label"] == "Always allow" && n["focusable"] == true
+        }));
+        let [left, top, width, _] = rect("Chat")?;
+        let mut end = left;
+        for key in ["always-allow", "chats", "new-chat", "fold-Chat"] {
+            if matches!(key, "chats" | "new-chat") && name != "chat-reply" {
+                continue;
+            }
+            let [x, y, w, h] = rect(key)?;
+            // Rune rounds positions and widths independently to hundredths of a point.
+            ensure!(
+                x + 0.02 >= end && x + w <= left + width && y >= top && y + h <= rect("chat")?[1],
+                "Clipped or overlapping Chat action {key}"
+            );
+            end = x + w;
+        }
+    }
     if matches!(
         name,
         "generation-manual"
@@ -2206,18 +2257,87 @@ fn check_home(
                 "the selected words were not copied"
             );
         }
-        "chat-permission-small" => {
+        "chat-allow-small"
+        | "chat-permission-small"
+        | "chat-permission-command-small"
+        | "chat-permission-details-small" => {
+            let sent = fs::read_to_string(home.path().join("requests"))?;
+            let turns: Vec<_> = sent.lines().collect();
+            if name == "chat-allow-small" {
+                ensure!(turns.len() == 2 && turns[0].contains("Rename the subtitle"));
+            } else {
+                ensure!(turns.len() == 1);
+            }
+            let command = matches!(
+                name,
+                "chat-permission-command-small" | "chat-permission-details-small"
+            );
+            let prompt = if command {
+                "Check the workspace"
+            } else {
+                "Check the opening"
+            };
+            ensure!(turns.last().is_some_and(|t| t.contains(prompt)));
+            ensure!(gone("allow-agent"));
             let [_, y, _, height] = rect("asking")?;
-            for id in ["allow", "refuse"] {
+            for id in ["permission-details", "allow", "refuse"] {
                 let [_, top, _, h] = rect(id)?;
                 ensure!(top >= y && top + h <= y + height);
             }
             ensure!(gone("option-Blue"));
             ensure!(
+                !home.path().join("decisions").exists(),
+                "opening details answered the request"
+            );
+            let shows = |words: &str| {
                 nodes
                     .iter()
-                    .any(|n| n["text"] == "drafts/opening/notes.txt")
+                    .any(|n| n["text"].as_str().is_some_and(|t| t.contains(words)))
+            };
+            let expanded = steps.contains(&"permission-details");
+            ensure!(find("permission-details").is_some_and(|n| n["focusable"] == true));
+            if command {
+                ensure!(shows("Allow Claude to run a task on your Mac?"));
+                ensure!(shows("could change files"));
+                ensure!(
+                    shows("echo permission-sample") == expanded
+                        && shows("studio still 0 && echo permission-sample") == expanded,
+                    "unexpected command visibility"
+                );
+            } else {
+                ensure!(
+                    shows("Allow Claude to edit “notes.txt”?"),
+                    "missing file name"
+                );
+                ensure!(
+                    shows("drafts/opening/notes.txt") == expanded,
+                    "unexpected file path visibility"
+                );
+            }
+        }
+        "chat-permission-next-small" => {
+            let response: Value =
+                serde_json::from_slice(&fs::read(home.path().join("decisions"))?)?;
+            let reply = &response["response"];
+            ensure!(reply["request_id"] == "check-command");
+            ensure!(reply["response"]["behavior"] == "allow");
+            ensure!(
+                reply["response"]["updatedInput"]["command"]
+                    == "studio still 0 && echo permission-sample"
             );
+            ensure!(find("permission-details").is_some_and(|n| n["label"] == "Show details"));
+            ensure!(
+                nodes
+                    .iter()
+                    .any(|n| n["text"] == "Allow Claude to read “story.txt”?")
+            );
+            ensure!(!nodes.iter().any(|n| {
+                n["text"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("drafts/next/"))
+            }));
+            rect("allow")?;
+            rect("refuse")?;
         }
         "chat-permissionreply-small" => {
             let replies = fs::read_to_string(home.path().join("decisions"))?;
@@ -2250,7 +2370,11 @@ fn check_home(
         }
         "chat-retry" => {
             // The request waits for approval again. Nothing was sent in the meantime.
-            rect("allow-agent")?;
+            for key in ["deny-agent", "allow-agent", "trust-project"] {
+                rect(key)?;
+            }
+            ensure!(find("allow-agent").is_some_and(|n| n["label"] == "Allow once"));
+            ensure!(find("trust-project").is_some_and(|n| n["label"] == "Always allow"));
             let sent = fs::read_to_string(home.path().join("requests"))?;
             ensure!(sent.lines().count() == 1, "sent without approval");
         }
@@ -2759,7 +2883,15 @@ fn check_home(
                     "emotion-action"
                 }
                 "notice" => {
-                    rect("trust-project")?;
+                    ensure!(gone("trust-project"));
+                    let [_, top, _, height] = rect("review-steps")?;
+                    let [_, y, _, h] = rect("send-notice")?;
+                    ensure!(y >= top && y + h <= top + height, "consent out of sight");
+                    ensure!(
+                        find("send-notice").is_some_and(|n| n["text"].as_str().is_some_and(
+                            |text| text.contains("AI provider") && text.contains("credits")
+                        ))
+                    );
                     ensure!(
                         nodes
                             .iter()
@@ -2892,12 +3024,12 @@ fn emotion_chat_windows() {
     let mut failed = vec![];
     for &(name, steps) in CASES
         .iter()
-        .filter(|(name, _)| name.starts_with("emotion-") || name.starts_with("chat-permission"))
+        .filter(|(name, _)| name.starts_with("emotion-") || name.starts_with("chat-"))
         .filter(|(name, _)| {
             std::env::var("EMOTION_CASES").map_or(true, |filter| {
                 filter.split(',').any(|c| {
                     name.starts_with(&format!("emotion-{c}-"))
-                        || c == "permission" && name.starts_with("chat-permission")
+                        || name.starts_with(&format!("chat-{c}"))
                 })
             })
         })

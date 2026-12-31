@@ -134,9 +134,13 @@ Chọn **Emotion**, **Claude**, **Codex** hoặc **Antigravity** cạnh dấu **
 
 Với agent cá nhân, dùng tài khoản của CLI tương ứng. Bấm **Default model** hoặc tên model bên cạnh agent để chọn model và mức suy luận mà CLI hỗ trợ. Studio nhớ lựa chọn riêng cho từng agent. Lần đầu mở danh sách hoặc khi bấm **Refresh models**, Studio có thể gọi CLI để kiểm tra. CLI có thể sửa tệp dự án và gửi dữ liệu đến nhà cung cấp, có thể phát sinh phí. Timeline khóa trong lúc agent chỉnh sửa.
 
-Mặc định, **Allow once** chỉ duyệt một lượt. Chọn **Trust this project** để gửi tin hiện tại và bỏ qua bước duyệt cho các tin tiếp theo với bất kỳ agent nào bạn chọn trong dự án này. Studio nhớ quyền trên máy khi mở lại dự án. Bản sao và dự án khác vẫn hỏi riêng. Agent có thể tạo âm thanh trả phí qua tài khoản đã kết nối ngay trong lượt chat.
+**Always allow** ở đầu khung Chat mặc định bật. Khi bạn nhấn gửi, Studio chuyển tin thẳng đến agent bạn chọn. Agent có thể sửa tệp, gửi dữ liệu cho nhà cung cấp và dùng dịch vụ trả phí trong lượt chat. Lần đầu dùng Emotion, bạn vẫn cần xác nhận việc chia sẻ dữ liệu và sử dụng tín dụng.
 
-Vào **Settings → Chat agents → Trust this project** để bật quyền hoặc chọn **Revoke trust** để hỏi lại từng lượt. Khi thu hồi quyền, tin chưa chạy sẽ trở về danh sách chờ. Lượt đang chạy vẫn tiếp tục cho đến khi hoàn tất hoặc bạn nhấn **Stop**.
+Nếu AI cần xin phép cho một thao tác riêng, Chat sẽ hỏi ngắn gọn, chẳng hạn “Allow Claude to edit ‘notes.txt’?”. Chọn **Allow once** để đồng ý cho lần này hoặc **Don't allow** để từ chối. Chỉ khi bạn bấm **Show details**, Chat mới hiện câu lệnh hoặc đường dẫn đầy đủ.
+
+Tắt **Always allow** trong Chat hoặc **Settings → Chat agents** để duyệt từng tin. Tin chưa chạy sẽ trở về danh sách chờ. Lượt đang chạy vẫn tiếp tục cho đến khi hoàn tất hoặc bạn nhấn **Stop**. Khi Studio hỏi, chọn **Allow once** để gửi một lượt hoặc **Always allow** để gửi và bật lại cho dự án này.
+
+Studio nhớ lựa chọn theo từng thư mục dự án trên máy, kể cả khi bạn đã tắt **Trust this project** ở phiên bản cũ. Dự án chưa có lựa chọn và bản sao bắt đầu với **Always allow** bật. Nếu Studio không xác minh được thư mục, bạn cần duyệt từng tin. Khi mở lại cuộc trò chuyện còn yêu cầu chờ, bạn sẽ xem lại các yêu cầu đó trước khi gửi chung.
 
 Trong **Settings → Chat agents**, bấm **Check** để kiểm tra từng CLI và xem hướng dẫn cài đặt hoặc đăng nhập. Kiểm tra một CLI vẫn giữ nguyên agent đang chọn. Nếu agent chưa sẵn sàng, yêu cầu chờ trong Chat để bạn gửi lại.
 

@@ -597,10 +597,19 @@ pub struct Working {
 /// A question that waits for the person.
 pub struct Asking {
     pub ask: Ask,
+    /// Only the current permission prompt can reveal its technical details.
+    pub show_details: bool,
     /// To the questions before the one shown.
     pub answers: Vec<String>,
     /// What is ticked, where several can be.
     pub ticked: BTreeSet<String>,
+}
+
+/// Send approval lasts only while the message is in memory. Restarting
+/// restores the requests as drafts, without this approval.
+pub struct Queued {
+    pub message: Message,
+    pub automatic: bool,
 }
 
 /// State of the chat panel.
@@ -611,7 +620,9 @@ pub struct Chat {
     pub composer: TextEdit,
     pub attachments: Vec<crate::request::Attachment>,
     /// Messages that wait for the turn to end.
-    pub queue: VecDeque<Message>,
+    pub queue: VecDeque<Queued>,
+    /// Waiting requests loaded with a conversation may come from another device.
+    pub review_waiting: bool,
     pub working: Option<Working>,
     pub asking: Option<Asking>,
     pub queued_asks: VecDeque<Ask>,
@@ -660,6 +671,7 @@ impl Chat {
             composer: TextEdit::default(),
             attachments: Vec::new(),
             queue: VecDeque::new(),
+            review_waiting: false,
             working: None,
             asking: None,
             queued_asks: VecDeque::new(),
@@ -697,6 +709,7 @@ impl Chat {
 
     /// Another conversation is on screen, where the places of the items mean something else.
     pub fn fold(&mut self) {
+        self.review_waiting = !self.chats.now().waiting.is_empty();
         self.unfolded.clear();
         self.detailed.clear();
         self.billing = None;

@@ -25,11 +25,16 @@ CHAT-05 and AI-07.
 Pro, Trial and accounts with granted credits can use Emotion. Trial shares
 one monthly message quota across project, DNA and Brand chat. After that
 quota is used, messages can still draw on granted credits. The project model picker shows the public name and supported
-efforts. The first send explains data sharing and credit use. **Trust and send**
-sends the message and remembers send approval for all agents in this project
-on this device. Revoking trust restores approval for queued messages.
-CLI permission checks still apply. Sign-in, upgrade, exhausted quota
-and temporary unavailability have separate explanations.
+efforts. The first Emotion send still requires consent to data sharing and credit use.
+**Always allow** in the project Chat header and **Settings → Chat agents** skips
+ordinary send confirmations for the selected agent. It defaults on for each
+verified folder on this device and keeps any previous **Trust this project** choice.
+Turning it off returns queued messages for review and leaves the running turn alone.
+**Allow once** sends one turn. **Always allow** on the confirmation sends the turn
+and restores direct sends. CLI permission checks still apply. Each action request
+starts with a short question. **Show details** reveals the command or file path
+without answering. **Allow once** approves only that action. Sign-in, upgrade,
+exhausted quota and temporary unavailability have separate explanations.
 
 One message opens one turn with a stable request key. The service reserves the
 lesser of the model ceiling and the available balance, plus one Trial message

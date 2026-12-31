@@ -109,38 +109,27 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
     let status = if s.projects.trust_key.is_none() {
         format!("Cannot verify the folder for “{title}”. Each message needs approval.")
     } else if trusted {
-        format!(
-            "Trusted on this device. Messages in “{title}” go directly to the agent you choose."
-        )
+        format!("Messages in “{title}” go straight to the agent you choose on this device.")
     } else {
-        format!(
-            "Ask before each message in “{title}”. Trust skips this prompt for all agents you choose, even after reopening the project."
-        )
+        format!("Studio asks before sending each message in “{title}” on this device.")
     };
     vec![
         group(
             "Message approval",
             vec![setting(
                 s,
-                "Trust this project",
+                "Always allow",
                 label(status, k),
-                btn(
-                    "project-trust",
-                    if trusted {
-                        "Revoke trust"
-                    } else {
-                        "Trust project"
-                    },
-                    k,
-                    move |s, _| s.set_project_trusted(!trusted),
-                )
-                .disabled(s.projects.trust_key.is_none()),
+                super::super::chat::always_allow(s)
+                    .hide_label()
+                    .build(k)
+                    .key("project-trust"),
                 k,
             )],
             k,
         ),
         note(
-            "Agents may edit project files and send data to their providers. Charges may apply. Trust keeps each agent’s permission checks in place.",
+            "Agents may edit project files, send data to their providers and use credits. They can still ask for permission during a task.",
             k,
         ),
         group("Command-line tools", items, k),

@@ -22,6 +22,18 @@ use() {
 }
 echo '{"type":"system","subtype":"init","session_id":"simulated"}'
 case "$request" in
+    *"Check the workspace"*)
+        # Report a pending step before asking. No shell command is executed.
+        use cmd1 'studio still 0 && echo permission-sample'
+        echo '{"type":"control_request","request_id":"check-command","request":{"subtype":"can_use_tool","tool_use_id":"cmd1","tool_name":"Bash","input":{"command":"studio still 0 && echo permission-sample"}}}'
+        IFS= read -r permission
+        printf '%s\n' "$permission" > "$HOME/decisions"
+        echo '{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"cmd1"}]}}'
+        echo '{"type":"control_request","request_id":"check-next","request":{"subtype":"can_use_tool","tool_name":"Read","input":{"file_path":"drafts/next/story.txt"}}}'
+        IFS= read -r permission
+        printf '%s\n' "$permission" >> "$HOME/decisions"
+        echo '{"type":"result","is_error":false}'
+        exit ;;
     *"Check the opening"*)
         # Two parallel helper requests. No command executes.
         echo '{"type":"control_request","request_id":"check-permission","parent_tool_use_id":"helper-1","request":{"subtype":"can_use_tool","tool_name":"Write","input":{"file_path":"drafts/opening/notes.txt","content":"Opening scene"}}}'

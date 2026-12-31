@@ -932,11 +932,12 @@ impl Studio {
     }
 
     pub fn project_trusted(&self) -> bool {
-        self.projects
-            .trust_key
-            .as_deref()
-            .and_then(|key| self.prefs.get::<bool>(key))
-            == Some(true)
+        self.settings
+            .always_allow(&self.prefs, self.projects.trust_key.as_deref())
+    }
+
+    pub fn toggle_always_allow(&mut self) {
+        self.set_project_trusted(!self.project_trusted());
     }
 
     pub fn set_project_trusted(&mut self, trusted: bool) {
@@ -948,7 +949,9 @@ impl Studio {
         };
         self.settings.save(&mut self.prefs, key, &trusted);
         if self.settings.failed.contains_key(key) {
-            self.local_error("Trust changed for this session only. Retry saving in Settings.");
+            self.local_error(
+                "Always allow changed for this session only. Retry saving in Settings.",
+            );
         }
         if !trusted {
             self.give_back_queue();

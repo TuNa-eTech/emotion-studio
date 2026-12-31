@@ -20,7 +20,7 @@ use crate::studio::Studio;
 
 mod steps;
 
-pub use steps::{details, raw, says};
+pub use steps::details;
 
 const MESSAGES: &str = "messages";
 /// Space beside the messages.
@@ -32,6 +32,13 @@ const LONG: usize = 8;
 const SHORT: usize = 6;
 /// The longest problem that is told in full.
 const SENTENCE: usize = 200;
+
+pub(super) fn always_allow(s: &Studio) -> rune_kit::Switch {
+    rune_kit::Switch::new(s.project_trusted())
+        .label("Always allow")
+        .disabled(s.projects.trust_key.is_none())
+        .on_toggle(Studio::toggle_always_allow)
+}
 
 pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<El>) -> El {
     let button = |glyph: &'static Icon, help: &'static str| {
@@ -45,6 +52,22 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
             .disabled(s.chat.is_working() || s.chat.local.job.is_some())
     };
     let mut buttons = Vec::new();
+    // A decision card has its own actions. This switch only affects sending messages.
+    if s.chat.local.outgoing.is_none() && s.chat.asking.is_none() {
+        buttons.push(
+            always_allow(s)
+                .build(k)
+                .key("always-allow")
+                .h(28.)
+                .pr(8.)
+                .preserve_focus_on_press(true)
+                .help(if s.projects.trust_key.is_none() {
+                    "Studio can’t verify this project folder. Confirm each message."
+                } else {
+                    "Send messages in this project without asking again. Agents may edit files and use credits."
+                }),
+        );
+    }
     if !s.chat.chats.titles().is_empty() || s.chat.chats.hidden() > 0 {
         let history = button(&icons::HISTORY, "Conversations");
         let history = history.on_press(|s: &mut Studio, tx: &mut Tx| chats(s, tx));
