@@ -192,8 +192,8 @@ fn takes_files(s: &Studio, editor: El) -> El {
         .on_drop_move(|s: &mut Studio, at, tx: &mut Tx| {
             s.files_over([at.x, at.y], tx.drag_mods().alt);
         })
-        .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| {
-            s.refuse_files(&Then::Nothing);
+        .on_drop_rejected(|s: &mut Studio, files, _: &mut Tx| {
+            s.refuse_files(files, &Then::Nothing);
         })
 }
 

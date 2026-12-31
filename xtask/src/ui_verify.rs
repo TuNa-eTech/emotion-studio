@@ -11,6 +11,7 @@ use std::{
 
 mod templates;
 
+const ARCHIVE: &str = "Brand kit.zip";
 const SELECT_EMOTION: &[&str] = &["agent", "menu:emotion", "wait-save"];
 const EMOTION_NOTICE: &[&str] = &[
     "agent",
@@ -1319,7 +1320,13 @@ const CASES: &[(&str, &[&str])] = &[
     ("catalog", &["segment2"]),
     ("focus", &["focus-preview"]),
     ("chat-files", &["drop:Chat", "wait-save"]),
-    ("chat-files-refused", &["drop-font:Chat"]),
+    ("chat-files-refused", &["drop-hidden:Chat"]),
+    ("chat-files-archive", &["drop-archive:Chat", "wait-save"]),
+    ("chat-files-document", &["drop-document:Chat", "wait-save"]),
+    (
+        "chat-files-font",
+        &["key:cmd+a", "drop-font:stage", "wait-save"],
+    ),
     (
         "chat-files-focus",
         &["focus-preview", "drop:stage", "wait-save"],
@@ -1511,6 +1518,12 @@ fn check_home(
     steps: &[&str],
     home: &tempfile::TempDir,
 ) -> Result<()> {
+    if name == "chat-files-archive" {
+        // An archive with nothing in it.
+        let mut bytes = b"PK\x05\x06".to_vec();
+        bytes.resize(22, 0);
+        fs::write(home.path().join(ARCHIVE), bytes)?;
+    }
     if matches!(
         name,
         "dna-style"
@@ -1649,7 +1662,16 @@ fn check_home(
                 let file = crate::workspace_root().join("crates/app/assets/brand/mark.png");
                 json!({"t":t,"drop_files":{"paths":[file],"key":key,"hover":0.1}})
             } else if let Some(key) = key.strip_prefix("drop-font:") {
-                json!({"t":t,"drop_files":{"paths":["/missing/font.ttf"],"key":key,"hover":0.1}})
+                let file = crate::workspace_root().join("crates/render/assets/Inter-Medium.ttf");
+                json!({"t":t,"drop_files":{"paths":[file],"key":key,"hover":0.1}})
+            } else if let Some(key) = key.strip_prefix("drop-document:") {
+                let file = crate::workspace_root().join("tests/ui/README.md");
+                json!({"t":t,"drop_files":{"paths":[file],"key":key,"hover":0.1}})
+            } else if let Some(key) = key.strip_prefix("drop-archive:") {
+                let file = home.path().join(ARCHIVE);
+                json!({"t":t,"drop_files":{"paths":[file],"key":key,"hover":0.1}})
+            } else if let Some(key) = key.strip_prefix("drop-hidden:") {
+                json!({"t":t,"drop_files":{"paths":["/missing/.env"],"key":key,"hover":0.1}})
             } else if let Some(file) = key.strip_prefix("save:") {
                 json!({"t":t,"type":"file-dialog","path":home.path().join(file)})
             } else {
@@ -2909,7 +2931,17 @@ fn check_home(
             rect("Chat")?;
             ensure!(find("Media").is_none() && find("timeline-panel").is_none());
         }
-        "chat-files" | "chat-files-focus" => {
+        "chat-files"
+        | "chat-files-focus"
+        | "chat-files-document"
+        | "chat-files-archive"
+        | "chat-files-font" => {
+            let file = match name {
+                "chat-files-archive" => ARCHIVE,
+                "chat-files-document" => "README.md",
+                "chat-files-font" => "Inter-Medium.ttf",
+                _ => "mark.png",
+            };
             let saved = fs::read_dir(home.path().join("projects"))?
                 .flatten()
                 .map(|entry| entry.path().join("project.json"))
@@ -2918,7 +2950,7 @@ fn check_home(
             let saved: Value = serde_json::from_slice(&fs::read(saved)?)?;
             let asset = saved["assets"]
                 .as_array()
-                .and_then(|assets| assets.iter().find(|a| a["name"] == "mark.png"))
+                .and_then(|assets| assets.iter().find(|a| a["name"] == file))
                 .context("the file is not in the project")?;
             let on_timeline = saved["clips"]
                 .as_array()
@@ -2928,7 +2960,19 @@ fn check_home(
                     clip.to_string()
                         .contains(asset["id"].as_str().unwrap_or("?"))
                 });
-            if name == "chat-files" {
+            if name == "chat-files-font" {
+                let hash = asset["file"]
+                    .as_str()
+                    .and_then(|f| f.strip_prefix("brand-")?.strip_suffix(".font"))
+                    .context("the font has another name than text looks for")?;
+                let clips = saved["clips"].as_array().context("missing clips")?;
+                let mut words = clips.iter().filter_map(|c| c["content"].get("Text"));
+                ensure!(
+                    words.clone().count() > 0 && words.all(|text| text["font"] == hash),
+                    "the selected text is not in the font"
+                );
+                ensure!(find("attachments").is_none(), "it went to the message too");
+            } else if name != "chat-files-focus" {
                 rect("attachments")?;
                 ensure!(!on_timeline, "a file for the message became a clip");
             } else {
@@ -2939,7 +2983,9 @@ fn check_home(
         "chat-files-refused" => {
             ensure!(
                 nodes.iter().any(|n| {
-                    n["text"] == "Only videos, images and audio can be imported."
+                    n["text"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with(".env is a hidden file"))
                         && n["rect"][0].as_f64().is_some_and(|x| x < 560.)
                 }),
                 "the chat does not say why the file was refused"

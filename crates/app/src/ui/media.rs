@@ -109,7 +109,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
             {
                 "No files in this folder"
             }
-            Project if s.history.project().assets.is_empty() => "Drop videos, images or audio",
+            Project if s.history.project().assets.is_empty() => "Drop media, fonts or documents",
             Library if b.loading() => "Reading the library…",
             Library if b.index.items.is_empty() => "No files in this workspace",
             _ => "No matching media",
@@ -218,6 +218,10 @@ fn tile(s: &Studio, id: &str, width: f32, k: &Kit) -> El {
         && matches!(asset.media, Kind::Audio { .. })
     {
         pic = pic.child(wave(s, asset, width, h));
+    } else if let Some(asset) = a
+        && asset.media == Kind::Document
+    {
+        pic = pic.child(sheet(asset));
     } else {
         let id = id.to_owned();
         let pixels = s.media.posters.cache.get(&cache);
@@ -398,6 +402,23 @@ fn gone(id: &str, width: f32, height: f32, k: &Kit) -> El {
         )
 }
 
+/// A document, by its kind.
+pub(super) fn sheet(asset: &Asset) -> El {
+    let kind = std::path::Path::new(&asset.file).extension();
+    let kind = kind.map(|kind| kind.to_string_lossy().to_uppercase());
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(4.0)
+        .child(icon(&icons::DOCUMENT, 24.0).color(Color::WHITE.alpha(0.7)))
+        .children(kind.map(|kind| {
+            text(kind)
+                .font(TextStyle::new(10.0, 600.0))
+                .color(Color::WHITE.alpha(0.7))
+        }))
+}
+
 /// The whole waveform of a sound.
 pub(super) fn wave(s: &Studio, asset: &Asset, width: f32, height: f32) -> El {
     let Some(peaks) = s.media.peaks(&asset.id) else {
@@ -456,13 +477,15 @@ fn on_drag(s: &mut Studio, id: &str, drag: &mut Drag, tx: &mut Tx) {
             if s.media.held.is_some() {
                 s.drop_media();
             } else if drag.clicks == 2 {
-                s.use_media(
-                    vec![id.into()],
-                    Then::Add {
+                let asset = s.browsing_asset(id);
+                let then = match asset.is_some_and(|a| a.media == Kind::Document) {
+                    true => Then::Mention,
+                    false => Then::Add {
                         track: None,
                         at: s.timeline.playhead(),
                     },
-                );
+                };
+                s.use_media(vec![id.into()], then);
             } else if !mods.cmd && !mods.shift {
                 s.media.browser.pick(id, false, false, &[]);
             }
@@ -470,9 +493,15 @@ fn on_drag(s: &mut Studio, id: &str, drag: &mut Drag, tx: &mut Tx) {
     }
 }
 fn menu(s: &Studio, id: &str, missing: bool, at: impl Into<PopupAnchor>, tx: &mut Tx) {
+    let kind = s.browsing_asset(id).map(|a| a.media);
+    let document = kind == Some(Kind::Document);
+    let add = match kind {
+        Some(Kind::Font) => "Use in selected text",
+        _ => "Add to timeline",
+    };
     let mut menu = PopupMenu::new()
-        .item(PopupItem::new("view", "Preview").enabled(!missing))
-        .item(PopupItem::new("add", "Add to timeline").enabled(!missing))
+        .item(PopupItem::new("view", "Preview").enabled(!missing && !document))
+        .item(PopupItem::new("add", add).enabled(!missing && !document))
         .item(PopupItem::new("chat", "Add to chat").enabled(!missing));
     match s.media.browser.source {
         Project => {
@@ -520,6 +549,12 @@ pub fn held(s: &Studio, k: &Kit) -> Option<El> {
             .fill(STAGE)
             .child(match s.media.posters.cache.get(&key) {
                 Some(px) => el().size(80., 45.).pixels_fit(px, SurfaceFit::Fit),
+                None if s
+                    .browsing_asset(&held.asset)
+                    .is_some_and(|a| a.media == Kind::Document) =>
+                {
+                    icon(&icons::DOCUMENT, 18.).color(k.c.white)
+                }
                 None => icon(&icons::SOUND, 18.).color(k.c.white),
             });
     Some(

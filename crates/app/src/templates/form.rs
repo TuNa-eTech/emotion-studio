@@ -460,7 +460,7 @@ impl Studio {
         };
         let (files, others): (Vec<_>, Vec<_>) = files
             .into_iter()
-            .partition(|f| f.is_file() && crate::importer::can_import(f));
+            .partition(|f| f.is_file() && crate::importer::can_play(f));
         let lost = form.drop_files(files) + others.len();
         self.templates.error = (lost > 0).then(|| match lost {
             1 => "One file has no slot in this template.".into(),

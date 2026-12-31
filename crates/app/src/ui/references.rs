@@ -353,6 +353,10 @@ fn picture(s: &Studio, item: &Row, w: f32, k: &Kit) -> El {
         && matches!(asset.media, emotion_project::Media::Audio { .. })
     {
         tile = tile.child(media::wave(s, asset, w, h));
+    } else if let Some(asset) = asset
+        && asset.media == emotion_project::Media::Document
+    {
+        tile = tile.child(media::sheet(asset));
     } else {
         let cache = variant.map_or_else(
             || id.to_owned(),

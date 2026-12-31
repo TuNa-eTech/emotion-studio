@@ -138,7 +138,7 @@ fn only_visible_edits_trigger_pictures() {
             turn: 0,
         },
     });
-    video.clips[0].content = video.assets[0].content(video.size.pixels());
+    video.clips[0].content = video.assets[0].content(video.size.pixels()).unwrap();
     let mut hidden = sample(1);
     hidden.tracks[0].hidden = true;
     for (project, change) in [

@@ -605,7 +605,7 @@ mod tests {
                     id: "clip".into(),
                     track: "track-1".into(),
                     label: "movie".into(),
-                    content: a.content(size.pixels()),
+                    content: a.content(size.pixels()).unwrap(),
                     start: 0,
                     duration: 3,
                     motion: [[0.; 2]; 2],

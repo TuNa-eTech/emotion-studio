@@ -74,7 +74,7 @@ fn measure(file: &Path) -> Result<()> {
     // Every part from somewhere else in the file.
     project.clips = (0..CUTS)
         .map(|i| {
-            let mut content = asset.content(project.size.pixels());
+            let mut content = asset.content(project.size.pixels()).unwrap();
             content.set_from(i * 5 % CUTS * part);
             Clip {
                 id: format!("part-{i}"),

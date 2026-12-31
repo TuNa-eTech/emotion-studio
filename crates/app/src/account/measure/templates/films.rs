@@ -144,7 +144,7 @@ impl Desk {
                 file: "voice.wav".into(),
                 media: Media::Audio { frames },
             };
-            let content = asset.content([width, height]);
+            let content = asset.content([width, height]).unwrap();
             p.clips.push(clip("voice", "voice", 0, frames, content));
             p.assets.push(asset);
         }
@@ -212,7 +212,7 @@ impl Desk {
                 .collect();
             for (i, file) in files.iter().enumerate() {
                 let asset = self.bring(&id, &mut p, file);
-                let content = p.asset(&asset).unwrap().content([1920, 1080]);
+                let content = p.asset(&asset).unwrap().content([1920, 1080]).unwrap();
                 p.clips
                     .push(clip(&format!("c{i}"), &format!("t{i}"), 0, 30, content));
             }
@@ -293,7 +293,7 @@ fn sound(path: &Path, seconds: u32, parts: &[[f32; 2]]) {
 
 /// The content of a file, filling the frame.
 fn cover(p: &Project, asset: &str, from: u32) -> Content {
-    let mut content = p.asset(asset).unwrap().content(p.size.pixels());
+    let mut content = p.asset(asset).unwrap().content(p.size.pixels()).unwrap();
     if let Content::Video { from: at, .. } = &mut content {
         *at = from;
     }

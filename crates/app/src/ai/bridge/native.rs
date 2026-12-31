@@ -233,6 +233,9 @@ impl Editor for Handle {
         if matches!(asset.media, Media::Audio { .. }) {
             return Err("Sound cannot be looked at.".into());
         }
+        if !asset.media.is_playable() {
+            return Err("Fonts and documents cannot be looked at.".into());
+        }
         let files = crate::tools::files(&self.folder);
         let path = files.asset(asset);
         if path.canonicalize().ok().as_ref() != Some(&path)

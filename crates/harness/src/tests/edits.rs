@@ -44,7 +44,8 @@ fn atomic_edits_and_defaults() {
     )
     .unwrap();
     assert_eq!(p.clips[1].duration, 42);
-    assert_eq!(p.clips[1].content, p.assets[0].content(p.size.pixels()));
+    let content = p.assets[0].content(p.size.pixels()).unwrap();
+    assert_eq!(p.clips[1].content, content);
 }
 
 #[test]

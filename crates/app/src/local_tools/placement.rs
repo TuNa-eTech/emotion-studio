@@ -497,7 +497,9 @@ impl Placement {
                 &mut plan,
                 Edit::SetContent {
                     clip: id.clone(),
-                    content: asset.content(doc.size.pixels()),
+                    content: asset
+                        .content(doc.size.pixels())
+                        .ok_or("This file can't go on the timeline.")?,
                 },
             )?;
             id

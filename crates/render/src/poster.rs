@@ -257,7 +257,7 @@ mod tests {
                 height: 10,
             },
         });
-        red.add(project.assets[0].content([1920, 1080]));
+        red.add(project.assets[0].content([1920, 1080]).unwrap());
         project.apply(Edit::SetCover(Some(red))).unwrap();
         assert!(matches!(
             cover(&project, &files, &path),

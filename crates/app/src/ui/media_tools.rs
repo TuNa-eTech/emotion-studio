@@ -557,17 +557,21 @@ pub fn footer(s: &Studio, k: &Kit) -> El {
         .h(32.)
         .center_y();
     if !b.confirm.is_empty() {
-        let clips = b
-            .confirm
-            .iter()
-            .map(|id| s.history.project().uses(id).count())
-            .sum::<usize>();
-        let used = s.history.project().used_assets();
-        let all = used.filter(|a| b.confirm.iter().any(|id| id == a)).count();
+        let p = s.history.project();
+        // Text stays when its font goes.
+        let is_font = |id: &str| p.asset(id).is_some_and(|a| a.font().is_some());
+        let gone = b.confirm.iter().filter(|id| !is_font(id));
+        let clips = gone.map(|id| p.uses(id).count()).sum::<usize>();
+        let gone = |a: &&str| !is_font(a) && b.confirm.iter().any(|id| id == a);
+        let all = p.used_assets().filter(gone).count();
+        let mut label = delete_label(n, clips, all - clips);
+        if p.used_assets()
+            .any(|a| is_font(a) && b.confirm.iter().any(|id| id == a))
+        {
+            label += ", text uses Inter";
+        }
         return row
-            .child(link(delete_label(n, clips, all - clips), k, |s, _| {
-                s.confirm_delete()
-            }))
+            .child(link(label, k, |s, _| s.confirm_delete()))
             .child(link("Cancel", k, |s, _| s.media.browser.confirm.clear()));
     }
     if n == 0 {

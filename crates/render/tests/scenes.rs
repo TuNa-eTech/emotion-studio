@@ -486,7 +486,7 @@ fn the_project_draws_itself_like_the_app_does_and_an_export_has_its_scenes() {
         label: String::new(),
         start: 0,
         duration: 200,
-        content: asset.content([1920, 1080]),
+        content: asset.content([1920, 1080]).unwrap(),
         motion: [[0.0; 2]; 2],
         fade: [0; 2],
     }];

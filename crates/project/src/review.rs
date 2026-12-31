@@ -93,13 +93,17 @@ impl Project {
                 wrong.push(ReviewError::Asset(asset.id.clone()));
             }
         }
-        // Agents may split or duplicate text, but must not invent a local
-        // file reference or silently discard a reviewed font on an edit.
+        // Agents may split or duplicate text and use the fonts among the project's assets, but
+        // must not invent a local file reference or silently discard a reviewed brand font.
+        let imported = |font: &Option<String>| {
+            let font = font.as_deref();
+            font.is_none_or(|hash| before.font_asset(hash).is_some())
+        };
         let fonts: HashMap<_, _> = before.fonts().collect();
         for (place, font) in self.fonts() {
             let changed = match fonts.get(&place) {
-                Some(original) => *original != font,
-                None => font.is_some() && !fonts.values().any(|f| *f == font),
+                Some(original) => *original != font && !(imported(original) && imported(font)),
+                None => !imported(font) && !fonts.values().any(|f| *f == font),
             };
             if changed {
                 wrong.push(match place {
@@ -200,7 +204,9 @@ impl Project {
         let asset = clip.content.asset().and_then(|id| self.asset(id))?;
         // An asset knows which content shows it.
         let fits = asset.content(self.size.pixels());
-        if std::mem::discriminant(&fits) != std::mem::discriminant(&clip.content) {
+        let same =
+            |fits: &Content| std::mem::discriminant(fits) == std::mem::discriminant(&clip.content);
+        if !fits.as_ref().is_some_and(same) {
             return Some(ReviewError::Kind(id()));
         }
         let (from, volume) = match &clip.content {
@@ -412,7 +418,7 @@ mod tests {
                 clip.id = "shot".into();
                 clip.start = 10_000;
                 clip.duration = frames;
-                clip.content = p.assets[0].content(p.size.pixels());
+                clip.content = p.assets[0].content(p.size.pixels()).unwrap();
                 clip.content.set_from(from);
                 p.clips.push(clip);
             }

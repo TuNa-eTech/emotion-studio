@@ -6,7 +6,7 @@ App desktop làm video, viết bằng Rust. [fframes](https://github.com/dmtrKov
 
 ## Làm được gì
 
-- **Media → Project** nhập video, ảnh (cả HEIC) và âm thanh. Bấm `+` trên thanh Media rồi chọn **Import files…** để nhập tệp, **Import folder…** để nhập cả cây thư mục hoặc **New folder** để tạo thư mục trong dự án. Bạn cũng có thể kéo thả từ Finder. Dùng `Folders` để sắp xếp theo thư mục và `All media` để tìm trên toàn dự án.
+- **Media → Project** nhập video, ảnh (cả HEIC, SVG), âm thanh, font (TTF, OTF) và mọi loại file khác (văn bản, PDF, Office, ZIP, PSD…), trừ file ẩn. Nhấp đúp vào font để dùng cho chữ đang chọn; file khác gắn được vào Chat để agent đọc. Bấm `+` trên thanh Media rồi chọn **Import files…** để nhập tệp, **Import folder…** để nhập cả cây thư mục hoặc **New folder** để tạo thư mục trong dự án. Bạn cũng có thể kéo thả từ Finder. Dùng `Folders` để sắp xếp theo thư mục và `All media` để tìm trên toàn dự án.
 - **Media → Library** tìm và dùng lại file từ các dự án trên máy. Khi bạn thêm file vào dự án, timeline hoặc Chat, app chép file còn thiếu vào dự án hiện tại. Các bản trùng nội dung hiện chung một ô.
 - **Media → Catalog** có 8 mẫu, mỗi mẫu có hai biến thể Mint và Coral. Bấm mũi tên để đổi biến thể, bấm `+` để chèn các lớp chữ và hình có thể sửa riêng. `⌘Z` hoàn tác cả lần chèn.
 - Chọn một ô rồi nhấn `Space` để xem riêng. Dùng `←` và `→` để đổi mục, `Space` để phát hoặc tạm dừng, `Esc` để đóng. Bấm đúp để thêm tại vạch phát, kéo vào Preview hoặc thả vào vị trí trên timeline. Nút Chat đưa mục đã chọn vào tin nhắn nháp.

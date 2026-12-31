@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use crate::{
-    Asset, Clip, Content, Cover, DocumentError, Post, Project, Size, Track, asset, is_scene_name,
+    Asset, Clip, Content, Cover, DocumentError, Post, Project, Size, Track, is_scene_name,
 };
 
 /// Where a clip moves or is trimmed to.
@@ -208,11 +208,7 @@ impl Project {
                 if self.asset(&asset.id).is_some() {
                     return Err(EditError::AssetExists(asset.id));
                 }
-                for name in [&asset.file, &asset.id] {
-                    if !asset::is_plain(name) {
-                        return Err(DocumentError::BadFile(name.clone()).into());
-                    }
-                }
+                asset.check()?;
                 self.assets.push(asset);
             }
             Edit::RemoveAsset { asset } => {
@@ -221,6 +217,16 @@ impl Project {
                 }
                 if let Some(clip) = self.uses(&asset).find(|c| self.is_locked(&c.track)) {
                     return Err(EditError::Locked(clip.track.clone()));
+                }
+                // The words stay, in the app's own font.
+                if let Some(font) = self.asset(&asset).and_then(Asset::font).map(str::to_owned) {
+                    let layers = self.cover.iter_mut().flat_map(|c| &mut c.layers);
+                    let layers = layers.map(|l| &mut l.content);
+                    for content in self.clips.iter_mut().map(|c| &mut c.content).chain(layers) {
+                        if content.font() == Some(&font) {
+                            content.set_font(None);
+                        }
+                    }
                 }
                 self.clips.retain(|c| !c.content.uses(&asset));
                 if let Some(cover) = &mut self.cover {

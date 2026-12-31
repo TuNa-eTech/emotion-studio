@@ -249,6 +249,97 @@ fn a_cover_follows_the_size_and_loses_only_removed_media() {
     assert_eq!(left.layers, cover("logo").layers[1..]);
 }
 
+fn font(digit: &str) -> Asset {
+    let hash = digit.repeat(64);
+    Asset {
+        id: hash[..16].into(),
+        name: format!("{digit}.ttf"),
+        file: format!("brand-{hash}.font"),
+        media: Media::Font,
+    }
+}
+
+/// The demo with its title in an imported font, which the cover also uses.
+fn with_font(font: &Asset) -> Project {
+    let mut project = Project::demo();
+    project
+        .apply(Edit::AddAsset {
+            asset: font.clone(),
+        })
+        .unwrap();
+    let title = project.clips.iter_mut().find(|c| c.id == "title").unwrap();
+    title.content.set_font(font.font());
+    let mut layer = cover("x").layers.remove(1);
+    layer.content.set_font(font.font());
+    project.cover = Some(Cover {
+        layers: vec![layer],
+        ..Cover::default()
+    });
+    project
+}
+
+#[test]
+fn words_stay_when_their_font_is_removed() {
+    let font = font("a");
+    let project = with_font(&font);
+    assert_eq!(project.check(), Ok(()));
+    assert_eq!(project.uses(&font.id).count(), 1);
+    assert_eq!(project.used_assets().filter(|a| **a == font.id).count(), 2);
+
+    let mut plain = project.clone();
+    let asset = font.id.clone();
+    plain.apply(Edit::RemoveAsset { asset }).unwrap();
+    assert_eq!(plain.clips.len(), project.clips.len());
+    assert_eq!(plain.clip("title").unwrap().content.font(), None);
+    assert_eq!(plain.cover.unwrap().layers[0].content.font(), None);
+
+    let mut locked = project.clone();
+    let track = locked.clip("title").unwrap().track.clone();
+    let track = locked.tracks.iter_mut().find(|t| t.id == track).unwrap();
+    track.locked = true;
+    let asset = font.id.clone();
+    assert!(locked.apply(Edit::RemoveAsset { asset }).is_err());
+    assert!(locked.clip("title").unwrap().content.font().is_some());
+}
+
+#[test]
+fn a_font_has_the_file_that_text_looks_for() {
+    for file in ["a.ttf", "brand-a.font", &font("b").file] {
+        let mut project = Project::demo();
+        let asset = Asset {
+            file: file.into(),
+            ..font("a")
+        };
+        project.assets.push(asset.clone());
+        assert_eq!(project.check(), Err(DocumentError::BadFile(file.into())));
+        assert!(Project::demo().apply(Edit::AddAsset { asset }).is_err());
+    }
+    assert_eq!(font("a").content([1920, 1080]), None);
+}
+
+#[test]
+fn agents_use_imported_fonts_but_keep_brand_fonts() {
+    let (first, second) = (font("a"), font("b"));
+    let mut before = with_font(&first);
+    before.assets.push(second.clone());
+    let set = |project: &Project, font: Option<&str>| {
+        let mut next = project.clone();
+        let title = next.clips.iter_mut().find(|c| c.id == "title").unwrap();
+        title.content.set_font(font);
+        next
+    };
+    for font in [second.font(), None] {
+        assert_eq!(set(&before, font).review(&before), []);
+    }
+    let unknown = "c".repeat(64);
+    assert_eq!(set(&before, Some(&unknown)).review(&before).len(), 1);
+    // A font from a brand kit is in no asset.
+    let branded = set(&before, Some(&unknown));
+    for font in [second.font(), None] {
+        assert_eq!(set(&branded, font).review(&branded).len(), 1);
+    }
+}
+
 #[test]
 fn a_step_with_a_refused_edit_changes_nothing() {
     let mut history = History::new(Arc::new(Project::demo()));

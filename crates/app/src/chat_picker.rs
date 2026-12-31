@@ -186,7 +186,7 @@ impl ReferenceIndex {
                 Section::Media,
                 Action::Asset(a.id.clone()),
             );
-            if a.media.frames().is_none() {
+            if matches!(a.media, emotion_project::Media::Image { .. }) {
                 add(
                     &a.name,
                     "Project image",

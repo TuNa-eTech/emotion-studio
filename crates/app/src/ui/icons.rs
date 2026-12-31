@@ -82,6 +82,7 @@ phosphor! {
     FOLDER_OPEN = "folder-open";
     MEDIA = "image";
     SCREENSHOT = "file-image";
+    DOCUMENT = "file-text";
     LOGO = "shapes";
     TEXT = "text-t";
     MUSIC = "music-notes";

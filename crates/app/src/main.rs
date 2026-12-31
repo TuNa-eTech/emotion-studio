@@ -32,6 +32,7 @@ mod cover_actions;
 mod dna;
 mod dna_chat;
 mod dna_editor;
+mod documents;
 mod emotion;
 mod export;
 mod file_access;

@@ -136,7 +136,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, window: (f32, f32), over: &mut Vec<
         .accepts_files(can_import)
         .on_drop_files(|s: &mut Studio, files, _: &mut Tx| s.drop_files_on_chat(files))
         .on_drop_hover(|s: &mut Studio, over, _: &mut Tx| s.media.dropping_on_chat = over)
-        .on_drop_rejected(|s: &mut Studio, _, _: &mut Tx| s.refuse_files(&Then::Mention))
+        .on_drop_rejected(|s: &mut Studio, files, _: &mut Tx| s.refuse_files(files, &Then::Mention))
 }
 
 fn chats(s: &mut Studio, tx: &mut Tx) {

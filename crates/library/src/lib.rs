@@ -277,8 +277,10 @@ impl Library {
     /// after the content: the name without its extension is the id for the document.
     pub fn import(&self, id: &str, source: &Path) -> Result<Imported> {
         let content = fingerprint(source).map_err(at(source))?;
+        // "Offer 1.5 final" has none, though it has a dot.
+        let is_kind = |e: &&str| e.len() <= 16 && e.bytes().all(|b| b.is_ascii_alphanumeric());
         let extension = source.extension().and_then(|e| e.to_str());
-        let file = match extension {
+        let file = match extension.filter(is_kind) {
             Some(extension) => format!("{content}.{}", extension.to_lowercase()),
             None => content.clone(),
         };

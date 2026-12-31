@@ -510,7 +510,7 @@ mod tests {
                 sound: true,
             },
         };
-        project.clips[0].content = asset.content([1920, 1080]);
+        project.clips[0].content = asset.content([1920, 1080]).unwrap();
         project.clips[0].content.set_from(20);
         project.assets.push(asset);
         project

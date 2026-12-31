@@ -1,10 +1,10 @@
-//! Files a project uses: pictures, videos and sounds in its folder.
+//! Files a project uses: pictures, videos, sounds, fonts and documents in its folder.
 
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Clip, Content, Project};
+use crate::{Clip, Content, DocumentError, Project};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Asset {
@@ -36,13 +36,17 @@ pub enum Media {
     Audio {
         frames: u32,
     },
+    /// Letters for text clips, which name it in `font`. Its file is that of [`Files::font`].
+    Font,
+    /// Any other file, such as notes, tables or an archive: to read and not to play.
+    Document,
 }
 
 impl Media {
-    /// Length in frames of the project. An image has none.
+    /// Length in frames of the project. Only what plays has one.
     pub fn frames(self) -> Option<u32> {
         match self {
-            Self::Image { .. } => None,
+            Self::Image { .. } | Self::Font | Self::Document => None,
             Self::Video { frames, .. } | Self::Audio { frames } => Some(frames),
         }
     }
@@ -52,24 +56,51 @@ impl Media {
             Self::Image { width, height } | Self::Video { width, height, .. } => {
                 Some([width, height])
             }
-            Self::Audio { .. } => None,
+            Self::Audio { .. } | Self::Font | Self::Document => None,
         }
     }
 
     pub fn has_sound(self) -> bool {
         matches!(self, Self::Audio { .. } | Self::Video { sound: true, .. })
     }
+
+    /// Whether a clip can show or play it.
+    pub fn is_playable(self) -> bool {
+        !matches!(self, Self::Font | Self::Document)
+    }
 }
 
 impl Asset {
-    /// Content that shows the asset as large as fits in a frame, or plays it.
-    pub fn content(&self, frame: [u32; 2]) -> Content {
+    /// The font as text clips name it.
+    pub fn font(&self) -> Option<&str> {
+        let hash = self.file.strip_prefix("brand-")?.strip_suffix(".font")?;
+        (self.media == Media::Font).then_some(hash)
+    }
+
+    /// Whether its names stay inside the project's folder. The id names files in the cache.
+    pub(crate) fn check(&self) -> Result<(), DocumentError> {
+        for name in [&self.file, &self.id] {
+            if !is_plain(name) {
+                return Err(DocumentError::BadFile(name.clone()));
+            }
+        }
+        // Text finds the font by its content, so the file must have the name made from it.
+        let named = |hash| Files::font_name(hash).is_ok() && hash.get(..16) == Some(&self.id);
+        if self.media == Media::Font && !self.font().is_some_and(named) {
+            return Err(DocumentError::BadFile(self.file.clone()));
+        }
+        Ok(())
+    }
+
+    /// Content that shows the asset as large as fits in a frame, or plays it. Fonts and documents
+    /// have none.
+    pub fn content(&self, frame: [u32; 2]) -> Option<Content> {
         let asset = self.id.clone();
         let [x, y, width, height] = match self.media.size() {
             Some(size) => fit(size, frame),
             None => [0.0; 4],
         };
-        match self.media {
+        Some(match self.media {
             Media::Image { .. } => Content::Image {
                 asset,
                 x,
@@ -91,7 +122,8 @@ impl Asset {
                 from: 0,
                 volume: 1.0,
             },
-        }
+            Media::Font | Media::Document => return None,
+        })
     }
 }
 
@@ -120,12 +152,20 @@ impl Project {
         self.assets.iter().find(|a| a.id == id)
     }
 
-    /// Clips that use an asset.
+    /// Clips that use an asset. Those of a font are written in it.
     pub fn uses<'a>(&'a self, asset: &'a str) -> impl Iterator<Item = &'a Clip> {
-        self.clips.iter().filter(move |c| c.content.uses(asset))
+        let font = self.asset(asset).and_then(Asset::font);
+        self.clips
+            .iter()
+            .filter(move |c| c.content.uses(asset) || (font.is_some() && c.content.font() == font))
     }
 
-    /// The asset of each clip and cover layer that has one, as often as it is used.
+    /// The imported font with this SHA-256.
+    pub fn font_asset(&self, hash: &str) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.font() == Some(hash))
+    }
+
+    /// The assets of each clip and cover layer that has some, as often as they are used.
     pub fn used_assets(&self) -> impl Iterator<Item = &str> {
         let clips = self.clips.iter().map(|c| &c.content);
         let layers = self.cover.iter().flat_map(|c| &c.layers);
@@ -133,7 +173,9 @@ impl Project {
         contents.flat_map(move |content| {
             let words = content.scene().is_some();
             let used = content.used_assets();
+            let font = content.font().and_then(|hash| self.font_asset(hash));
             used.filter(move |id| !words || self.asset(id).is_some())
+                .chain(font.map(|a| a.id.as_str()))
         })
     }
 
@@ -171,14 +213,15 @@ impl Files {
                 .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
     }
 
-    pub(crate) fn font_name(hash: &str) -> Result<String, crate::DocumentError> {
+    /// The name in `assets` of the font with this SHA-256.
+    pub fn font_name(hash: &str) -> Result<String, DocumentError> {
         if !Self::font_name_checked(hash) {
-            return Err(crate::DocumentError::BadFile(hash.into()));
+            return Err(DocumentError::BadFile(hash.into()));
         }
         Ok(format!("brand-{hash}.font"))
     }
 
-    pub fn font(&self, hash: &str) -> Result<PathBuf, crate::DocumentError> {
+    pub fn font(&self, hash: &str) -> Result<PathBuf, DocumentError> {
         Ok(self.assets.join(Self::font_name(hash)?))
     }
 

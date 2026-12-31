@@ -31,7 +31,17 @@ pub struct ProjectFont {
     pub(crate) face: Face,
 }
 impl ProjectFont {
+    /// Reads the font of a project and checks that it is still the same file.
     pub fn read(path: &Path, hash: &str) -> Result<Self, String> {
+        let font = Self::open(path)?;
+        match font.hash() == hash {
+            true => Ok(font),
+            false => Err("Font changed. Restore the original file.".into()),
+        }
+    }
+
+    /// Reads a font from anywhere.
+    pub fn open(path: &Path) -> Result<Self, String> {
         const MAX: u64 = 16 * 1024 * 1024;
         if !path
             .symlink_metadata()
@@ -43,7 +53,7 @@ impl ProjectFont {
         fs::File::open(path)
             .and_then(|f| f.take(MAX + 1).read_to_end(&mut data))
             .map_err(|e| e.to_string())?;
-        if data.len() as u64 > MAX || format!("{:x}", Sha256::digest(&data)) != hash {
+        if data.len() as u64 > MAX {
             return Err("Font changed. Restore the original file.".into());
         }
         if ttf_parser::fonts_in_collection(&data).is_some()
@@ -52,7 +62,7 @@ impl ProjectFont {
             return Err("Expected a single OpenType or TrueType font.".into());
         }
         let raw = RawFontData {
-            file_name: hash.to_owned(),
+            file_name: format!("{:x}", Sha256::digest(&data)),
             data: Arc::new(data),
         };
         let face = Face::read(&raw).ok_or("Cannot read the selected font family.")?;

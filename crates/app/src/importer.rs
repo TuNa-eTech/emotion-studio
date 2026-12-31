@@ -10,21 +10,43 @@ use std::thread::JoinHandle;
 
 use emotion_library::{Imported, Library};
 use emotion_project::{Asset, Files, Media, MediaFolders};
-use emotion_render::{Probe, Progress};
+use emotion_render::{Probe, Progress, ProjectFont};
 use rune::Waker;
 
-/// What the file dialog offers and what can be dropped.
-pub const VIDEOS: [&str; 5] = ["mp4", "mov", "m4v", "webm", "mkv"];
-pub const IMAGES: [&str; 7] = ["png", "jpg", "jpeg", "webp", "gif", "heic", "heif"];
-pub const SOUNDS: [&str; 6] = ["mp3", "wav", "m4a", "aac", "flac", "ogg"];
+/// What the app shows, plays or writes in. Any other file is kept as a document.
+/// The tests of `emotion_render` read each of the less common ones.
+pub const VIDEOS: [&str; 15] = [
+    "mp4", "mov", "m4v", "webm", "mkv", "avi", "mpg", "mpeg", "mts", "m2ts", "ts", "wmv", "flv",
+    "3gp", "mxf",
+];
+pub const IMAGES: [&str; 12] = [
+    "png", "jpg", "jpeg", "webp", "gif", "heic", "heif", "avif", "bmp", "tif", "tiff", "svg",
+];
+pub const SOUNDS: [&str; 15] = [
+    "mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "aif", "aiff", "caf", "wma", "m4b",
+    "mp2", "ac3",
+];
+const FONTS: [&str; 2] = ["ttf", "otf"];
 
-pub fn can_import(path: &Path) -> bool {
-    if path.is_dir() {
-        return true;
-    }
+fn is_one_of(path: &Path, kinds: &[&str]) -> bool {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    let mut known = VIDEOS.iter().chain(&IMAGES).chain(&SOUNDS);
-    known.any(|e| extension.eq_ignore_ascii_case(e))
+    kinds.iter().any(|e| extension.eq_ignore_ascii_case(e))
+}
+
+/// Whether a file that is dropped is taken. What the app cannot show itself is for the agent to
+/// read, but for hidden files: `.env` and the like hold keys.
+pub fn can_import(path: &Path) -> bool {
+    comes_along(path) || !is_hidden(path)
+}
+
+fn is_hidden(path: &Path) -> bool {
+    name(path).starts_with('.')
+}
+
+/// What is taken from a folder. Cameras and editors leave small files beside the videos, so
+/// documents only come in when they are chosen themselves.
+fn comes_along(path: &Path) -> bool {
+    path.is_dir() || can_play(path) || is_one_of(path, &FONTS)
 }
 
 /// What to do with files once they are in the project.
@@ -339,9 +361,7 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
                             let mut children: Vec<_> = entries
                                 .flatten()
                                 .map(|e| e.path())
-                                .filter(|p| {
-                                    !name(p).starts_with('.') && !p.is_symlink() && can_import(p)
-                                })
+                                .filter(|p| !is_hidden(p) && !p.is_symlink() && comes_along(p))
                                 .collect();
                             children.sort();
                             todo.extend(children.into_iter().rev().map(|p| (p, directory.clone())));
@@ -460,18 +480,52 @@ pub(crate) fn import(
     })
 }
 
-/// Hands over the file itself, or a copy in a format the app reads.
+/// Hands over the file itself, or a copy in a format the app reads. The same file always gives the
+/// same copy, so that one which is lost can be put back.
 fn readable<T>(path: &Path, run: impl FnOnce(&Path) -> Result<T, String>) -> Result<T, String> {
-    let converted = match is_heic(path) {
-        true => Some(to_jpeg(path)?),
-        false => None,
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    let copy = if is_one_of(path, &["heic", "heif"]) {
+        let copy = Scratch::new("jpg");
+        by_system(path, &copy.0, "jpeg")?;
+        copy
+    } else if is_one_of(path, &["avif"]) {
+        // PNG, as these can be see-through.
+        let copy = Scratch::new("png");
+        by_system(path, &copy.0, "png")?;
+        copy
+    } else if is_one_of(path, &["svg"]) {
+        let copy = Scratch::new("png");
+        draw_svg(path, &copy.0)?;
+        copy
+    } else if emotion_render::needs_rewrap(extension) {
+        let copy = Scratch::new("mkv");
+        emotion_render::rewrap(path, &copy.0).map_err(|e| reason(&e))?;
+        copy
+    } else {
+        return run(path);
     };
-    let source = converted.as_deref().unwrap_or(path);
-    let result = run(source);
-    if let Some(file) = converted {
-        let _ = std::fs::remove_file(file);
+    run(&copy.0)
+}
+
+/// A file that is only there while something is brought in.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(extension: &str) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let file = format!(
+            "emotion-import-{}-{}.{extension}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        );
+        Self(std::env::temp_dir().join(file))
     }
-    result
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
 }
 
 fn read(
@@ -482,8 +536,14 @@ fn read(
     source: &Path,
     expected: Option<&Asset>,
 ) -> Result<Asset, String> {
+    if is_one_of(path, &FONTS) || expected.is_some_and(|a| a.media == Media::Font) {
+        return font(library, project, path, expected);
+    }
     // Before copying, so that nothing is left of what cannot be used.
-    let media = media(source, fps)?;
+    let media = match expected {
+        Some(a) if a.media.is_playable() => probe(source, fps)?,
+        _ => media(source, fps)?,
+    };
     // A library item may have changed since indexing. Verify the content before writing
     // it, preserving the project filename even if another copy used a different extension.
     let file = if let Some(a) = expected {
@@ -514,7 +574,7 @@ pub(crate) fn inspect(path: &Path, fps: u32) -> Result<Asset, String> {
     if path.is_symlink() || !path.is_file() {
         return Err("choose a video, picture or sound file".into());
     }
-    let media = readable(path, |source| media(source, fps))?;
+    let media = readable(path, |source| probe(source, fps))?;
     Ok(Asset {
         id: emotion_ai_core::digest(path.as_os_str().as_encoded_bytes()),
         name: name(path),
@@ -524,7 +584,25 @@ pub(crate) fn inspect(path: &Path, fps: u32) -> Result<Asset, String> {
     })
 }
 
+/// Whether its name says that a clip can show or play it.
+pub fn can_play(path: &Path) -> bool {
+    [&VIDEOS[..], &IMAGES, &SOUNDS]
+        .iter()
+        .any(|kinds| is_one_of(path, kinds))
+}
+
 fn media(source: &Path, fps: u32) -> Result<Media, String> {
+    if can_play(source) {
+        return probe(source, fps);
+    }
+    let facts = source.metadata().map_err(|e| e.to_string())?;
+    if !facts.is_file() || is_hidden(source) {
+        return Err("hidden files and devices stay out".into());
+    }
+    Ok(Media::Document)
+}
+
+fn probe(source: &Path, fps: u32) -> Result<Media, String> {
     let found = emotion_render::probe(source).map_err(|e| reason(&e))?;
     let frames = |seconds: f64| ((seconds * f64::from(fps)).round() as u32).max(1);
     Ok(match found {
@@ -549,6 +627,31 @@ fn media(source: &Path, fps: u32) -> Result<Media, String> {
     })
 }
 
+/// Fonts are kept under the name by which text finds them, like those of a brand kit.
+fn font(
+    library: &Library,
+    project: &str,
+    path: &Path,
+    expected: Option<&Asset>,
+) -> Result<Asset, String> {
+    let font = ProjectFont::open(path)
+        .map_err(|_| "it isn't a single TrueType or OpenType font of up to 16 MB".to_owned())?;
+    let file = Imported {
+        id: font.hash()[..16].into(),
+        file: Files::font_name(font.hash()).map_err(|e| e.to_string())?,
+    };
+    let same = library.restore(project, &file, path);
+    if !same.map_err(|e| e.to_string())? || expected.is_some_and(|a| a.id != file.id) {
+        return Err("source changed, refresh the library".into());
+    }
+    Ok(Asset {
+        id: file.id,
+        name: expected.map_or_else(|| name(path), |a| a.name.clone()),
+        file: file.file,
+        media: Media::Font,
+    })
+}
+
 /// fframes puts a heading and the name of its error type before the words.
 fn reason(error: &emotion_render::Error) -> String {
     let words = error.to_string();
@@ -561,37 +664,41 @@ fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-fn is_heic(path: &Path) -> bool {
-    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    ["heic", "heif"]
+/// SVG becomes a picture, large enough to fill a frame.
+fn draw_svg(path: &Path, to: &Path) -> Result<(), String> {
+    const SIDE: u32 = 2160;
+    let broken = |_| "this SVG can't be drawn".to_owned();
+    let svg = std::fs::read(path).map_err(|e| e.to_string())?;
+    let words = String::from_utf8_lossy(&svg);
+    if ["<text", "<foreignObject"]
         .iter()
-        .any(|e| extension.eq_ignore_ascii_case(e))
+        .any(|t| words.contains(t))
+    {
+        // It would be left out without a word.
+        return Err("its text must be converted to outlines first".into());
+    }
+    let (width, height, pixels) = rune::image::svg_rgba(&svg, SIDE).map_err(broken)?;
+    let picture = image::RgbaImage::from_raw(width, height, pixels);
+    let picture = picture.ok_or("this SVG can't be drawn")?;
+    picture.save(to).map_err(|e| e.to_string())
 }
 
 #[cfg(not(target_os = "macos"))]
-fn to_jpeg(_: &Path) -> Result<PathBuf, String> {
-    Err("Convert HEIC or HEIF to JPEG or PNG before importing on this device.".into())
+fn by_system(_: &Path, _: &Path, _: &str) -> Result<(), String> {
+    Err("Convert HEIC, HEIF or AVIF to JPEG or PNG before importing on this device.".into())
 }
 
-/// iPhone pictures, which only the system can read. `sips` is part of macOS.
+/// Pictures which only the system can read, such as those of an iPhone. `sips` is part of macOS.
 #[cfg(target_os = "macos")]
-fn to_jpeg(path: &Path) -> Result<PathBuf, String> {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let file = format!(
-        "emotion-heic-{}-{}.jpg",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    );
-    let to = std::env::temp_dir().join(file);
-    let run = Command::new("/usr/bin/sips")
-        .args(["-s", "format", "jpeg", "-s", "formatOptions", "95"])
-        .arg(path)
-        .arg("--out")
-        .arg(&to)
-        .output()
-        .map_err(|e| e.to_string())?;
-    match run.status.success() && to.is_file() {
-        true => Ok(to),
+fn by_system(path: &Path, to: &Path, format: &str) -> Result<(), String> {
+    let mut run = Command::new("/usr/bin/sips");
+    run.args(["-s", "format", format]);
+    if format == "jpeg" {
+        run.args(["-s", "formatOptions", "95"]);
+    }
+    let run = run.arg(path).arg("--out").arg(to).output();
+    match run.map_err(|e| e.to_string())?.status.success() && to.is_file() {
+        true => Ok(()),
         false => Err("macOS can't read this image".into()),
     }
 }
@@ -687,6 +794,167 @@ mod tests {
         assert_eq!(folders.paths.len(), 3);
         assert!(folders.contains("Rushes/Day 1/Empty"));
         assert_eq!(folders.location(&assets[0].id), "Rushes/Day 1");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// An empty project, and a folder for the files to bring in.
+    fn empty() -> (tempfile::TempDir, Library, String) {
+        let folder = tempfile::tempdir().unwrap();
+        let library = Library::open(folder.path().join("library")).unwrap();
+        let id = library.create(&Project::new("x")).unwrap();
+        (folder, library, id)
+    }
+
+    #[test]
+    fn a_font_is_kept_where_text_looks_for_it() {
+        let (folder, library, id) = empty();
+        let inter = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../render/assets/Inter-Medium.ttf"
+        );
+        let font = folder.path().join("My Font.TTF");
+        std::fs::copy(inter, &font).unwrap();
+        let asset = import(&library, &id, 30, &font, None).unwrap();
+        assert_eq!(asset.name, "My Font.TTF");
+        let files = library.files(&id);
+        let kept = files.font(asset.font().unwrap()).unwrap();
+        assert_eq!(kept, files.asset(&asset));
+        assert_eq!(std::fs::read(kept).unwrap(), std::fs::read(inter).unwrap());
+        let mut project = Project::new("x");
+        project.assets.push(asset.clone());
+        assert_eq!(project.check(), Ok(()));
+
+        // From the library into another project.
+        let other = library.create(&Project::new("y")).unwrap();
+        let copy = import(&library, &other, 30, &files.asset(&asset), Some(&asset)).unwrap();
+        assert_eq!(copy, asset);
+
+        std::fs::write(&font, "no font").unwrap();
+        assert!(import(&library, &id, 30, &font, None).is_err());
+        assert_eq!(std::fs::read_dir(&files.assets).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn documents_come_in_by_themselves_but_not_with_a_folder() {
+        let (folder, library, id) = empty();
+        let shots = folder.path().join("Shots");
+        std::fs::create_dir(&shots).unwrap();
+        std::fs::write(shots.join("C0001.xml"), "<camera/>").unwrap();
+        let script = folder.path().join("script.md");
+        std::fs::write(&script, "# Intro").unwrap();
+        let mut importer = Importer::spawn(&library);
+        let done = imported(&mut importer, &id, vec![shots, script]);
+        let [Done::Imported { assets, failed, .. }] = &done[..] else {
+            panic!("one report");
+        };
+        assert!(failed.is_empty(), "{failed:?}");
+        let [asset] = &assets[..] else {
+            panic!("only the script")
+        };
+        assert_eq!((&*asset.name, asset.media), ("script.md", Media::Document));
+        assert!(library.files(&id).asset(asset).is_file());
+    }
+
+    #[test]
+    fn any_other_file_is_kept_as_it_is_but_not_a_hidden_one() {
+        let (folder, library, id) = empty();
+        let names = [
+            "Kit.ZIP",
+            "logo.psd",
+            "logo.ai",
+            "Font.ttc",
+            "font.woff",
+            "LICENSE",
+            "Offer 1.5 final",
+        ];
+        let mut project = Project::new("x");
+        for (i, name) in names.into_iter().enumerate() {
+            let path = folder.path().join(name);
+            let bytes = [0, 0xff, i as u8];
+            std::fs::write(&path, bytes).unwrap();
+            assert!(can_import(&path), "{name}");
+            let asset = import(&library, &id, 30, &path, None).unwrap();
+            assert_eq!((&*asset.name, asset.media), (name, Media::Document));
+            let kept = library.files(&id).asset(&asset);
+            assert_eq!(std::fs::read(kept).unwrap(), bytes);
+            project.assets.push(asset);
+        }
+        assert_eq!(project.check(), Ok(()));
+        // The agent sees the kind in the file's name, and only a kind.
+        assert!(project.assets[0].file.ends_with(".zip"));
+        assert_eq!(project.assets[6].file, project.assets[6].id);
+
+        // From the library into another project.
+        let other = library.create(&Project::new("y")).unwrap();
+        let kept = library.files(&id).asset(&project.assets[5]);
+        let copy = import(&library, &other, 30, &kept, Some(&project.assets[5]));
+        assert_eq!(copy.as_ref(), Ok(&project.assets[5]));
+
+        let keys = folder.path().join(".env");
+        std::fs::write(&keys, "KEY=1").unwrap();
+        assert!(!can_import(&keys));
+        assert!(import(&library, &id, 30, &keys, None).is_err());
+        assert!(import(&library, &id, 30, &folder.path().join("gone"), None).is_err());
+        let count = std::fs::read_dir(library.files(&id).assets)
+            .unwrap()
+            .count();
+        assert_eq!(count, names.len());
+    }
+
+    #[test]
+    fn a_drawing_becomes_a_picture_unless_its_words_would_be_lost() {
+        let (folder, library, id) = empty();
+        let svg = folder.path().join("logo.svg");
+        let draw = |inside: &str| {
+            let svg_text = format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">{inside}</svg>"##
+            );
+            std::fs::write(&svg, svg_text).unwrap();
+        };
+        draw(r##"<rect width="20" height="20" fill="#ff0000"/>"##);
+        let asset = import(&library, &id, 30, &svg, None).unwrap();
+        assert_eq!(asset.name, "logo.svg");
+        assert_eq!(asset.media.size(), Some([2160, 1080]));
+        let picture = image::open(library.files(&id).asset(&asset)).unwrap();
+        let picture = picture.into_rgba8();
+        assert_eq!(picture.get_pixel(500, 500).0, [255, 0, 0, 255]);
+        assert_eq!(picture.get_pixel(2000, 500).0[3], 0, "the rest is clear");
+        draw(r#"<text x="1" y="9">Hi</text>"#);
+        let error = import(&library, &id, 30, &svg, None).unwrap_err();
+        assert!(error.contains("outlines"), "{error}");
+    }
+
+    #[test]
+    fn a_camera_file_is_wrapped_again_and_found_again() {
+        let (folder, library, id, video) = library("camera", 1);
+        let camera = folder.join("00001.MTS");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-i"])
+            .arg(&video)
+            .args(["-c:v", "mpeg2video", "-f", "mpegts"])
+            .arg(&camera)
+            .status()
+            .expect("install ffmpeg for the format tests");
+        assert!(made.success());
+        let asset = import(&library, &id, 30, &camera, None).unwrap();
+        assert_eq!(asset.name, "00001.MTS");
+        assert!(asset.file.ends_with(".mkv"), "{}", asset.file);
+        assert!(matches!(asset.media.frames(), Some(29..=31)));
+
+        std::fs::remove_file(library.files(&id).asset(&asset)).unwrap();
+        let importer = Importer::spawn(&library);
+        importer.send(
+            0,
+            Job::Restore {
+                project: id.clone(),
+                asset: asset.clone(),
+                path: camera,
+            },
+        );
+        importer.flush();
+        let done: Vec<_> = importer.done().collect();
+        assert!(matches!(&done[..], [Done::Restored { same: Ok(true), .. }]));
+        assert!(library.files(&id).asset(&asset).is_file());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

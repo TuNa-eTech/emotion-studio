@@ -122,7 +122,7 @@ fn clip_uses_captured_original_not_proxy_or_mutable_timeline() {
             sound: false,
         },
     };
-    let mut content = asset.content([480, 640]);
+    let mut content = asset.content([480, 640]).unwrap();
     if let Content::Video { from, .. } = &mut content {
         *from = 16
     }

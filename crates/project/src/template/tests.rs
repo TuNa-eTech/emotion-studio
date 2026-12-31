@@ -90,7 +90,7 @@ fn ad() -> Project {
         sound("song", "song.mp3", 5),
     ];
     let frame = p.size.pixels();
-    let shown = |id: &str| p.asset(id).unwrap().content(frame);
+    let shown = |id: &str| p.asset(id).unwrap().content(frame).unwrap();
     let mut clips = vec![
         clip("music", "music", 0, 450, shown("beat")),
         clip("opening", "footage", 0, 45, shown("intro")),

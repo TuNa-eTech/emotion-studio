@@ -350,7 +350,11 @@ impl crate::studio::Studio {
         self.save_chats();
         self.projects.saver.flush();
         let chat = self.chat.chats.now();
-        let mut req = emotion_harness::Request::new(folder.clone(), base.clone(), prompt.into());
+        let mut words = prompt.to_owned();
+        if let Some(crate::chat::Item::You(m)) = chat.items.get(asked) {
+            words += &crate::documents::attached(base, &folder, m);
+        }
+        let mut req = emotion_harness::Request::new(folder.clone(), base.clone(), words);
         req.resume = chat.continued.contains(&asked);
         req.session = chat.session(Agent::Emotion).map(|s| s.id.clone());
         let mut marks = vec![];

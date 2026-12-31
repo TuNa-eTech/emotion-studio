@@ -364,6 +364,8 @@ impl Work<'_> {
                     from,
                     volume,
                 },
+                // No slot takes one.
+                Media::Font | Media::Document => return,
             };
             let [fade_in, fade_out] = place.clip.fade;
             let at = |frame: u32| {

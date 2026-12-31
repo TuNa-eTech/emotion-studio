@@ -626,7 +626,7 @@ mod playback_tests {
                 id: "movie".into(),
                 track: "track-1".into(),
                 label: "movie".into(),
-                content: a.content(size.pixels()),
+                content: a.content(size.pixels()).unwrap(),
                 start: 0,
                 duration: start,
                 motion: [[0.; 2]; 2],

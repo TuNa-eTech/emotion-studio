@@ -24,19 +24,16 @@ impl Studio {
     // Bringing files in
 
     pub fn choose_media(&mut self, then: Then, tx: &mut Tx) {
-        let all: Vec<&str> = [&VIDEOS[..], &IMAGES[..], &SOUNDS[..]].concat();
+        // Any file will do, so none is greyed out.
         let options = FileDialogOptions {
-            title: "Import media".into(),
+            title: "Import files".into(),
             confirm_label: Some("Import".into()),
             ..FileDialogOptions::default()
         };
-        tx.open_files(
-            options.filter("Video, images and audio", &all),
-            move |s: &mut Studio, answer, _| match answer {
-                Ok(files) => s.import(files.unwrap_or_default(), then.clone()),
-                Err(error) => s.import_problem(&then, no_dialog(&error)),
-            },
-        );
+        tx.open_files(options, move |s: &mut Studio, answer, _| match answer {
+            Ok(files) => s.import(files.unwrap_or_default(), then.clone()),
+            Err(error) => s.import_problem(&then, no_dialog(&error)),
+        });
     }
 
     /// Asks for a file to show in the place of what a clip shows.
@@ -91,11 +88,13 @@ impl Studio {
         }
     }
 
-    /// Files of a kind the app does not read were let go of.
-    pub fn refuse_files(&mut self, then: &Then) {
+    /// Hidden files were let go of. Any others are taken.
+    pub fn refuse_files(&mut self, files: &[PathBuf], then: &Then) {
+        let name = files.first().and_then(|f| f.file_name());
+        let name = name.unwrap_or_default().to_string_lossy();
         self.import_problem(
             then,
-            "Only videos, images and audio can be imported.".into(),
+            format!("{name} is a hidden file, which may hold passwords or keys, so it stays out."),
         );
     }
 
@@ -244,10 +243,13 @@ impl Studio {
                 .filter_map(|id| draft.asset(id))
                 .filter(is_picture)
             {
-                let content = asset.content(draft.size.pixels());
-                layers.push(Layer::clip(&cover.add(content)));
+                if let Some(content) = asset.content(draft.size.pixels()) {
+                    layers.push(Layer::clip(&cover.add(content)));
+                }
             }
             match layers.is_empty() {
+                // A font is for the words on it.
+                true if ids.iter().any(|id| draft.asset(id).is_some_and(is_font)) => {}
                 true => self
                     .media
                     .complain("Only pictures can go on the cover.".into()),
@@ -266,6 +268,7 @@ impl Studio {
                 }
             }
         }
+        let used = matches!(then, Then::Add { .. } | Then::Cover);
         let mut swapped = false;
         let mut told = None;
         if let Then::Replace { clip } = &then {
@@ -300,6 +303,8 @@ impl Studio {
                 let asset = draft.asset(id);
                 asset.is_some_and(|a| matches!(a.media, Media::Audio { .. }))
             };
+            let playable = |id: &&String| draft.asset(id).is_some_and(|a| a.media.is_playable());
+            let ids: Vec<String> = ids.iter().filter(playable).cloned().collect();
             let kinds: Vec<usize> = ids.iter().map(|id| usize::from(sounds(id))).collect();
             let mut next = [at; 2];
             for (id, kind) in ids.iter().zip(&kinds) {
@@ -347,6 +352,15 @@ impl Studio {
         if mentions {
             self.attach_assets(&ids);
         }
+        // A font that was let go of over the stage or the timeline is for the selected words. With
+        // none selected it is only brought in.
+        let font = |id: &&String| self.history.project().asset(id).is_some_and(is_font);
+        if used
+            && let Some(font) = ids.iter().find(font)
+            && !self.selected_words().is_empty()
+        {
+            self.use_font(Some(font));
+        }
         layers.retain(|id| self.on_cover() && self.shown().clip(id).is_some());
         if !layers.is_empty() {
             *self.cover.pick(&mut self.timeline) = layers.into_iter().collect();
@@ -375,6 +389,15 @@ impl Studio {
         if self.locked() {
             return;
         }
+        match self.history.project().asset(asset).map(|a| a.media) {
+            Some(Media::Font) => return self.use_font(Some(asset)),
+            Some(Media::Document) => {
+                return self.media.complain(
+                    "Documents can't go on the timeline. Add them to the chat instead.".into(),
+                );
+            }
+            _ => {}
+        }
         if let Some((clip, edits)) = adding(self.history.project(), asset, track, at) {
             self.edit("Add to timeline", edits);
             self.timeline.selected = [clip].into();
@@ -384,6 +407,32 @@ impl Studio {
 
     pub fn add_media_at_playhead(&mut self, asset: &str) {
         self.add_media(asset, None, self.timeline.playhead());
+    }
+
+    /// The text elements selected on the stage or the timeline.
+    fn selected_words(&self) -> Vec<&Clip> {
+        let project = self.shown();
+        let clips = self.picked().iter().filter_map(|id| project.clip(id));
+        clips.filter(|c| c.content.text().is_some()).collect()
+    }
+
+    /// Writes the selected text in an imported font, or in the app's own.
+    pub fn use_font(&mut self, asset: Option<&str>) {
+        if self.locked() {
+            return;
+        }
+        let asset = asset.and_then(|id| self.history.project().asset(id));
+        let edits = font_edits(
+            self.shown(),
+            &self.selected_words(),
+            asset,
+            &self.media.files,
+        );
+        match edits {
+            Ok(edits) if edits.is_empty() => {}
+            Ok(edits) => self.edit_shown("Change font", edits),
+            Err(problem) => self.media.complain(problem),
+        }
     }
 
     pub fn request_delete(&mut self) {
@@ -400,12 +449,10 @@ impl Studio {
             return;
         }
         let p = self.history.project();
-        if p.clips.iter().any(|c| {
-            c.content
-                .asset()
-                .is_some_and(|a| self.media.browser.selected.contains(a))
-                && p.is_locked(&c.track)
-        }) {
+        if ids
+            .iter()
+            .any(|id| p.uses(id).any(|c| p.is_locked(&c.track)))
+        {
             self.media
                 .complain("Unlock the tracks that use this media first.".into());
             return;
@@ -496,15 +543,22 @@ impl Studio {
             let len = a.media.frames().map_or(STILL * project.fps, |n| {
                 (n as f64 * project.fps as f64 / fps as f64).round() as u32
             });
-            (len, Some(a.content(project.size.pixels())))
+            (len, a.content(project.size.pixels()))
         } else if let Some(v) = self.media.browser.variant(asset) {
             (v.duration(project.fps), None)
         } else {
             return;
         };
-        self.media.landing = self
-            .timeline
-            .land(at, length, free, content.as_ref(), project);
+        // Fonts and documents become no clip, so no place for one is shown.
+        let playable = self
+            .browsing_asset(asset)
+            .is_none_or(|a| a.media.is_playable());
+        self.media.landing = playable
+            .then(|| {
+                self.timeline
+                    .land(at, length, free, content.as_ref(), project)
+            })
+            .flatten();
         self.media.held = Some(Held {
             asset: asset.into(),
             at,
@@ -527,7 +581,7 @@ impl Studio {
             );
             return true;
         }
-        let over = self.is_over_stage(held.at);
+        let over = self.is_over_stage(held.at) || self.files_landing(held.at, true).is_some();
         if over {
             self.use_media(self.dragged_ids(&held.asset), self.onto_stage());
         }
@@ -650,6 +704,54 @@ fn changed_nothing(project: &Project, edits: &[Edit]) -> bool {
     !made || draft == *project
 }
 
+/// Writes clips of `project` in an imported font, or in the app's own.
+fn font_edits(
+    project: &std::sync::Arc<Project>,
+    words: &[&Clip],
+    asset: Option<&Asset>,
+    files: &emotion_project::Files,
+) -> Result<Vec<Edit>, String> {
+    if words.is_empty() {
+        return Err("Select the text to write in this font first.".into());
+    }
+    let hash = asset.and_then(Asset::font);
+    if let Some((asset, hash)) = asset.zip(hash) {
+        let path = files.font(hash).map_err(|e| e.to_string())?;
+        let font = emotion_render::ProjectFont::read(&path, hash)?;
+        let text: String = words.iter().filter_map(|c| c.content.text()).collect();
+        let missing = font.missing(&text);
+        if !missing.is_empty() {
+            let missing: String = missing.into_iter().collect();
+            return Err(format!(
+                "{} has no letters for “{missing}”, so the text keeps its font.",
+                asset.name
+            ));
+        }
+    }
+    let edits: Vec<Edit> = words
+        .iter()
+        .filter(|c| c.content.font() != hash)
+        .map(|clip| {
+            let mut content = clip.content.clone();
+            content.set_font(hash);
+            Edit::SetContent {
+                clip: clip.id.clone(),
+                content,
+            }
+        })
+        .collect();
+    // Two files that call themselves the same cannot both be used in a video.
+    emotion_render::check_fonts(&with(project, edits.clone()), files).map_err(|e| {
+        let words = e.to_string();
+        words.trim().lines().last().unwrap_or_default().to_owned()
+    })?;
+    Ok(edits)
+}
+
+fn is_font(asset: &Asset) -> bool {
+    asset.media == Media::Font
+}
+
 /// The track something lands on. `None` is a new one, or wherever there is room.
 fn on(landing: &Landing) -> Option<&str> {
     match &landing.spot {
@@ -671,7 +773,7 @@ pub(crate) fn adding(
     at: u32,
 ) -> Option<(String, Vec<Edit>)> {
     let asset = project.asset(asset)?;
-    let content: Content = asset.content(project.size.pixels());
+    let content: Content = asset.content(project.size.pixels())?;
     let duration = length(asset, project);
     let spot = match track {
         Some(track) => Spot::On(track.into()),
@@ -891,5 +993,47 @@ mod tests {
         // Over each other, not in each other's way.
         assert_ne!(project.clips[0].track, project.clips[1].track);
         assert!(adding(&project, "gone", None, 0).is_none());
+    }
+
+    #[test]
+    fn text_takes_a_font_that_has_its_letters_and_a_name_of_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = emotion_library::Library::open(folder.path().join("library")).unwrap();
+        let id = library.create(&Project::new("x")).unwrap();
+        let files = library.files(&id);
+        let inter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../render/assets/Inter-Medium.ttf");
+        let font = crate::importer::import(&library, &id, 30, &inter, None).unwrap();
+        // The same names inside, but another file.
+        let clash = folder.path().join("Other.ttf");
+        let mut bytes = std::fs::read(&inter).unwrap();
+        bytes.extend([0; 4]);
+        std::fs::write(&clash, bytes).unwrap();
+        let clash = crate::importer::import(&library, &id, 30, &clash, None).unwrap();
+
+        let mut project = Project::demo();
+        project.assets = vec![font.clone(), clash.clone()];
+        let project = std::sync::Arc::new(project);
+        let title = project.clip("title").unwrap();
+        let edits = font_edits(&project, &[title], Some(&font), &files).unwrap();
+        let after = with(&project, edits);
+        let written = after.clip("title").unwrap();
+        assert_eq!(written.content.font(), font.font());
+        // Nothing to do, and back to the app's own.
+        assert_eq!(
+            font_edits(&after, &[written], Some(&font), &files),
+            Ok(vec![])
+        );
+        assert_eq!(
+            font_edits(&after, &[written], None, &files).unwrap().len(),
+            1
+        );
+
+        assert!(font_edits(&project, &[], Some(&font), &files).is_err());
+        assert!(font_edits(&project, &[title], Some(&clash), &files).is_err());
+        let mut chinese = title.clone();
+        chinese.content.set_text("Xin chào 漢");
+        let error = font_edits(&project, &[&chinese], Some(&font), &files).unwrap_err();
+        assert!(error.contains("“漢”"), "{error}");
     }
 }

@@ -12,6 +12,7 @@ mod pictures;
 mod poster;
 mod preview;
 mod probe;
+mod rewrap;
 mod scene;
 mod sound;
 mod sources;
@@ -24,6 +25,7 @@ pub use pictures::{Picture, clip_pictures, look, timeline_pictures};
 pub use poster::{boxes, close_up, cover, poster, still};
 pub use preview::{ClipBox, FrameRender, Frames, PreviewEngine, PreviewFrame, PreviewStats, Shown};
 pub use probe::{Probe, is_picture, probe};
+pub use rewrap::{needs_rewrap, rewrap};
 
 pub type Error = fframes::FFramesRendererError;
 

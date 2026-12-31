@@ -158,7 +158,10 @@ fn add(doc: &mut Value, project: &Project, entry: &Value) -> Result<(), String> 
                 if !item["content"].is_null() {
                     return Err("Give asset or content once.".into());
                 }
-                item["content"] = json!(asset.content(size.pixels()));
+                let content = asset.content(size.pixels());
+                item["content"] = json!(
+                    content.ok_or("This asset is a font or a document, which no clip can show.")?
+                );
             }
             if let Some((name, body)) = item["content"].as_object().and_then(|o| o.iter().next()) {
                 label = body["text"].as_str().unwrap_or(name).into();

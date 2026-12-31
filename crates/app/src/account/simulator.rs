@@ -1282,7 +1282,7 @@ mod tests {
             label: "Shot".into(),
             start: 0,
             duration: 150,
-            content: source.content(doc.size.pixels()),
+            content: source.content(doc.size.pixels()).unwrap(),
             motion: [[0.; 2]; 2],
             fade: [0; 2],
         });

@@ -17,10 +17,19 @@ pub enum Filter {
     Video,
     Image,
     Sound,
+    Font,
+    Document,
 }
 
 impl Filter {
-    pub const ALL: [Self; 4] = [Self::All, Self::Video, Self::Image, Self::Sound];
+    pub const ALL: [Self; 6] = [
+        Self::All,
+        Self::Video,
+        Self::Image,
+        Self::Sound,
+        Self::Font,
+        Self::Document,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -28,6 +37,8 @@ impl Filter {
             Self::Video => "Video",
             Self::Image => "Image",
             Self::Sound => "Audio",
+            Self::Font => "Font",
+            Self::Document => "Document",
         }
     }
 
@@ -37,6 +48,8 @@ impl Filter {
             Self::Video => matches!(media, Kind::Video { .. }),
             Self::Image => matches!(media, Kind::Image { .. }),
             Self::Sound => matches!(media, Kind::Audio { .. }),
+            Self::Font => media == Kind::Font,
+            Self::Document => media == Kind::Document,
         }
     }
 }

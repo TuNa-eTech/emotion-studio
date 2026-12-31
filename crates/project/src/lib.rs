@@ -29,8 +29,9 @@ pub use scene::{OURS, Prop, Props, Scenes, crate_files, is_scene_name};
 
 /// The document version this code writes. Raise it when older code would misread the file.
 /// 2 added assets, 3 added logical media folders, 4 added project-local text fonts, 5 adds the
-/// cover and the post, 6 adds scenes written in Rust, 7 preserves their timing through cuts.
-pub const VERSION: u32 = 7;
+/// cover and the post, 6 adds scenes written in Rust, 7 preserves their timing through cuts, 8 adds
+/// fonts and documents to the assets.
+pub const VERSION: u32 = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -255,12 +256,7 @@ impl Project {
             if !assets.insert(asset.id.as_str()) {
                 return Err(DocumentError::DuplicateId(asset.id.clone()));
             }
-            // The id names files in the cache.
-            for name in [&asset.file, &asset.id] {
-                if !asset::is_plain(name) {
-                    return Err(DocumentError::BadFile(name.clone()));
-                }
-            }
+            asset.check()?;
         }
         if let Some(name) = self.scenes.keys().find(|name| !is_scene_name(name)) {
             return Err(DocumentError::SceneName(name.clone()));

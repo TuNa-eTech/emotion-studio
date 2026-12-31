@@ -11,7 +11,7 @@ use fframes::media::PreloadedAudioData;
 
 use crate::{
     Export, FrameRender, PreviewEngine, Probe, Progress, Quality, RATE, Shown, Speaker, export,
-    make_light, peaks, probe,
+    make_light, needs_rewrap, peaks, probe, rewrap,
 };
 
 /// Length of the test files in frames.
@@ -73,7 +73,10 @@ impl Folder {
         };
         let mut bar = clip("bar", bar, 0, LENGTH);
         bar.motion = [[0.0; 2], [10.0 * (LENGTH - 1) as f32, 0.0]];
-        project.clips = vec![bar, clip("tone", tone.content([1920, 1080]), 0, LENGTH)];
+        project.clips = vec![
+            bar,
+            clip("tone", tone.content([1920, 1080]).unwrap(), 0, LENGTH),
+        ];
         project.duration = LENGTH;
         let file = self.files().assets.join("video.mp4");
         write(&project, &self.files(), &file);
@@ -135,7 +138,7 @@ fn project(assets: Vec<Asset>) -> Project {
 /// A project that shows and plays frames 30..90 of the video at 15..75.
 fn with_video(folder: &Folder) -> Project {
     let video = folder.video();
-    let mut content = video.content([1920, 1080]);
+    let mut content = video.content([1920, 1080]).unwrap();
     content.set_from(30);
     let mut project = project(vec![video]);
     project.clips = vec![clip("v", content, 15, 60)];
@@ -234,7 +237,7 @@ fn the_light_copy_and_the_export_show_the_same_frames_as_the_file() {
     let file = files.assets.join("again.mp4");
     write(&project, &files, &file);
     let mut again = self::project(vec![asset("again", "again.mp4", project.assets[0].media)]);
-    let content = again.assets[0].content([1920, 1080]);
+    let content = again.assets[0].content([1920, 1080]).unwrap();
     again.clips = vec![clip("v", content, 0, 75)];
     again.duration = 75;
     same(look(&again, true));
@@ -252,7 +255,7 @@ fn volume_mute_and_fades_are_in_the_export() {
     let files = folder.files();
     let tone = folder.tone();
     let mut project = project(vec![tone.clone()]);
-    let content = tone.content([1920, 1080]);
+    let content = tone.content([1920, 1080]).unwrap();
     project.clips = vec![clip("tone", content.clone(), 0, 60)];
     project.duration = 60;
     let file = folder.0.join("out.mp4");
@@ -404,7 +407,7 @@ fn engine(project: &Project, folder: &Folder) -> (PreviewEngine, Arc<Fake>, mpsc
 fn with_tone(folder: &Folder) -> Project {
     let tone = folder.tone();
     let mut project = project(vec![tone.clone()]);
-    project.clips = vec![clip("tone", tone.content([1920, 1080]), 0, 60)];
+    project.clips = vec![clip("tone", tone.content([1920, 1080]).unwrap(), 0, 60)];
     project.duration = 60;
     project
 }
@@ -508,7 +511,12 @@ fn export_range_preserves_original_video_offset_and_audio_onset() {
         "{start} {end}"
     );
     let mut result = self::project(vec![asset("cut", "cut.mp4", project.assets[0].media)]);
-    result.clips = vec![clip("cut", result.assets[0].content([1920, 1080]), 0, 29)];
+    result.clips = vec![clip(
+        "cut",
+        result.assets[0].content([1920, 1080]).unwrap(),
+        0,
+        29,
+    )];
     result.duration = 29;
     FrameRender::new()
         .unwrap()
@@ -557,4 +565,5 @@ fn only_sources_visible_or_audible_in_the_selection_are_required() {
     attempt(&doc, 15..30).unwrap();
 }
 
+mod formats;
 mod golden;

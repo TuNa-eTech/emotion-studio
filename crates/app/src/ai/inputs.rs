@@ -39,7 +39,12 @@ pub fn available(p: &Project, attachments: &[Attachment]) -> Vec<Input> {
         .filter_map(|a| {
             let (source, role, sound, preview, video) = match a {
                 Attachment::Asset { id, .. } => {
-                    let video = !matches!(p.asset(id).map(|v| v.media), Some(Media::Image { .. }));
+                    let media = p.asset(id).map(|v| v.media);
+                    // Fonts and documents are for the agent, not for a generator.
+                    if media.is_some_and(|m| !m.is_playable()) {
+                        return None;
+                    }
+                    let video = !matches!(media, Some(Media::Image { .. }));
                     (Source::Media(id.clone()), None, false, false, video)
                 }
                 Attachment::Timeline(t) => {
@@ -106,7 +111,7 @@ impl Input {
         let (mut scene, range) = match &self.source {
             Source::Media(id) => {
                 let asset = p.asset(id).ok_or(CHANGED)?;
-                if matches!(asset.media, Media::Audio { .. })
+                if asset.media.size().is_none()
                     || self.role == Role::VideoReference
                         && !matches!(asset.media, Media::Video { .. })
                 {
@@ -123,7 +128,7 @@ impl Input {
                     label: "".into(),
                     start: 0,
                     duration: scene.duration,
-                    content: asset.content(scene.size.pixels()),
+                    content: asset.content(scene.size.pixels()).ok_or(INVALID)?,
                     motion: [[0.; 2]; 2],
                     fade: [0; 2],
                 });
@@ -374,7 +379,7 @@ pub(crate) mod tests {
             "-f","lavfi","-i","sine=frequency=440:duration=7","-c:v","h264_videotoolbox","-c:a","aac"]).arg(&video).status().unwrap();
         assert!(result.success());
         let a = importer::import(&lib, &id, doc.fps, &video, None).unwrap();
-        let mut content = a.content(doc.size.pixels());
+        let mut content = a.content(doc.size.pixels()).unwrap();
         content.set_from(15);
         let clip = |id: &str, track: &str, content| Clip {
             id: id.into(),

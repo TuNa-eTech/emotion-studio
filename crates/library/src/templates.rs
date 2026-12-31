@@ -510,7 +510,7 @@ mod tests {
             width,
             height,
         };
-        let shown = |id: &str| project.asset(id).unwrap().content([1920, 1080]);
+        let shown = |id: &str| project.asset(id).unwrap().content([1920, 1080]).unwrap();
         let words = Content::Text {
             x: 960.0,
             y: 200.0,

@@ -452,6 +452,35 @@ fn ask_row(edit: &rune::TextEdit, k: &Kit) -> El {
         }))
 }
 
+/// The fonts the selected text can be written in, once the project has some.
+fn fonts(s: &Studio, menu: rune::PopupMenu) -> rune::PopupMenu {
+    let project = s.history.project();
+    let now = s.selected_content().and_then(|(_, content)| {
+        content.text()?;
+        Some(content.font())
+    });
+    let imported: Vec<_> = project
+        .assets
+        .iter()
+        .filter(|a| a.font().is_some())
+        .collect();
+    let Some(now) = now.filter(|now| now.is_some() || !imported.is_empty()) else {
+        return menu;
+    };
+    let free = !s.chat.is_working();
+    let item = |id: &str, name: String, checked| {
+        rune::PopupItem::new(format!("font:{id}"), name)
+            .checked(checked)
+            .enabled(free)
+    };
+    menu.separator()
+        .item(item("", "Font: Inter".into(), now.is_none()))
+        .items(imported.into_iter().map(|a| {
+            let name = a.name.rsplit_once('.').map_or(&*a.name, |(name, _)| name);
+            item(&a.id, format!("Font: {name}"), a.font() == now)
+        }))
+}
+
 fn line() -> El {
     row().w_full().h(BAR_ROW).px(8.0).gap(4.0).center_y()
 }
@@ -557,7 +586,10 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
                         .item(rune::PopupItem::new("duplicate", "Duplicate   ⌘D").enabled(free))
                         .item(rune::PopupItem::new("delete", "Delete").enabled(free));
                 }
+                menu = fonts(s, menu);
                 tx.popup_menu(menu, "layer-options", |s: &mut Studio, p, _| match p {
+                    Some("font:") => s.use_font(None),
+                    Some(key) if key.starts_with("font:") => s.use_font(key.get(5..)),
                     Some("bigger") => s.grow_font(4.),
                     Some("smaller") => s.grow_font(-4.),
                     Some("duplicate") => s.duplicate_layers(),

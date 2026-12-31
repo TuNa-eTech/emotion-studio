@@ -67,8 +67,61 @@ pub(crate) fn read_picture(path: &Path) -> Result<DynamicImage, Error> {
     Ok(picture)
 }
 
-/// Closes the file however the function ends.
-struct Opened(*mut ff::AVFormatContext);
+/// A media file being read. Closes it however the function ends.
+pub(crate) struct Opened(*mut ff::AVFormatContext);
+
+#[expect(unsafe_code, reason = "FFmpeg")]
+impl Opened {
+    pub fn open(path: &Path) -> Result<Self, Error> {
+        let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| unreadable())?;
+        let mut context = ptr::null_mut();
+        // SAFETY: the name ends with a zero, and the context is only used if opening succeeded.
+        unsafe {
+            if ff::avformat_open_input(
+                &raw mut context,
+                name.as_ptr(),
+                ptr::null(),
+                ptr::null_mut(),
+            ) < 0
+            {
+                return Err(unreadable());
+            }
+            let opened = Self(context);
+            if ff::avformat_find_stream_info(context, ptr::null_mut()) < 0 {
+                return Err(unreadable());
+            }
+            Ok(opened)
+        }
+    }
+
+    pub fn context(&self) -> *mut ff::AVFormatContext {
+        self.0
+    }
+
+    fn best(&self, kind: ff::AVMediaType) -> Option<*mut ff::AVStream> {
+        // SAFETY: the index is one of the streams of the context, which is open.
+        unsafe {
+            let index = ff::av_find_best_stream(self.0, kind, -1, -1, ptr::null_mut(), 0);
+            let index = usize::try_from(index).ok()?;
+            Some(*(*self.0).streams.add(index))
+        }
+    }
+
+    pub fn sound(&self) -> Option<*mut ff::AVStream> {
+        self.best(ff::AVMediaType::AVMEDIA_TYPE_AUDIO)
+    }
+
+    /// The cover of a song is a video stream too, but not this one.
+    pub fn picture(&self) -> Option<*mut ff::AVStream> {
+        // SAFETY: the stream belongs to the context, which is open.
+        self.best(ff::AVMediaType::AVMEDIA_TYPE_VIDEO)
+            .filter(|s| unsafe { (**s).disposition } & ff::AV_DISPOSITION_ATTACHED_PIC == 0)
+    }
+}
+
+fn unreadable() -> Error {
+    Error::Custom("this file has no video or audio that can be read".into())
+}
 
 impl Drop for Opened {
     #[expect(unsafe_code, reason = "FFmpeg")]
@@ -83,31 +136,11 @@ impl Drop for Opened {
     reason = "fframes does not say how long a file is, how it is turned or whether it has sound"
 )]
 fn probe_streams(path: &Path) -> Result<Probe, Error> {
-    let unreadable = || Error::Custom("this file has no video or audio that can be read".into());
-    let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| unreadable())?;
+    let opened = Opened::open(path)?;
+    let context = opened.context();
     // SAFETY: every pointer is checked or comes from a call that succeeded, and they are all
     // owned by the context, which `Opened` keeps until the end.
     unsafe {
-        let mut context = ptr::null_mut();
-        if ff::avformat_open_input(
-            &raw mut context,
-            name.as_ptr(),
-            ptr::null(),
-            ptr::null_mut(),
-        ) < 0
-        {
-            return Err(unreadable());
-        }
-        let opened = Opened(context);
-        let context = opened.0;
-        if ff::avformat_find_stream_info(context, ptr::null_mut()) < 0 {
-            return Err(unreadable());
-        }
-        let best = |kind| {
-            let index = ff::av_find_best_stream(context, kind, -1, -1, ptr::null_mut(), 0);
-            let index = usize::try_from(index).ok()?;
-            Some(*(*context).streams.add(index))
-        };
         let seconds = |stream: *mut ff::AVStream| {
             let base = (*stream).time_base;
             let own = (*stream).duration as f64 * f64::from(base.num) / f64::from(base.den.max(1));
@@ -116,11 +149,8 @@ fn probe_streams(path: &Path) -> Result<Probe, Error> {
             let found = [own, all].into_iter().find(|s| s.is_finite() && *s > 0.0);
             found.ok_or_else(|| Error::Custom("the file does not say how long it is".into()))
         };
-        let sound = best(ff::AVMediaType::AVMEDIA_TYPE_AUDIO);
-        // The cover of a song is a video stream too.
-        let video = best(ff::AVMediaType::AVMEDIA_TYPE_VIDEO)
-            .filter(|s| (**s).disposition & ff::AV_DISPOSITION_ATTACHED_PIC == 0);
-        let Some(video) = video else {
+        let sound = opened.sound();
+        let Some(video) = opened.picture() else {
             let sound = sound.ok_or_else(unreadable)?;
             return Ok(Probe::Audio {
                 seconds: seconds(sound)?,

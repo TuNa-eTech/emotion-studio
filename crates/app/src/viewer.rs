@@ -2,7 +2,7 @@
 use crate::browser::MediaSource;
 use crate::speaker;
 use crate::studio::{Studio, to_surface};
-use emotion_project::{Clip, Files, Media, Project, Size};
+use emotion_project::{Asset, Clip, Content, Files, Media, Project, Size};
 use emotion_render::{FrameRender, PreviewEngine};
 use indexmap::IndexMap;
 use rune::{Key, KeyEvent, NativeSurface, Tx, Waker, image::Pixels};
@@ -33,6 +33,19 @@ pub(crate) fn catalog_files(root: &std::path::Path) -> std::io::Result<Files> {
     let assets = cache.join("assets");
     std::fs::create_dir_all(&assets)?;
     Ok(Files { assets, cache })
+}
+
+/// Words that show what a font looks like, on a landscape frame.
+fn sample(font: &str) -> Vec<Content> {
+    let line = |y, size, text: &str| Content::Text {
+        x: 960.0,
+        y,
+        size,
+        fill: "#ffffff".into(),
+        text: text.into(),
+        font: Some(font.into()),
+    };
+    vec![line(620.0, 480.0, "Aa"), line(860.0, 110.0, "0123456789")]
 }
 
 impl Studio {
@@ -73,16 +86,22 @@ impl Studio {
             ..Project::new(&a.name)
         };
         doc.assets.push(a.clone());
-        doc.clips.push(Clip {
-            id: "source".into(),
-            track: doc.tracks[0].id.clone(),
-            label: a.name.clone(),
-            start: 0,
-            duration,
-            content: a.content(size.pixels()),
-            motion: [[0.; 2]; 2],
-            fade: [0; 2],
-        });
+        let contents = match a.font() {
+            Some(font) => sample(font),
+            None => vec![a.content(size.pixels())?],
+        };
+        for (i, content) in contents.into_iter().enumerate() {
+            doc.clips.push(Clip {
+                id: format!("source-{i}"),
+                track: doc.tracks[0].id.clone(),
+                label: a.name.clone(),
+                start: 0,
+                duration,
+                content,
+                motion: [[0.; 2]; 2],
+                fade: [0; 2],
+            });
+        }
         Some(Scene {
             project: doc.into(),
             files,
@@ -90,6 +109,11 @@ impl Studio {
     }
     pub fn open_viewer(&mut self, id: &str) {
         let Some(scene) = self.scene(id, self.media.browser.source) else {
+            let asset = self.browsing_asset(id);
+            if asset.is_some_and(|a| a.media == Media::Document) {
+                self.media
+                    .complain("Documents open in their own app. Use Show in Finder.".into());
+            }
             return;
         };
         let doc = scene.project;
@@ -99,7 +123,7 @@ impl Studio {
             return;
         }
         let audio = asset.is_some_and(|a| matches!(a.media, Media::Audio { .. }));
-        let still = asset.is_some_and(|a| matches!(a.media, Media::Image { .. }));
+        let still = asset.is_some_and(|a| matches!(a.media, Media::Image { .. } | Media::Font));
         if self.engine.is_playing() {
             self.pause();
         }
@@ -168,8 +192,11 @@ impl Studio {
         if let Some(i) = ids.iter().position(|id| *id == v.id) {
             for d in 1..=ids.len() {
                 let j = (i as isize + d as isize * step).rem_euclid(ids.len() as isize) as usize;
-                if self.media.browser.source != MediaSource::Project
-                    || !self.media.is_missing(&ids[j])
+                let document = |a: &Asset| a.media == Media::Document;
+                let hidden = self.browsing_asset(&ids[j]).is_some_and(document);
+                if !hidden
+                    && (self.media.browser.source != MediaSource::Project
+                        || !self.media.is_missing(&ids[j]))
                 {
                     self.open_viewer(&ids[j]);
                     break;

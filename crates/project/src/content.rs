@@ -126,6 +126,20 @@ impl Content {
         }
     }
 
+    /// SHA-256 of the project font it is written in. `None` for the app's own.
+    pub fn font(&self) -> Option<&str> {
+        match self {
+            Self::Text { font, .. } => font.as_deref(),
+            _ => None,
+        }
+    }
+
+    pub fn set_font(&mut self, to: Option<&str>) {
+        if let Self::Text { font, .. } = self {
+            *font = to.map(Into::into);
+        }
+    }
+
     /// The id of the file it shows or plays.
     pub fn asset(&self) -> Option<&str> {
         match self {

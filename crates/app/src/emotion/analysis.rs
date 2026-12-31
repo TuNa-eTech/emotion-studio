@@ -160,7 +160,12 @@ pub(crate) fn measure(
     };
     let path = local(files.asset(asset)).ok_or("Source file is missing or outside the project.")?;
     let fps = f64::from(p.fps);
-    let length = f64::from(asset.media.frames().ok_or("This file is a picture.")?) / fps;
+    let length = f64::from(
+        asset
+            .media
+            .frames()
+            .ok_or("A picture, font or document has no length.")?,
+    ) / fps;
     let trim = clip.map_or(0., |c| f64::from(c.content.from()) / fps);
     let start = q.from.unwrap_or(0.).max(trim);
     let end =

@@ -102,7 +102,7 @@ mod tests {
             [(id.clone(), "Local".to_string())]
         );
 
-        let content = doc.assets[0].content(doc.size.pixels());
+        let content = doc.assets[0].content(doc.size.pixels()).unwrap();
         doc.cover = Some(Cover {
             layers: vec![Layer {
                 id: "logo".into(),

@@ -123,8 +123,13 @@ pub fn make(case: &Case, lib: &Library) -> String {
                     media: Media::Audio { frames },
                 };
                 p.tracks.push(track(name));
-                p.clips
-                    .push(clip(name, name, 0, frames, a.content([1920, 1080])));
+                p.clips.push(clip(
+                    name,
+                    name,
+                    0,
+                    frames,
+                    a.content([1920, 1080]).unwrap(),
+                ));
                 p.assets.push(a);
             }
         }
@@ -189,8 +194,13 @@ pub fn make(case: &Case, lib: &Library) -> String {
             ]);
             if mode == "missing" {
                 fs::remove_file(path).unwrap();
-                p.clips
-                    .push(clip("lost", "Overlay", 0, 60, a.content([1920, 1080])))
+                p.clips.push(clip(
+                    "lost",
+                    "Overlay",
+                    0,
+                    60,
+                    a.content([1920, 1080]).unwrap(),
+                ))
             }
             p.assets.push(a);
         }
@@ -378,7 +388,7 @@ pub fn solve(c: &Case, p: &mut Project) {
             "Overlay",
             90,
             60,
-            p.assets[0].content([1920, 1080]),
+            p.assets[0].content([1920, 1080]).unwrap(),
         )),
         "mix" => {
             let v = &mut p.clips[1];
