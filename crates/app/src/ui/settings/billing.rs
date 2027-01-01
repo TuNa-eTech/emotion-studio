@@ -216,7 +216,10 @@ pub(super) fn content(s: &Studio, k: &Kit) -> Vec<El> {
 fn purchase_note(o: &Offers, k: &Kit) -> El {
     if o.enabled {
         label(
-            "Review the total and any tax in your browser before paying with Polar.",
+            format!(
+                "Review the total and any tax in your browser before paying with {}.",
+                o.seller()
+            ),
             k,
         )
     } else {
