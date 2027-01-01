@@ -27,7 +27,7 @@ studio ai voices CONNECTION   lists voices and aliases
 studio ai usage        shows project request limits and reservations
 studio ai status PLAN  checks a proposal. Use studio ai results PLAN for outputs.
 studio fonts           lists the fonts of this project, what is written in them and which letters they lack
-studio fonts search WORDS   finds fonts of Google, this Mac and the Brand Kit, such as studio fonts search handwriting vietnamese
+studio fonts search WORDS   finds fonts of Google, this computer and the Brand Kit, such as studio fonts search handwriting vietnamese
 studio fonts add FAMILY:400,700i   downloads free fonts into the project during a chat turn
 studio fonts release CLIP_ID   lets text leave its Brand Kit font for this turn. Only when the person asked for another font there.
 studio template facts  lists the parts of this video. Use studio template save, list, show, fill and measure as studio skill video-template says.

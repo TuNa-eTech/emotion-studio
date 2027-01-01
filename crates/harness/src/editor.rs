@@ -50,7 +50,7 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
         run:template});
     tools.push(Tool{name:"fonts",label:"Fonts",kind:StepKind::Edit,
         definition:json!({"type":"function","function":{"name":"fonts",
-        "description":"list shows the fonts of the project, their use and letters they lack. search takes query: part of a name, serif, sans, display, handwriting, monospace, bold, italic, a script such as vietnamese, or mac: for fonts of this Mac. add brings families such as \"Playfair Display:400,700i\" into the project. release takes ids of clips or cover layers that may leave their Brand Kit font.",
+        "description":"list shows the fonts of the project, their use and letters they lack. search takes query: part of a name, serif, sans, display, handwriting, monospace, bold, italic, a script such as vietnamese, or mac: for fonts of this computer. add brings families such as \"Playfair Display:400,700i\" into the project. release takes ids of clips or cover layers that may leave their Brand Kit font.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
           "action":{"enum":["list","search","add","release"]},"query":{"type":"string"},"families":{"type":"array","items":{"type":"string"}},"ids":{"type":"array","items":{"type":"string"}}}}}}),
         run:fonts});

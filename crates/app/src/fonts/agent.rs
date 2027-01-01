@@ -253,14 +253,14 @@ fn search(words: &str, folder: &Path) -> String {
         }
         let shown = if words.is_empty() { usize::MAX } else { SHOWN };
         if !families.is_empty() {
-            lines.push("On this Mac:".into());
+            lines.push("On this computer:".into());
         }
         let families = families.iter().take(shown);
         lines.extend(families.map(|(name, styles)| format!("- {name} · {}", numbers(styles))));
     }
     lines.push(
         "Words for a search: part of a name, serif, sans, display, handwriting, monospace, bold, \
-         italic, a script such as vietnamese, mac: for the fonts of this Mac, or brand: for those \
+         italic, a script such as vietnamese, mac: for the fonts of this computer, or brand: for those \
          of the Brand Kit."
             .into(),
     );

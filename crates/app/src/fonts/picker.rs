@@ -51,7 +51,7 @@ impl Place {
         match self {
             Self::Project => "In project",
             Self::Google => "Google Fonts",
-            Self::Mac => "On this Mac",
+            Self::Mac => "This computer",
         }
     }
 }

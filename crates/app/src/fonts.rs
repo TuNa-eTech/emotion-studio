@@ -359,9 +359,9 @@ impl Wanted {
         }
         let place = match self.source {
             Some(Source::Google) => "in Google Fonts",
-            Some(Source::Mac) => "on this Mac",
+            Some(Source::Mac) => "on this computer",
             Some(Source::Brand) => "in the Brand Kit of this project",
-            None => "in Google Fonts or on this Mac",
+            None => "in Google Fonts or on this computer",
         };
         let (like, unknown) = catalog::search(&self.family);
         let like: Vec<_> = like.iter().take(3).map(|family| family.name).collect();

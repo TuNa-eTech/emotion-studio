@@ -68,7 +68,7 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         )
         .child(field);
     let list = match (count, picker.is_loading()) {
-        (0, true) => message("Reading the fonts of this Mac…", k),
+        (0, true) => message("Reading the fonts of this computer…", k),
         (0, false) => message(nothing(picker), k),
         _ => {
             let (k, marked) = (k.clone(), picker.marked());
@@ -133,7 +133,7 @@ fn nothing(picker: &Picker) -> &'static str {
     match picker.place {
         Place::Project => "No such font in this project. Look in Google Fonts.",
         Place::Google => "No font matches. Try another name, style or language.",
-        Place::Mac => "No font on this Mac has that name.",
+        Place::Mac => "No font on this computer has that name.",
     }
 }
 
