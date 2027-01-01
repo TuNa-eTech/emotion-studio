@@ -1,9 +1,63 @@
 //! The one project write allowed on behalf of an active generation. The caller
 //! verifies the account, folder and turn, flushes Saver and replaces the watcher.
+use crate::studio::Studio;
+use crate::watch::Watcher;
 use emotion_ai_core::Answer;
 use emotion_library::Library;
 use emotion_project::{Asset, Author, Edit, History, Project};
 use std::sync::Arc;
+
+impl Studio {
+    /// Puts files that are in the folder already into the document, in the middle of a turn.
+    pub(crate) fn deliver_in_turn(&mut self, label: &str, assets: &[Asset]) -> Answer<()> {
+        self.register_in_turn(label, assets)?;
+        let working = self.chat.working.as_ref().ok_or("No active turn")?;
+        self.review_against(self.known(&working.before));
+        self.show_document();
+        Ok(())
+    }
+
+    /// Reviews what the agent writes against this document from here on.
+    pub(crate) fn review_against(&mut self, known: Arc<Project>) {
+        let folder = self.projects.library().folder(&self.projects.open);
+        let waker = self.chat.waker();
+        if let Some(working) = &mut self.chat.working
+            && !working.watcher.finished()
+        {
+            let folder = folder.canonicalize().unwrap_or(folder);
+            working.watcher = Watcher::spawn(folder, known, waker);
+        }
+    }
+
+    /// The same without reading the document of the agent anew, for who changes it further.
+    pub(crate) fn register_in_turn(&mut self, label: &str, assets: &[Asset]) -> Answer<()> {
+        self.finish_writing();
+        self.save();
+        self.projects.saver.flush();
+        let working = self.chat.working.as_ref().ok_or("No active turn")?;
+        let old = working.before.clone();
+        let mut allowed = self.known(&old);
+        let library = self.projects.library().clone();
+        let open = self.projects.open.clone();
+        let working = self.chat.working.as_mut().ok_or("No active turn")?;
+        register_as(
+            label,
+            &library,
+            &open,
+            &mut self.history,
+            &mut working.before,
+            &mut allowed,
+            assets,
+        )?;
+        self.rebase_template(&old, allowed);
+        let fps = self.history.project().fps;
+        let files = self.projects.files();
+        for asset in assets {
+            self.media.importer.prepare(asset, &files, fps);
+        }
+        Ok(())
+    }
+}
 
 pub(crate) fn register(
     library: &Library,

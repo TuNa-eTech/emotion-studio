@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::fmt;
 
-use crate::{Clip, Content, DocumentError, Layer, Media, Project};
+use crate::{Clip, Content, DocumentError, Layer, Media, Project, TextStyle};
 
 /// Colours are text in the document, and the renderer draws what it cannot read as black.
 fn is_color(text: &str) -> bool {
@@ -19,8 +19,13 @@ pub enum ReviewError {
     Fixed(&'static str),
     #[error("asset {0:?} is not one of the project's media files, or was changed")]
     Asset(String),
-    #[error("clip {0:?} must preserve its font or use Brand Kit review")]
-    Font(String),
+    #[error(
+        "{place} must keep its Brand Kit font. Only if the person asked for another one: use fonts \
+         release on {id:?} first"
+    )]
+    BrandFont { place: String, id: String },
+    #[error("{0}: its Text.font is none of this project. Add the font and use the digest it gets")]
+    UnknownFont(String),
     #[error("track {0:?} is locked, so its clips cannot be changed")]
     Locked(String),
     #[error("clips {0:?} and {1:?} are on the same track at the same time")]
@@ -31,6 +36,8 @@ pub enum ReviewError {
     Number(String),
     #[error("clip {0:?} needs a size above 0")]
     Size(String),
+    #[error("clip {clip:?}: {problem}")]
+    Style { clip: String, problem: &'static str },
     #[error("clip {clip:?} needs {needs} frames of its file, which has {has}")]
     PastEnd { clip: String, needs: u64, has: u32 },
     #[error("clip {0:?} shows an asset of another kind")]
@@ -53,6 +60,14 @@ pub enum ReviewError {
 enum Place<'a> {
     Clip(&'a str),
     Layer(&'a str),
+}
+
+impl<'a> Place<'a> {
+    fn id(self) -> &'a str {
+        match self {
+            Self::Clip(id) | Self::Layer(id) => id,
+        }
+    }
 }
 
 impl fmt::Display for Place<'_> {
@@ -93,26 +108,22 @@ impl Project {
                 wrong.push(ReviewError::Asset(asset.id.clone()));
             }
         }
-        // Agents may split or duplicate text and use the fonts among the project's assets, but
-        // must not invent a local file reference or silently discard a reviewed brand font.
-        let imported = |font: &Option<String>| {
-            let font = font.as_deref();
-            font.is_none_or(|hash| before.font_asset(hash).is_some())
-        };
+        // Agents may write in the project's fonts, but must not invent a local file reference or
+        // silently discard a reviewed brand font.
         let fonts: HashMap<_, _> = before.fonts().collect();
         for (place, font) in self.fonts() {
-            let changed = match fonts.get(&place) {
-                Some(original) => *original != font && !(imported(original) && imported(font)),
-                None => !imported(font) && !fonts.values().any(|f| *f == font),
-            };
-            if changed {
-                wrong.push(match place {
-                    Place::Clip(id) => ReviewError::Font(id.into()),
-                    Place::Layer(id) => ReviewError::CoverLayer {
-                        layer: id.into(),
-                        problem: "must preserve its font",
-                    },
-                });
+            let original = fonts.get(&place).copied().flatten();
+            if original == font {
+                continue;
+            }
+            if original.is_some_and(|hash| before.is_brand_font(hash)) {
+                let (place, id) = (place.to_string(), place.id().into());
+                wrong.push(ReviewError::BrandFont { place, id });
+            } else if let Some(hash) = font
+                && before.is_brand_font(hash)
+                && !fonts.values().any(|f| *f == font)
+            {
+                wrong.push(ReviewError::UnknownFont(place.to_string()));
             }
         }
         // A track that the new document unlocks was meant to change.
@@ -139,6 +150,13 @@ impl Project {
         for (place, content) in self.contents() {
             if let Some(found) = content.color() {
                 color(place.to_string(), found);
+            }
+            if let Some(style) = content.style() {
+                let outline = style.outline.as_ref().map(|o| &o.color);
+                let shadow = style.shadow.as_ref().map(|s| &s.color);
+                for found in outline.into_iter().chain(shadow) {
+                    color(place.to_string(), found);
+                }
             }
         }
         wrong.extend(self.clips.iter().filter_map(|c| self.review_clip(c)));
@@ -167,12 +185,43 @@ impl Project {
             .chain(layers.map(|l| (Place::Layer(&l.id), &l.content)))
     }
 
-    fn fonts(&self) -> impl Iterator<Item = (Place<'_>, &Option<String>)> {
+    fn fonts(&self) -> impl Iterator<Item = (Place<'_>, Option<&str>)> {
         self.contents()
             .filter_map(|(place, content)| match content {
-                Content::Text { font, .. } => Some((place, font)),
+                Content::Text { font, .. } => Some((place, font.as_deref())),
                 _ => None,
             })
+    }
+
+    /// Whether a font of a text comes from a brand kit: those are no assets.
+    pub fn is_brand_font(&self, hash: &str) -> bool {
+        self.font_asset(hash).is_none()
+    }
+
+    /// The texts in a font of a brand kit, by the id of their clip or cover layer.
+    pub fn branded(&self) -> impl Iterator<Item = (&str, &str)> {
+        let fonts = self.fonts();
+        fonts.filter_map(|(place, font)| {
+            let hash = font.filter(|hash| self.is_brand_font(hash))?;
+            Some((place.id(), hash))
+        })
+    }
+
+    /// Takes texts out of the fonts of a brand kit. What is reviewed against this document may
+    /// write them in another.
+    pub fn release_fonts(&mut self, ids: &[impl AsRef<str>]) {
+        let assets = &self.assets;
+        let clips = self.clips.iter_mut().map(|c| (&c.id, &mut c.content));
+        let layers = self.cover.iter_mut().flat_map(|c| &mut c.layers);
+        for (id, content) in clips.chain(layers.map(|l| (&l.id, &mut l.content))) {
+            let brand = content.font().is_some_and(|hash| {
+                let asset = assets.iter().any(|asset| asset.font() == Some(hash));
+                !asset
+            });
+            if brand && ids.iter().any(|known| known.as_ref() == id) {
+                content.set_font(None);
+            }
+        }
     }
 
     /// The first frame after the last clip.
@@ -200,6 +249,12 @@ impl Project {
         }
         if sizes.iter().any(|size| *size <= 0.0) {
             return Some(ReviewError::Size(id()));
+        }
+        if let Some(problem) = clip.content.style().and_then(TextStyle::problem) {
+            return Some(ReviewError::Style {
+                clip: id(),
+                problem,
+            });
         }
         let asset = clip.content.asset().and_then(|id| self.asset(id))?;
         // An asset knows which content shows it.
@@ -237,7 +292,7 @@ impl Project {
         } else if asset.is_some_and(|a| !matches!(a.media, Media::Image { .. })) {
             "shows an asset that is not an image"
         } else {
-            return None;
+            layer.content.style().and_then(TextStyle::problem)?
         };
         Some(ReviewError::CoverLayer {
             layer: layer.id.clone(),
@@ -389,12 +444,23 @@ mod tests {
                 *current = font;
             }
         };
+        let place = || "clip \"title\"".to_owned();
         set(&mut next, Some("a".repeat(64)));
-        assert_eq!(next.review(&before), [ReviewError::Font("title".into())]);
+        assert_eq!(next.review(&before), [ReviewError::UnknownFont(place())]);
         set(&mut before, Some("a".repeat(64)));
         assert!(next.review(&before).is_empty());
         set(&mut next, None);
-        assert_eq!(next.review(&before), [ReviewError::Font("title".into())]);
+        let lost = ReviewError::BrandFont {
+            place: place(),
+            id: "title".into(),
+        };
+        assert_eq!(next.review(&before), [lost]);
+        // The person asked for it.
+        before.release_fonts(&["counter"]);
+        assert_eq!(next.review(&before).len(), 1);
+        before.release_fonts(&["title"]);
+        assert_eq!(next.review(&before), []);
+        assert_eq!(before.branded().count(), 0);
     }
 
     #[test]
@@ -533,8 +599,11 @@ mod tests {
         for (after, before) in [(&branded, &plain), (&plain, &branded)] {
             let wrong = after.review(before);
             assert_eq!(wrong.len(), 1, "{wrong:?}");
-            assert!(wrong[0].to_string().contains("\"headline\" must preserve"));
+            assert!(wrong[0].to_string().starts_with("cover layer \"headline\""));
         }
+        let mut released = branded.clone();
+        released.release_fonts(&["headline"]);
+        assert_eq!(plain.review(&released), []);
         // A new layer may use a font the project already has.
         let mut more = branded.clone();
         let mut copy = more.cover.as_ref().unwrap().layers[0].clone();

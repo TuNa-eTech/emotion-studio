@@ -1,6 +1,6 @@
 //! What a clip draws: where it is, how it moves and how it grows.
 
-use crate::{Content, Prop, Props, Size};
+use crate::{Content, Prop, Props, Size, TextStyle};
 
 /// What a scene calls the color the person can pick.
 const COLOR: &str = "color";
@@ -56,10 +56,20 @@ impl Content {
                 *height = tenths(*height * by[1]);
             }
             Self::Glow { radius, .. } => *radius = tenths(*radius * by[0]),
-            Self::Text { size, .. } | Self::FrameCounter { size, .. } => {
+            Self::Text { size, style, .. } => {
                 *size = tenths(*size * by[0]);
+                style.width = style.width.map(|width| tenths(width * by[0]));
             }
+            Self::FrameCounter { size, .. } => *size = tenths(*size * by[0]),
             Self::Audio { .. } => {}
+        }
+    }
+
+    /// Gives text a box from one side to the other. Longer lines are broken there.
+    pub fn set_box(&mut self, left: f32, right: f32) {
+        if let Self::Text { x, style, .. } = self {
+            *x = tenths((left + right) / 2.0);
+            style.width = Some(tenths((right - left).max(1.0)));
         }
     }
 
@@ -123,6 +133,30 @@ impl Content {
     pub fn set_text(&mut self, to: &str) {
         if let Self::Text { text, .. } = self {
             *text = to.into();
+        }
+    }
+
+    /// How its words are set.
+    pub fn style(&self) -> Option<&TextStyle> {
+        match self {
+            Self::Text { style, .. } => Some(style),
+            _ => None,
+        }
+    }
+
+    pub fn style_mut(&mut self) -> Option<&mut TextStyle> {
+        match self {
+            Self::Text { style, .. } => Some(style),
+            _ => None,
+        }
+    }
+
+    /// Before version 9 a line break was drawn as a space.
+    pub(crate) fn join_lines(&mut self) {
+        if let Self::Text { text, .. } = self
+            && text.contains(['\n', '\r'])
+        {
+            *text = text.replace(['\n', '\r'], " ");
         }
     }
 
@@ -191,6 +225,17 @@ impl Content {
     pub fn set_prop(&mut self, name: &str, value: Prop) {
         if let Self::Scene { props, .. } = self {
             props.insert(name.into(), value);
+        }
+    }
+
+    /// Writes what a scene writes in this font in the app's own instead.
+    pub(crate) fn forget_font(&mut self, asset: &str) {
+        if let Self::Scene { props, .. } = self {
+            for value in props.values_mut() {
+                if matches!(value, Prop::Text(text) if text == asset) {
+                    *value = Prop::Text(String::new());
+                }
+            }
         }
     }
 
@@ -269,6 +314,7 @@ mod tests {
     #[test]
     fn stretched_text_keeps_its_proportions() {
         let mut text = Content::Text {
+            style: Default::default(),
             font: None,
             x: 960.0,
             y: 520.0,

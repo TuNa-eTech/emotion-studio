@@ -18,6 +18,7 @@ mod publishing;
 mod review;
 mod scene;
 pub mod template;
+mod text;
 
 pub use arrange::{Gesture, Spot};
 pub use asset::{Asset, Files, Media};
@@ -26,12 +27,13 @@ pub use history::{Author, History};
 pub use publishing::{Cover, Layer, Limit, Post};
 pub use review::ReviewError;
 pub use scene::{OURS, Prop, Props, Scenes, crate_files, is_scene_name};
+pub use text::{Align, Outline, Shadow, TextStyle};
 
 /// The document version this code writes. Raise it when older code would misread the file.
 /// 2 added assets, 3 added logical media folders, 4 added project-local text fonts, 5 adds the
 /// cover and the post, 6 adds scenes written in Rust, 7 preserves their timing through cuts, 8 adds
-/// fonts and documents to the assets.
-pub const VERSION: u32 = 8;
+/// fonts and documents to the assets, 9 adds styles and lines to text.
+pub const VERSION: u32 = 9;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -126,10 +128,13 @@ pub enum Content {
         y: f32,
         size: f32,
         fill: String,
+        /// `x` is the middle of its box and `y` where its first line stands.
         text: String,
         /// SHA-256 of the verified project-local font. Absent means bundled Inter.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         font: Option<String>,
+        #[serde(default, skip_serializing_if = "TextStyle::is_plain")]
+        style: TextStyle,
     },
     /// Prints the composition frame, to check that preview and export agree.
     FrameCounter {
@@ -306,6 +311,18 @@ impl Project {
             return Err(DocumentError::InvalidGroup);
         }
         Ok(())
+    }
+
+    /// Brings a document of an older version up to this one. It looks the same as before.
+    pub fn upgrade(&mut self) {
+        if self.version < 9 {
+            let clips = self.clips.iter_mut().map(|clip| &mut clip.content);
+            let layers = self.cover.iter_mut().flat_map(|cover| &mut cover.layers);
+            for content in clips.chain(layers.map(|layer| &mut layer.content)) {
+                content.join_lines();
+            }
+        }
+        self.version = VERSION;
     }
 
     /// Clips on screen at `frame`, in drawing order.

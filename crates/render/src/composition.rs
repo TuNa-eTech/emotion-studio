@@ -1,5 +1,4 @@
-use crate::font::Face;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -11,9 +10,11 @@ use fframes::{
 };
 
 use crate::FONT;
+use crate::font::Face;
 use crate::scene::Scenes;
 use crate::sound::audio_map;
 use crate::sources::light;
+use crate::text::{self, Faces, Lines, Written};
 
 /// Before the id of a clip's group in the picture.
 pub(crate) const CLIP_ID: &str = "clip:";
@@ -51,7 +52,8 @@ pub struct Composition<const W: usize, const H: usize> {
     project: Arc<Project>,
     /// Names of the files there are. What is missing shows as a grey box.
     files: HashSet<String>,
-    fonts: HashMap<String, Face>,
+    fonts: Faces,
+    lines: Lines,
     /// Size of the output against the composition.
     scale: f64,
     scenes: Arc<Scenes>,
@@ -67,15 +69,15 @@ impl<const W: usize, const H: usize> Composition<W, H> {
         scale: f64,
     ) -> Self {
         let names = media.images.keys().chain(media.videos.keys());
+        let fonts = media.fontdata.iter().skip(1);
+        let fonts: Faces = fonts
+            .filter_map(|f| Some((f.file_name.clone(), Face::read(f)?)))
+            .collect();
         Self {
-            project,
             files: names.cloned().collect(),
-            fonts: media
-                .fontdata
-                .iter()
-                .skip(1)
-                .filter_map(|f| Some((f.file_name.clone(), Face::read(f)?)))
-                .collect(),
+            lines: text::lines(&project, &media.fontdata, &fonts),
+            project,
+            fonts,
             scenes,
             scale,
             light: AtomicBool::new(false),
@@ -215,7 +217,11 @@ impl<const W: usize, const H: usize> Composition<W, H> {
                 let size = [W as f32, H as f32];
                 self.scenes.draw(clip, size, frame, ctx, light)
             }
-            _ => draw_shape(clip, index, &self.fonts),
+            _ => {
+                let lines = self.lines.get(&clip.id);
+                let set = lines.and_then(|l| text::draw(&clip.id, &clip.content, l, &self.fonts));
+                set.unwrap_or_else(|| draw_shape(clip, index, &self.fonts))
+            }
         };
         svgr!(
             <g id={format!("{CLIP_ID}{}", clip.id)} transform={Transform::translate(dx, dy)}
@@ -319,7 +325,7 @@ fn missing<'a>([x, y, width, height]: [f32; 4]) -> Svgr<'a> {
     )
 }
 
-fn draw_shape<'a>(clip: &'a Clip, frame: u32, fonts: &'a HashMap<String, Face>) -> Svgr<'a> {
+fn draw_shape<'a>(clip: &'a Clip, frame: u32, fonts: &Faces) -> Svgr<'a> {
     match &clip.content {
         Content::Rect {
             x,
@@ -358,17 +364,12 @@ fn draw_shape<'a>(clip: &'a Clip, frame: u32, fonts: &'a HashMap<String, Face>) 
             fill,
             text,
             font,
+            style,
         } => {
-            let face = font.as_ref().and_then(|hash| fonts.get(hash));
-            let family = face.map_or(FONT, |f| f.family.as_str());
-            let weight = face.map_or(500, |f| f.weight);
-            let style = match face.map_or(fframes::FontStyle::Normal, |f| f.style) {
-                fframes::FontStyle::Normal => "normal",
-                fframes::FontStyle::Italic => "italic",
-                fframes::FontStyle::Oblique => "oblique",
-            };
+            let font = Written::new(font.as_deref(), style, fonts);
+            let (weight, slant) = (font.weight, font.slant());
             svgr!(
-                <text x={*x} y={*y} font-family={family} font-size={*size} font-weight={weight} font-style={style}
+                <text x={*x} y={*y} font-family={font.family} font-size={*size} font-weight={weight} font-style={slant}
                       fill={fill.as_str()} text-anchor="middle">
                     {text.as_str()}
                 </text>

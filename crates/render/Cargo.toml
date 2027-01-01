@@ -19,6 +19,11 @@ fframes_skia_renderer.workspace = true
 image.workspace = true
 sha2.workspace = true
 ttf-parser = "0.25.1"
+# Where lines of text may break, in every language.
+unicode-linebreak = "0.1.5"
+unicode-segmentation = "1.12"
+# WOFF and WOFF2, which web sites and designers hand out. Pure Rust.
+wuff = "0.2.10"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 fframes = { workspace = true, features = ["videotoolbox"] }

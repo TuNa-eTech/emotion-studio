@@ -388,8 +388,7 @@ fn read(path: &Path) -> Result<Project> {
     }
     let mut project: Project = serde_json::from_slice(&json).map_err(parse)?;
     project.check()?;
-    // So far every older version reads as it is.
-    project.version = VERSION;
+    project.upgrade();
     if let Some(folder) = path.parent() {
         project.scenes = source::read_scenes(folder)?;
     }

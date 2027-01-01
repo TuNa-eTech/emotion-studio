@@ -25,6 +25,10 @@ pub trait Editor {
     fn samples(&self, _template: &str) -> Vec<(String, Picture)> {
         Vec::new()
     }
+    /// What is wrong with a saved project, though it can be used: letters a font does not have.
+    fn notes(&self, _saved: &Project) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) {
@@ -44,6 +48,12 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
           "action":{"enum":["facts","save","list","show","fill"]},"id":{"type":"string"},"body":{"type":"object"}}}}}),
         run:template});
+    tools.push(Tool{name:"fonts",label:"Fonts",kind:StepKind::Edit,
+        definition:json!({"type":"function","function":{"name":"fonts",
+        "description":"list shows the fonts of the project, their use and letters they lack. search takes query: part of a name, serif, sans, display, handwriting, monospace, bold, italic, a script such as vietnamese, or mac: for fonts of this Mac. add brings families such as \"Playfair Display:400,700i\" into the project. release takes ids of clips or cover layers that may leave their Brand Kit font.",
+        "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
+          "action":{"enum":["list","search","add","release"]},"query":{"type":"string"},"families":{"type":"array","items":{"type":"string"}},"ids":{"type":"array","items":{"type":"string"}}}}}}),
+        run:fonts});
     if generate {
         tools.push(Tool{name:"generate",label:"Media",kind:StepKind::Other,
           definition:json!({"type":"function","function":{"name":"generate",
@@ -92,6 +102,55 @@ fn template(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
         output => output,
     })
 }
+fn fonts(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
+    let list = |name: &str| -> Option<Vec<&str>> {
+        let list = a[name].as_array().filter(|list| !list.is_empty())?;
+        list.iter().map(Value::as_str).collect()
+    };
+    match string(a, "action")? {
+        "list" => invoke(ctx, &["fonts"], &Value::Null),
+        "search" => invoke(ctx, &["fonts", "search", string(a, "query")?], &Value::Null),
+        "add" => {
+            let names = list("families");
+            let names = names.ok_or("Give families, such as [\"Playfair Display:400,700\"].")?;
+            let args = [&["fonts", "add"], names.as_slice()].concat();
+            // A download is no work of the model.
+            within(ctx, Duration::from_secs(100), |editor, draft, stop| {
+                editor.invoke(&args, "", draft, stop).map(Output::Reply)
+            })
+        }
+        "release" => {
+            let ids = list("ids").ok_or("Give ids of clips or cover layers.")?;
+            let args = [&["fonts", "release"], ids.as_slice()].concat();
+            let editor = ctx.host.editor().ok_or("Unavailable.")?;
+            let text = editor.invoke(&args, "", ctx.draft, ctx.stop)?;
+            let ids = ids.into_iter().map(str::to_owned).collect();
+            Ok(Output::Released(text, ids))
+        }
+        _ => Err("Use list, search, add or release.".into()),
+    }
+}
+
+/// Runs something that waits for others. The time it takes does not count against the turn.
+fn within<T>(
+    ctx: &mut Context<'_, '_>,
+    most: Duration,
+    run: impl FnOnce(&mut dyn Editor, &mut Project, &Stop<'_>) -> Result<T>,
+) -> Result<T> {
+    let editor = ctx.host.editor().ok_or("Unavailable.")?;
+    let allowed = (*editor.wait_budget()).min(most);
+    let stop = Stop {
+        deadline: ctx.stop.deadline + allowed,
+        ..*ctx.stop
+    };
+    let start = Instant::now();
+    let result = run(editor, ctx.draft, &stop);
+    let elapsed = start.elapsed().min(allowed);
+    *editor.wait_budget() -= elapsed;
+    ctx.waited += elapsed;
+    result
+}
+
 fn media(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
     let action = string(a, "action")?;
     let id = || string(a, "id");
@@ -109,51 +168,46 @@ fn media(ctx: &mut Context<'_, '_>, a: &Value) -> Result<Output> {
     invoke(ctx, &args, &a["body"])
 }
 fn wait(ctx: &mut Context<'_, '_>, id: &str) -> Result<Output> {
-    let editor = ctx.host.editor().ok_or("Unavailable.")?;
-    let start = Instant::now();
-    let allowed = (*editor.wait_budget()).min(Duration::from_secs(30));
+    let most = Duration::from_secs(30);
+    let left = ctx.host.editor().map(|editor| *editor.wait_budget());
+    let allowed = left.ok_or("Unavailable.")?.min(most);
     if allowed.is_zero() {
         return Err("Media wait limit reached. Check status or finish the message.".into());
     }
-    let stop = Stop {
-        deadline: ctx.stop.deadline + allowed,
-        ..*ctx.stop
-    };
-    let result = (|| loop {
-        let plan = id.parse::<u64>().is_ok();
-        let report = editor.invoke(
-            &[if plan { "status" } else { "observe" }, id],
-            "",
-            ctx.draft,
-            &stop,
-        )?;
-        let data: Value = serde_json::from_str(&report).map_err(|_| "Invalid media status")?;
-        let pending = if plan {
-            data.as_array()
-                .ok_or("Invalid plan status")?
-                .iter()
-                .any(|r| matches!(r["state"].as_str(), Some("Running" | "Queued")))
-        } else {
-            matches!(
-                data["state"].as_str(),
-                Some("Preparing" | "Submitted" | "Queued" | "Running" | "Ready")
-            )
-        };
-        let left = allowed.saturating_sub(start.elapsed());
-        if left.is_zero() || !pending {
-            return Ok(Output::Reply(report));
+    let start = Instant::now();
+    within(ctx, most, |editor, draft, stop| {
+        loop {
+            let plan = id.parse::<u64>().is_ok();
+            let report = editor.invoke(
+                &[if plan { "status" } else { "observe" }, id],
+                "",
+                draft,
+                stop,
+            )?;
+            let data: Value = serde_json::from_str(&report).map_err(|_| "Invalid media status")?;
+            let pending = if plan {
+                data.as_array()
+                    .ok_or("Invalid plan status")?
+                    .iter()
+                    .any(|r| matches!(r["state"].as_str(), Some("Running" | "Queued")))
+            } else {
+                matches!(
+                    data["state"].as_str(),
+                    Some("Preparing" | "Submitted" | "Queued" | "Running" | "Ready")
+                )
+            };
+            let left = allowed.saturating_sub(start.elapsed());
+            if left.is_zero() || !pending {
+                return Ok(Output::Reply(report));
+            }
+            if stop.wait(left.min(Duration::from_secs(1))) {
+                return Err("Stopped.".into());
+            }
+            if start.elapsed() >= allowed {
+                return Ok(Output::Reply(report));
+            }
         }
-        if stop.wait(left.min(Duration::from_secs(1))) {
-            return Err("Stopped.".into());
-        }
-        if start.elapsed() >= allowed {
-            return Ok(Output::Reply(report));
-        }
-    })();
-    let elapsed = start.elapsed().min(allowed);
-    *editor.wait_budget() -= elapsed;
-    ctx.waited += elapsed;
-    result
+    })
 }
 
 // Keep the shared format and design reference. Author the actions for the

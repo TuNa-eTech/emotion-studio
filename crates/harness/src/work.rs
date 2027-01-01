@@ -57,7 +57,7 @@ fn read(folder: &Path) -> Result<Project, &'static str> {
     let bytes = fs::read(path).map_err(|_| CHANGED)?;
     let mut project: Project = serde_json::from_slice(&bytes).map_err(|_| CHANGED)?;
     project.check().map_err(|_| CHANGED)?;
-    project.version = emotion_project::VERSION;
+    project.upgrade();
     project.scenes = emotion_library::scenes(folder).map_err(|_| CHANGED)?;
     Ok(project)
 }
@@ -138,6 +138,13 @@ impl Work {
         for track in &mut allowed.tracks {
             track.locked = false;
         }
+        self.allowed = Some(allowed);
+    }
+
+    /// The person asked for other fonts than those of their brand kit in these texts.
+    pub(crate) fn release_fonts(&mut self, ids: &[String]) {
+        let mut allowed = self.known().clone();
+        allowed.release_fonts(ids);
         self.allowed = Some(allowed);
     }
 

@@ -11,7 +11,7 @@ use image::codecs::{jpeg::JpegEncoder, png::PngEncoder};
 use image::{ExtendedColorType, ImageEncoder};
 
 use crate::composition::with_composition;
-use crate::sources::Sources;
+use crate::sources::{Sources, only_used};
 use crate::{ClipBox, Error, FrameRender, preview_context};
 
 /// Size of a poster against the composition: 192 x 108 pixels in 16:9.
@@ -45,15 +45,7 @@ pub fn cover(project: &Project, files: &Arc<Files>, output: &Path) -> Result<(),
     let mut scene = project.cover_scene();
     let shown: HashSet<_> = scene.visible_at(frame).map(|c| c.id.clone()).collect();
     scene.clips.retain(|c| shown.contains(&c.id));
-    let used: HashSet<_> = scene
-        .clips
-        .iter()
-        .flat_map(|c| c.content.used_assets())
-        .collect();
-    scene.assets.retain(|a| used.contains(a.id.as_str()));
-    if let Some(gone) = scene.assets.iter().find(|a| !files.asset(a).is_file()) {
-        return Err(Error::MissingRequiredMedia(gone.name.clone()));
-    }
+    only_used(&mut scene, files)?;
     let picture = FrameRender::new()?.with_project(&Arc::new(scene), files, 1.0, |frames| {
         frames.render(frame, true)
     })?;

@@ -1367,6 +1367,65 @@ const CASES: &[(&str, &[&str])] = &[
         "chat-files-focus",
         &["focus-preview", "drop:stage", "wait-save"],
     ),
+    (
+        "font-list-small",
+        &[
+            "fold-Media",
+            "import",
+            "menu:add-fonts",
+            "type:handwriting vietnamese",
+            "key:Down",
+            "key:Down",
+            "wait-save",
+        ],
+    ),
+    (
+        "font-offline-small",
+        &[
+            "fold-Media",
+            "import",
+            "menu:add-fonts",
+            "type:Pacifico",
+            "key:Enter",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "font-text-small",
+        &[
+            "title",
+            // On to the first frames with the title.
+            "key:shift+Right",
+            "key:shift+Right",
+            "focus:font",
+            "key: ",
+            "type:Pacifico",
+            "key:Enter",
+            "wait-save",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
+    (
+        "font-style-small",
+        &[
+            "title",
+            "key:shift+Right",
+            "key:shift+Right",
+            "focus:typography",
+            "key: ",
+            "focus:outline-#ef4444",
+            "key: ",
+            "focus:text-line",
+            "key:Right",
+            "focus:text-wrap",
+            "key: ",
+            "wait-save",
+            "wait-save",
+            "wait-save",
+        ],
+    ),
     ("forward", &["forward"]),
     ("keyboard", &["key:."]),
     ("export", &["export"]),
@@ -1507,6 +1566,36 @@ pub fn run() -> Result<()> {
         }
     }
     ensure!(failures.is_empty(), "failed UI scenarios: {failures:?}");
+    Ok(())
+}
+
+/// The Demo project on disk.
+fn saved_project(home: &Path) -> Result<Value> {
+    let file = fs::read_dir(home.join("projects"))?
+        .flatten()
+        .map(|entry| entry.path().join("project.json"))
+        .find(|file| file.is_file())
+        .context("missing Demo project")?;
+    Ok(serde_json::from_slice(&fs::read(file)?)?)
+}
+
+/// What Google Fonts answers for one family, and for the sample of its name.
+fn seed_fonts(folder: &Path) -> Result<()> {
+    const FILE: &str = "https://fonts.gstatic.com/pacifico.ttf";
+    let list = "https://fonts.googleapis.com/css2?family=Pacifico:wght@400";
+    let sheet = format!(
+        "@font-face {{\n  font-style: normal;\n  font-weight: 400;\n  src: url({FILE});\n}}"
+    );
+    let font = fs::read(crate::workspace_root().join("crates/render/assets/Inter-Medium.ttf"))?;
+    fs::create_dir_all(folder)?;
+    for (url, answer) in [
+        (list.to_owned(), sheet.as_bytes()),
+        (format!("{list}&text=Pacifico"), sheet.as_bytes()),
+        (FILE.to_owned(), &font),
+    ] {
+        let name = url.replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+        fs::write(folder.join(name), answer)?;
+    }
     Ok(())
 }
 
@@ -1690,6 +1779,8 @@ fn check_home(
                 json!({"t":t,"type":"type","text":text,"every":0.01})
             } else if let Some(key) = key.strip_prefix("key:cmd+") {
                 json!({"t":t,"type":"key","name":key,"cmd":true})
+            } else if let Some(key) = key.strip_prefix("key:shift+") {
+                json!({"t":t,"type":"key","name":key,"shift":true})
             } else if let Some(key) = key.strip_prefix("key:") {
                 json!({"t":t,"type":"key","name":key})
             } else if let Some(id) = key.strip_prefix("menu:") {
@@ -1912,6 +2003,15 @@ fn check_home(
         command
             .arg("--realtime")
             .env("EMOTION_STUDIO_API", "http://127.0.0.1:1");
+    }
+    if name.starts_with("font-") {
+        // Fonts arrive from another thread, in wall time.
+        command
+            .arg("--realtime")
+            .env("EMOTION_TEST_FONTS", home.path().join("fonts"));
+        if name != "font-offline-small" {
+            seed_fonts(&home.path().join("fonts"))?;
+        }
     }
     if name.starts_with("template-") {
         // Templates are read, tried and drawn off the main thread, in wall time.
@@ -3022,12 +3122,7 @@ fn check_home(
                 "chat-files-font" => "Inter-Medium.ttf",
                 _ => "mark.png",
             };
-            let saved = fs::read_dir(home.path().join("projects"))?
-                .flatten()
-                .map(|entry| entry.path().join("project.json"))
-                .find(|file| file.is_file())
-                .context("missing Demo project")?;
-            let saved: Value = serde_json::from_slice(&fs::read(saved)?)?;
+            let saved = saved_project(home.path())?;
             let asset = saved["assets"]
                 .as_array()
                 .and_then(|assets| assets.iter().find(|a| a["name"] == file))
@@ -3059,6 +3154,72 @@ fn check_home(
                 ensure!(on_timeline, "a file dropped on the preview is not a clip");
                 ensure!(find("attachments").is_none(), "it went to the message too");
             }
+        }
+        "font-list-small" => {
+            for key in ["font-query", "font-place", "font-kind", "font-language"] {
+                rect(key)?;
+            }
+            rect("use-font")?;
+            ensure!(focused("Search fonts", "handwriting vietnamese"));
+            let [_, top, _, height] = rect("fonts")?;
+            let [_, y, _, h] = rect("font-2")?;
+            ensure!(y >= top && y + h <= top + height, "the marked font is cut");
+            let fill = |key| find(key).map(|n| &n["fill"]);
+            ensure!(
+                fill("font-2") != fill("font-1"),
+                "nothing shows the marked font"
+            );
+        }
+        "font-offline-small" => {
+            rect("use-font")?;
+            rect("font-note")?;
+            ensure!(
+                find("font-note").is_some_and(|n| {
+                    n["text"]
+                        .as_str()
+                        .is_some_and(|t| t.starts_with("Couldn’t reach Google Fonts"))
+                }),
+                "nothing says why the font is not there"
+            );
+            ensure!(!saved_project(home.path())?.to_string().contains(".font"));
+        }
+        "font-text-small" => {
+            ensure!(gone("font-picker"), "the list is still open");
+            let saved = saved_project(home.path())?;
+            let assets = saved["assets"].as_array().context("missing assets")?;
+            let hash = assets
+                .iter()
+                .find_map(|a| {
+                    a["file"]
+                        .as_str()?
+                        .strip_prefix("brand-")?
+                        .strip_suffix(".font")
+                })
+                .context("the font is not in the project")?;
+            let clips = saved["clips"].as_array().context("missing clips")?;
+            let written = clips
+                .iter()
+                .filter(|c| c["content"]["Text"]["font"] == hash);
+            let written: Vec<_> = written.map(|c| &c["id"]).collect();
+            ensure!(
+                written == ["title"],
+                "only the selected text takes the font: {written:?}"
+            );
+        }
+        "font-style-small" => {
+            let panel = rect("typography-panel-content")?;
+            ensure!(panel[1] >= 0. && panel[1] + panel[3] <= 560., "{panel:?}");
+            let saved = saved_project(home.path())?;
+            let clips = saved["clips"].as_array().context("missing clips")?;
+            let styled: Vec<_> = clips
+                .iter()
+                .filter_map(|c| c["content"]["Text"].get("style"))
+                .collect();
+            ensure!(styled.len() == 1, "only the selected text: {styled:?}");
+            ensure!(styled[0]["outline"]["color"] == "#ef4444", "{styled:?}");
+            let line = styled[0]["line"].as_f64().context("missing line")?;
+            ensure!((line - 1.25).abs() < 0.001, "{line}");
+            ensure!(styled[0]["width"].as_f64().is_some_and(|w| w > 0.));
         }
         "chat-files-refused" => {
             ensure!(

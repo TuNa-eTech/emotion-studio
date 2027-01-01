@@ -9,6 +9,7 @@ mod cover;
 mod dna;
 pub(crate) mod dna_chat;
 mod export;
+mod fonts;
 mod header;
 mod home;
 pub mod icons;
@@ -34,6 +35,7 @@ mod templates;
 mod timeline;
 mod timeline_ink;
 mod toolbar;
+mod typography;
 mod viewer;
 
 pub(crate) use composer::poll_models;
@@ -93,6 +95,8 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
     let l = layout(window, &s.panels);
 
     palette::view(s, &k, &mut over);
+    typography::view(s, &k, &mut over);
+    fonts::view(s, &k, &mut over);
     let sidebar = sidebar::view(s, l.sidebar, &k, &mut over);
     let page = match s.pages.now {
         Page::Editor => None,

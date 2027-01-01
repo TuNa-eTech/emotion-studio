@@ -414,6 +414,7 @@ pub(crate) mod tests {
             "caption",
             "captions",
             Content::Text {
+                style: Default::default(),
                 x: 100.,
                 y: 600.,
                 size: 50.,

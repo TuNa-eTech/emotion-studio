@@ -99,6 +99,7 @@ fn cover(asset: &str) -> Cover {
             layer(
                 "headline",
                 Content::Text {
+                    style: Default::default(),
                     font: None,
                     x: 960.0,
                     y: 800.0,
@@ -303,6 +304,33 @@ fn words_stay_when_their_font_is_removed() {
 }
 
 #[test]
+fn a_scene_stays_when_its_font_is_removed() {
+    let font = font("a");
+    let mut project = with_font(&font);
+    let clip = project.clips.iter_mut().find(|c| c.id == "title").unwrap();
+    clip.content = Content::Scene {
+        scene: "title".into(),
+        x: 0.0,
+        y: 0.0,
+        width: 1920.0,
+        height: 1080.0,
+        from: 0,
+        source_duration: None,
+        props: [
+            ("title_font".to_owned(), font.id.as_str().into()),
+            ("words".to_owned(), "Xin chào".into()),
+        ]
+        .into(),
+    };
+    assert_eq!(project.uses(&font.id).count(), 1);
+    let asset = font.id.clone();
+    project.apply(Edit::RemoveAsset { asset }).unwrap();
+    let (_, props) = project.clip("title").unwrap().content.scene().unwrap();
+    assert_eq!(props["title_font"], "".into());
+    assert_eq!(props["words"], "Xin chào".into());
+}
+
+#[test]
 fn a_font_has_the_file_that_text_looks_for() {
     for file in ["a.ttf", "brand-a.font", &font("b").file] {
         let mut project = Project::demo();
@@ -338,6 +366,31 @@ fn agents_use_imported_fonts_but_keep_brand_fonts() {
     for font in [second.font(), None] {
         assert_eq!(set(&branded, font).review(&branded).len(), 1);
     }
+    // Other text may use it too.
+    let mut more = set(&branded, second.font());
+    let mut copy = more.clip("title").unwrap().clone();
+    copy.id = "second".into();
+    copy.start = more.duration;
+    more.clips.push(copy);
+    let mut next = more.clone();
+    next.clips
+        .last_mut()
+        .unwrap()
+        .content
+        .set_font(Some(&unknown));
+    assert_eq!(next.review(&more).len(), 1);
+    for clip in &mut more.clips {
+        if clip.id == "title" {
+            clip.content.set_font(Some(&unknown));
+        }
+    }
+    next.clone_from(&more);
+    next.clips
+        .last_mut()
+        .unwrap()
+        .content
+        .set_font(Some(&unknown));
+    assert_eq!(next.review(&more), []);
 }
 
 #[test]
@@ -367,6 +420,7 @@ fn any_edit() -> impl Strategy<Value = Edit> {
         || prop::sample::select(vec!["titles", "shapes", "overlay", "nope"]).prop_map(String::from);
     let file = || prop::sample::select(vec!["file-1", "file-2"]).prop_map(String::from);
     let text = |text: String| Content::Text {
+        style: Default::default(),
         font: None,
         x: 0.0,
         y: 0.0,

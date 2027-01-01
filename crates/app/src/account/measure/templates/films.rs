@@ -249,6 +249,7 @@ pub fn clip(id: &str, track: &str, start: u32, duration: u32, content: Content) 
 
 pub fn text(words: &str, x: f32, y: f32, size: f32) -> Content {
     Content::Text {
+        style: Default::default(),
         x,
         y,
         size,

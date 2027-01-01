@@ -330,6 +330,8 @@ pub enum Output {
     Edited(String),
     /// A video template was put on the timeline, with fonts and locked tracks of its own.
     Filled(String),
+    /// These texts may leave the fonts of the brand kit.
+    Released(String, Vec<String>),
 }
 
 pub struct Tool {

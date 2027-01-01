@@ -1030,7 +1030,9 @@ impl Studio {
             };
             self.chat.chats.now_mut().items.push(Item::Note(note));
         }
+        let fonts = self.fonts.end_turn(&before, self.history.project());
         let chat = self.chat.chats.now_mut();
+        chat.items.extend(fonts.into_iter().map(Item::Note));
         // Last, as it has the button to undo the turn.
         if changed {
             chat.items.push(Item::Note(Note::Changed));
@@ -1141,6 +1143,7 @@ impl Studio {
         while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_scenes();
+            self.poll_fonts();
             self.poll_chat();
             self.poll_bridge();
             self.drive_generation(clock.elapsed().as_secs_f64(), |_| {});

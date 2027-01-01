@@ -1,9 +1,10 @@
 //! The volume, the fades and the numbers of a scene of the selected clip, over the toolbar.
 
 use emotion_project::{Clip, Project, Prop};
-use rune::{El, col, row, text};
-use rune_kit::{Kit, Placement, Popover, Slider};
+use rune::{El, Tx, col, row, text};
+use rune_kit::{Button, ButtonVariant, ControlSize, Kit, Placement, Popover, Slider};
 
+use crate::fonts::picker::Target;
 use crate::studio::Studio;
 
 /// The loudest, as a factor.
@@ -45,6 +46,29 @@ fn numbers(project: &Project, clip: &Clip) -> Vec<(String, f64, [f64; 2])> {
         _ => None,
     });
     known.take(NUMBERS).collect()
+}
+
+/// The settings of a scene that are fonts, with the asset of each.
+fn fonts(project: &Project, clip: &Clip) -> Vec<(String, String)> {
+    let Some((scene, props)) = clip.content.scene() else {
+        return Vec::new();
+    };
+    let source = project.scenes.get(scene).map_or("", |source| source);
+    let asset = |name: &str| match props.get(name) {
+        Some(Prop::Text(asset)) => asset.clone(),
+        _ => String::new(),
+    };
+    let names = crate::scenes::font_props(source).into_iter().take(NUMBERS);
+    names.map(|name| (asset(&name), name)).collect()
+}
+
+/// `title_font` as people read it.
+fn readable(name: &str) -> String {
+    let mut title = name.replace('_', " ");
+    if let Some(first) = title.get_mut(..1) {
+        first.make_ascii_uppercase();
+    }
+    title
 }
 
 /// A value between two others that is easy to read.
@@ -97,10 +121,7 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
         .into_iter()
         .map(|(name, value, range)| {
             let [least, most] = range.map(|n| n as f32);
-            let mut title = name.replace('_', " ");
-            if let Some(first) = title.get_mut(..1) {
-                first.make_ascii_uppercase();
-            }
+            let title = readable(&name);
             let slider = Slider::new(format!("scene-{name}"), (value as f32).clamp(least, most))
                 .range(least..=most)
                 .keyboard_step(if most - least >= 20.0 { 1.0 } else { 0.05 })
@@ -112,8 +133,37 @@ pub fn view(s: &Studio, k: &Kit, over: &mut Vec<El>) {
                 });
             setting(slider, title, format!("{}", rounded(value, range)), k)
         });
+    let fonts = fonts(project, clip).into_iter().map(|(asset, prop)| {
+        let name = project.asset(&asset).map_or("Inter", |asset| &asset.name);
+        let (title, key) = (readable(&prop), format!("scene-{prop}"));
+        let target = Target::Scene {
+            clip: clip.id.clone(),
+            prop,
+        };
+        row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(
+                text(title.clone())
+                    .grow(1.0)
+                    .font(k.ty.small)
+                    .color(k.c.text_muted),
+            )
+            .child(
+                Button::new(name.to_owned())
+                    .variant(ButtonVariant::Outline)
+                    .control_size(ControlSize::Small)
+                    .on_press(move |s: &mut Studio, tx: &mut Tx| s.pick_font(target.clone(), tx))
+                    .build(k)
+                    .key(key)
+                    .label(format!("{title}: {name}"))
+                    .max_w(140.0),
+            )
+    });
     let body = col()
         .gap(12.0)
+        .children(fonts)
         .children(numbers)
         .children(volume)
         .child(fade("fade-in", "Fade in", 0))

@@ -92,7 +92,7 @@ pub fn add_button(k: &Kit) -> El {
     IconButton::new(&icons::PLUS)
         .variant(IconButtonVariant::Ghost)
         .side(28.)
-        .help("Import files or folders, or create a folder")
+        .help("Import files or folders, add fonts, or create a folder")
         .on_press(|s: &mut Studio, tx: &mut Tx| {
             let new_folder = if s.media.browser.source == Project {
                 "New folder"
@@ -102,11 +102,13 @@ pub fn add_button(k: &Kit) -> El {
             let menu = PopupMenu::new()
                 .item(PopupItem::new("import-files", "Import files…"))
                 .item(PopupItem::new("import-folder", "Import folder…"))
+                .item(PopupItem::new("add-fonts", "Add fonts…"))
                 .separator()
                 .item(PopupItem::new("new-media-folder", new_folder));
             tx.popup_menu(menu, ADD, |s: &mut Studio, picked, tx| match picked {
                 Some("import-files") => s.choose_media(Then::Nothing, tx),
                 Some("import-folder") => s.choose_media_folder(tx),
+                Some("add-fonts") => s.pick_font(crate::fonts::picker::Target::Media, tx),
                 Some("new-media-folder") => {
                     if s.media.browser.source != Project {
                         s.media.browser.switch(Project, tx);

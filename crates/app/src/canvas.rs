@@ -5,7 +5,7 @@
 
 use std::cell::Cell;
 
-use emotion_project::{Content, Edit, Project, Size};
+use emotion_project::{Content, Edit, Project, Size, TextStyle};
 use emotion_render::ClipBox;
 use rune::{Live, LiveText, TextEdit};
 use serde::{Deserialize, Serialize};
@@ -131,6 +131,8 @@ enum Grip {
     Body,
     /// A corner of the only selected element: 0 is left or top, 1 right or bottom.
     Corner([usize; 2]),
+    /// The left or right side of the only selected text. Its words flow into the box.
+    Side(usize),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -151,11 +153,21 @@ pub struct Drag {
 }
 
 impl Drag {
+    /// The corner that follows the pointer.
+    fn corner(&self) -> [usize; 2] {
+        match self.grip {
+            Grip::Corner(corner) => corner,
+            Grip::Side(side) => [side, 1],
+            Grip::Body => [1, 1],
+        }
+    }
+
     /// Where a rectangle goes that the drag moves or stretches.
     fn place(&self, [x, y, width, height]: [f32; 4]) -> [f32; 4] {
         match self.grip {
             Grip::Body => [x + self.by[0], y + self.by[1], width, height],
-            Grip::Corner(corner) => {
+            Grip::Corner(_) | Grip::Side(_) => {
+                let corner = self.corner();
                 let [w, h] = [width * self.grow[0], height * self.grow[1]];
                 let fixed = opposite([x, y, width, height], corner);
                 let start = |axis: usize, size: f32| match corner[axis] {
@@ -166,6 +178,17 @@ impl Drag {
             }
         }
     }
+}
+
+/// The panel with how the selected text is set.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Typography {
+    /// The style as a slider has it that is not let go yet.
+    pub draft: Option<TextStyle>,
+    /// The least and the most weight, if the font has more than one.
+    pub weights: Option<[u16; 2]>,
+    /// The weight without one of its own.
+    pub usual: u16,
 }
 
 /// Full screen, which the user can also leave with the window's own button.
@@ -191,6 +214,9 @@ pub struct Canvas {
     pub asking: Option<TextEdit>,
     /// Whether the colours are open.
     pub palette: bool,
+    pub typography: Option<Typography>,
+    /// Whether the bar of the selected elements is above them, which is where its panel goes too.
+    pub bar_above: Cell<bool>,
     /// The colour being typed.
     pub color: TextEdit,
     /// In a cell because only drawing knows the size.
@@ -218,6 +244,8 @@ impl Canvas {
             writing: None,
             asking: None,
             palette: false,
+            typography: None,
+            bar_above: Cell::default(),
             color: TextEdit::default(),
             fit: Cell::default(),
             zoom: 1.,
@@ -236,7 +264,7 @@ impl Canvas {
         self.reset_view();
         self.boxes.clear();
         (self.drag, self.writing, self.palette) = (None, None, false);
-        (self.pointed, self.asking) = (None, None);
+        (self.pointed, self.asking, self.typography) = (None, None, None);
     }
 
     /// Called as the stage is drawn, with the size it has.
@@ -448,7 +476,15 @@ impl Canvas {
 
     pub fn on_handle(&self, x: f32, y: f32, selected: &Selection, project: &Project) -> bool {
         self.stretchable(selected, project)
-            .is_some_and(|b| corner_at(self.fit().rect(b.rect), x, y).is_some())
+            .is_some_and(|b| self.grip_at(b, x, y, project).is_some())
+    }
+
+    /// The handle of the selected element at a point of the stage.
+    fn grip_at(&self, found: &ClipBox, x: f32, y: f32, project: &Project) -> Option<Grip> {
+        let rect = self.fit().rect(found.rect);
+        let corner = corner_at(rect, x, y).map(Grip::Corner);
+        let text = || project.clip(&found.clip)?.content.style();
+        corner.or_else(|| text().and_then(|_| side_at(rect, x, y)).map(Grip::Side))
     }
 
     /// Takes hold of what is at a point of the stage. `add` keeps what was selected before.
@@ -473,9 +509,9 @@ impl Canvas {
             snapped: [None; 2],
         };
         if let Some(found) = self.stretchable(selected, project)
-            && let Some(corner) = corner_at(fit.rect(found.rect), x, y)
+            && let Some(grip) = self.grip_at(found, x, y, project)
         {
-            self.drag = Some(drag(Grip::Corner(corner), vec![found.clone()], None));
+            self.drag = Some(drag(grip, vec![found.clone()], None));
             return;
         }
         let top = self.element_at(at, project).map(String::from);
@@ -534,7 +570,8 @@ impl Canvas {
                     };
                 }
             }
-            Grip::Corner(corner) => {
+            Grip::Corner(_) | Grip::Side(_) => {
+                let corner = drag.corner();
                 let Some(found) = drag.boxes.first() else {
                     return;
                 };
@@ -545,13 +582,20 @@ impl Canvas {
                 // From the corner that stays to the one that moves.
                 let out = [0, 1].map(|i| start[i] - fixed[i]);
                 let clip = project.clip(&found.clip);
-                if even || clip.is_some_and(|c| c.content.keeps_proportions()) {
+                let corners = matches!(drag.grip, Grip::Corner(_));
+                if corners && (even || clip.is_some_and(|c| c.content.keeps_proportions())) {
                     // How far the pointer went along the diagonal.
                     let along = (by[0] * out[0] + by[1] * out[1])
                         / (out[0] * out[0] + out[1] * out[1]).max(1.0);
                     drag.grow = [(1.0 + along).max(least[0].max(least[1])); 2];
                 } else {
-                    for axis in [0, 1] {
+                    // A side goes across only.
+                    let axes = if matches!(drag.grip, Grip::Side(_)) {
+                        1
+                    } else {
+                        2
+                    };
+                    for axis in 0..axes {
                         let to = start[axis] + by[axis];
                         let (more, line) = snap(&[to], fit.size[axis], near);
                         let grow = (to + more - fixed[axis]) / out[axis];
@@ -580,6 +624,10 @@ impl Canvas {
                     let fixed = [fixed[0] - offset[0], fixed[1] - offset[1]];
                     content.stretch(fixed, drag.grow);
                 }
+                Grip::Side(_) => {
+                    let left = drag.place(found.rect)[0] - clip.offset_at(frame)[0];
+                    content.set_box(left, left + found.rect[2] * drag.grow[0]);
+                }
             }
             let clip = found.clip.clone();
             Some(Edit::SetContent { clip, content })
@@ -607,6 +655,7 @@ impl Canvas {
         match drag.grip {
             Grip::Body => "Move element",
             Grip::Corner(_) => "Resize element",
+            Grip::Side(_) => "Change text width",
         }
     }
 }
@@ -627,6 +676,14 @@ fn opposite([x, y, width, height]: [f32; 4], corner: [usize; 2]) -> [f32; 2] {
         x + width * (1 - corner[0]) as f32,
         y + height * (1 - corner[1]) as f32,
     ]
+}
+
+/// The left or right side of a rectangle within reach of a point, as far as corners leave room.
+fn side_at([left, top, width, height]: [f32; 4], x: f32, y: f32) -> Option<usize> {
+    let middle = (top..=top + height).contains(&y);
+    let sides = [1, 0].into_iter().filter(|_| middle);
+    let mut near = sides.filter(|side| (x - left - width * *side as f32).abs() <= REACH);
+    near.next()
 }
 
 /// The corner of a rectangle within reach of a point.
@@ -709,6 +766,7 @@ mod tests {
             clip(
                 "text",
                 Content::Text {
+                    style: Default::default(),
                     font: None,
                     x: 400.0,
                     y: 320.0,
@@ -914,6 +972,32 @@ mod tests {
         );
         let outline = canvas.outlines(&selected).next().unwrap().1;
         assert_eq!(outline, [390.0, 280.0, 200.0, 100.0]);
+    }
+
+    #[test]
+    fn a_side_of_text_gives_it_a_width() {
+        let (mut canvas, project) = scene();
+        let mut selected = ids(["text"]);
+        // The middle of the right side. The left one stays, and the size does too.
+        canvas.press(490.0, 305.0, false, &mut selected, &project);
+        canvas.drag_to(590.0, 350.0, false, true, &project);
+        let outline = canvas.outlines(&selected).next().unwrap().1;
+        assert_eq!(outline, [390.0, 280.0, 200.0, 50.0]);
+        let wide = after(&canvas, &project, "text");
+        assert_eq!(wide.font_size(), Some(50.0));
+        assert_eq!(wide.style().unwrap().width, Some(200.0));
+        let Content::Text { x, .. } = wide else {
+            unreachable!()
+        };
+        // The box is 40 to the right of where the document has it, as it moves.
+        assert_eq!(x, 450.0);
+        assert_eq!(canvas.release(&mut selected), "Change text width");
+
+        // A rectangle has no such handle: this takes hold of all of it.
+        let mut selected = ids(["rect"]);
+        canvas.press(640.0, 300.0, false, &mut selected, &project);
+        canvas.drag_to(650.0, 300.0, false, false, &project);
+        assert_eq!(canvas.release(&mut selected), "Move element");
     }
 }
 

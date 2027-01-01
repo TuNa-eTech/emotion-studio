@@ -666,6 +666,8 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
     let mut more = None;
     let words = match note {
         Note::Changed => "Project edited.".to_owned(),
+        Note::Fonts(fonts) => format!("Added {fonts}"),
+        Note::Released(texts) => format!("No longer in the Brand Kit font: {texts}"),
         Note::Interrupted => "Interrupted.".into(),
         Note::Stopped => "You stopped this turn.".into(),
         Note::Fixing => "That edit has errors. The agent is fixing them.".into(),
@@ -689,7 +691,12 @@ fn note(s: &Studio, index: usize, note: &Note, k: &Kit) -> El {
     };
     let bad = !matches!(
         note,
-        Note::Changed | Note::Interrupted | Note::Stopped | Note::Fixing
+        Note::Changed
+            | Note::Fonts(_)
+            | Note::Released(_)
+            | Note::Interrupted
+            | Note::Stopped
+            | Note::Fixing
     );
     let color = if bad { k.c.danger.fg } else { k.c.text_muted };
     let open = s.chat.detailed.contains(&index);

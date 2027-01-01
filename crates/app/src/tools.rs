@@ -26,6 +26,10 @@ studio ai providers    lists supported providers. Use studio ai models or studio
 studio ai voices CONNECTION   lists voices and aliases
 studio ai usage        shows project request limits and reservations
 studio ai status PLAN  checks a proposal. Use studio ai results PLAN for outputs.
+studio fonts           lists the fonts of this project, what is written in them and which letters they lack
+studio fonts search WORDS   finds fonts of Google, this Mac and the Brand Kit, such as studio fonts search handwriting vietnamese
+studio fonts add FAMILY:400,700i   downloads free fonts into the project during a chat turn
+studio fonts release CLIP_ID   lets text leave its Brand Kit font for this turn. Only when the person asked for another font there.
 studio template facts  lists the parts of this video. Use studio template save, list, show, fill and measure as studio skill video-template says.
 studio skill           lists the built-in skills
 studio skill video-template  reads how to save a video as a template and make videos from one
@@ -158,6 +162,7 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
         ["help" | "--help"] => Ok(HELP.into()),
         ["schema"] => Ok(emotion_library::skills::PROJECT_FORMAT.into()),
         ["tools", ..] => crate::agent_tools::command(args, folder),
+        ["fonts", rest @ ..] => crate::fonts::command(rest, folder),
         ["template", rest @ ..] => crate::templates::agent::command(rest, folder),
         ["ai"] | ["ai", "help" | "--help"] => Ok(HELP.into()),
         ["ai", rest @ ..] => crate::ai::bridge::command(rest, folder),
@@ -190,8 +195,14 @@ fn command(args: &[&str], folder: &Path) -> Result<String, String> {
             let (clips, frames) = (project.clips.len(), project.duration);
             let seconds = f64::from(frames) / f64::from(project.fps);
             let code = check_code(&project, folder)?;
+            let notes = crate::fonts::notes(&project, &files(folder));
+            let fonts: String = notes.iter().map(|note| format!("\n- {note}")).collect();
+            let fonts = match fonts.is_empty() {
+                true => fonts,
+                false => format!("\nFonts:{fonts}"),
+            };
             Ok(format!(
-                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s){code}{}",
+                "project.json is fine: {clips} clips, {frames} frames ({seconds:.2} s){code}{fonts}{}",
                 used(&project.post)
             ))
         }

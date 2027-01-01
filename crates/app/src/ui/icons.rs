@@ -85,6 +85,8 @@ phosphor! {
     DOCUMENT = "file-text";
     LOGO = "shapes";
     TEXT = "text-t";
+    FONT = "text-aa";
+    TYPOGRAPHY = "text-align-center";
     MUSIC = "music-notes";
     RULES = "list-checks";
     GLOBE = "globe";

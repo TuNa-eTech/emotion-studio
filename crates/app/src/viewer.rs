@@ -38,6 +38,7 @@ pub(crate) fn catalog_files(root: &std::path::Path) -> std::io::Result<Files> {
 /// Words that show what a font looks like, on a landscape frame.
 fn sample(font: &str) -> Vec<Content> {
     let line = |y, size, text: &str| Content::Text {
+        style: Default::default(),
         x: 960.0,
         y,
         size,

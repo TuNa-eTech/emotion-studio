@@ -215,6 +215,7 @@ fn text_clip(
         start: span.start,
         duration: span.end - span.start,
         content: Content::Text {
+            style: Default::default(),
             font: None,
             x: w * 0.5,
             y: h * if caption.is_some() { 0.86 } else { 0.5 },

@@ -26,7 +26,7 @@ pub const SOUNDS: [&str; 15] = [
     "mp3", "wav", "m4a", "aac", "flac", "ogg", "oga", "opus", "aif", "aiff", "caf", "wma", "m4b",
     "mp2", "ac3",
 ];
-const FONTS: [&str; 2] = ["ttf", "otf"];
+const FONTS: [&str; 6] = ["ttf", "otf", "ttc", "otc", "woff", "woff2"];
 
 fn is_one_of(path: &Path, kinds: &[&str]) -> bool {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -371,12 +371,20 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
                     continue;
                 }
                 let reference = expected.get(&path);
-                match import(library, &project, fps, &path, reference) {
-                    Ok(asset) => {
-                        if !folder.is_empty() {
-                            folders.members.entry(asset.id.clone()).or_insert(folder);
+                let imported = match is_font(&path, reference) {
+                    // One file can have a whole family in it.
+                    true => fonts(library, &project, &path, reference),
+                    false => import(library, &project, fps, &path, reference).map(|a| vec![a]),
+                };
+                match imported {
+                    Ok(imported) => {
+                        for asset in imported {
+                            if !folder.is_empty() {
+                                let members = &mut folders.members;
+                                members.entry(asset.id.clone()).or_insert(folder.clone());
+                            }
+                            assets.push(asset);
                         }
-                        assets.push(asset);
                     }
                     Err(why) => failed.push((name(&path), why)),
                 }
@@ -398,10 +406,20 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
                 id: asset.id.clone(),
                 file: asset.file.clone(),
             };
-            let same = readable(&path, |source| {
+            let restore = |source: &Path| {
                 let same = library.restore(&project, &file, source);
                 same.map_err(|e| e.to_string())
-            });
+            };
+            let same = match asset.font() {
+                Some(hash) => match ProjectFont::all(&path) {
+                    Ok(fonts) => match fonts.iter().find(|font| font.hash() == hash) {
+                        Some(font) => unpacked(font).and_then(|copy| restore(&copy.0)),
+                        None => Ok(false),
+                    },
+                    Err(_) => Ok(false),
+                },
+                None => readable(&path, restore),
+            };
             tell(Done::Restored {
                 project,
                 asset,
@@ -536,8 +554,9 @@ fn read(
     source: &Path,
     expected: Option<&Asset>,
 ) -> Result<Asset, String> {
-    if is_one_of(path, &FONTS) || expected.is_some_and(|a| a.media == Media::Font) {
-        return font(library, project, path, expected);
+    if is_font(path, expected) {
+        let fonts = fonts(library, project, path, expected)?;
+        return fonts.into_iter().next().ok_or_else(|| NO_FONT.into());
     }
     // Before copying, so that nothing is left of what cannot be used.
     let media = match expected {
@@ -627,29 +646,71 @@ fn probe(source: &Path, fps: u32) -> Result<Media, String> {
     })
 }
 
-/// Fonts are kept under the name by which text finds them, like those of a brand kit.
-fn font(
+const NO_FONT: &str = "it isn't a TTF, OTF, TTC, WOFF or WOFF2 font of up to 64 MB";
+
+fn is_font(path: &Path, expected: Option<&Asset>) -> bool {
+    // Older projects have collections and web fonts as documents.
+    expected.map_or(is_one_of(path, &FONTS), |a| a.media == Media::Font)
+}
+
+/// The fonts in a file, or the one of them that is expected.
+fn fonts(
     library: &Library,
     project: &str,
     path: &Path,
     expected: Option<&Asset>,
+) -> Result<Vec<Asset>, String> {
+    let mut fonts = ProjectFont::all(path).map_err(|_| NO_FONT.to_owned())?;
+    if let Some(expected) = expected {
+        fonts.retain(|font| Some(font.hash()) == expected.font());
+        if fonts.is_empty() {
+            return Err("source changed, refresh the library".into());
+        }
+    }
+    let alone = fonts.len() == 1 && is_one_of(path, &["ttf", "otf"]);
+    let named = |font: &ProjectFont| match expected {
+        Some(asset) => asset.name.clone(),
+        None if alone => name(path),
+        None => font.name(),
+    };
+    let kept = fonts.iter().map(|font| {
+        let name = named(font);
+        keep_font(library, project, font, name)
+    });
+    kept.collect()
+}
+
+/// Puts a font into a project, under the name by which text finds it, like those of a brand kit.
+pub(crate) fn keep_font(
+    library: &Library,
+    project: &str,
+    font: &ProjectFont,
+    name: String,
 ) -> Result<Asset, String> {
-    let font = ProjectFont::open(path)
-        .map_err(|_| "it isn't a single TrueType or OpenType font of up to 16 MB".to_owned())?;
     let file = Imported {
         id: font.hash()[..16].into(),
         file: Files::font_name(font.hash()).map_err(|e| e.to_string())?,
     };
-    let same = library.restore(project, &file, path);
-    if !same.map_err(|e| e.to_string())? || expected.is_some_and(|a| a.id != file.id) {
-        return Err("source changed, refresh the library".into());
+    let copy = unpacked(font)?;
+    if !library
+        .restore(project, &file, &copy.0)
+        .map_err(|e| e.to_string())?
+    {
+        return Err("this font could not be copied".into());
     }
     Ok(Asset {
         id: file.id,
-        name: expected.map_or_else(|| name(path), |a| a.name.clone()),
+        name,
         file: file.file,
         media: Media::Font,
     })
+}
+
+/// A font as a file of its own, out of a collection or a compressed file.
+fn unpacked(font: &ProjectFont) -> Result<Scratch, String> {
+    let copy = Scratch::new("font");
+    std::fs::write(&copy.0, font.bytes()).map_err(|e| e.to_string())?;
+    Ok(copy)
 }
 
 /// fframes puts a heading and the name of its error type before the words.
@@ -835,6 +896,30 @@ mod tests {
     }
 
     #[test]
+    fn a_web_font_is_unpacked_and_found_again() {
+        let (_folder, library, id) = empty();
+        let web = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../render/src/media_tests/inter-bold.woff2");
+        let mut importer = Importer::spawn(&library);
+        let done = imported(&mut importer, &id, vec![web.clone()]);
+        let [Done::Imported { assets, failed, .. }] = &done[..] else {
+            panic!("one report");
+        };
+        assert!(failed.is_empty(), "{failed:?}");
+        let asset = assets[0].clone();
+        assert_eq!((&*asset.name, asset.media), ("Inter Bold", Media::Font));
+        let kept = library.files(&id).asset(&asset);
+        assert!(ProjectFont::read(&kept, asset.font().unwrap()).is_ok());
+
+        std::fs::remove_file(&kept).unwrap();
+        importer.restore(&id, &asset, web);
+        importer.flush();
+        let done: Vec<_> = importer.done().collect();
+        assert!(matches!(&done[..], [Done::Restored { same: Ok(true), .. }]));
+        assert!(kept.is_file());
+    }
+
+    #[test]
     fn documents_come_in_by_themselves_but_not_with_a_folder() {
         let (folder, library, id) = empty();
         let shots = folder.path().join("Shots");
@@ -862,8 +947,8 @@ mod tests {
             "Kit.ZIP",
             "logo.psd",
             "logo.ai",
-            "Font.ttc",
-            "font.woff",
+            "Font.pfb",
+            "font.eot",
             "LICENSE",
             "Offer 1.5 final",
         ];

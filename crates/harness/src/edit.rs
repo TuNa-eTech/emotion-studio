@@ -32,6 +32,10 @@ fn unknown(field: &str, allowed: &Value) -> String {
 fn fields(input: &Value, actual: &Value) -> Result<(), String> {
     if let Some(map) = input.as_object() {
         for (k, v) in map {
+            // It knows its own fields, and leaves out those that are as usual.
+            if k == "style" && map.contains_key("text") {
+                continue;
+            }
             if let Some(real) = actual.get(k) {
                 fields(v, real)?
             } else if !matches!(k.as_str(), "groups" if v == &json!([]))
@@ -56,6 +60,8 @@ fn merge(dst: &mut Value, patch: &Value) -> Result<(), String> {
             && content.keys().all(|kind| dst[key].get(kind).is_none())
         {
             dst[key] = value.clone();
+        } else if key == "style" && (value.is_object() || value.is_null()) {
+            restyle(dst, value.as_object())
         } else if value.is_object() && dst[key].is_object() {
             merge(&mut dst[key], value)?
         } else if value.is_null() && !matches!(key.as_str(), "cover" | "font" | "source_duration") {
@@ -70,6 +76,31 @@ fn merge(dst: &mut Value, patch: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Changes some of how text is set. A null brings back what is usual.
+fn restyle(text: &mut Value, patch: Option<&serde_json::Map<String, Value>>) {
+    let Some((text, patch)) = text.as_object_mut().zip(patch) else {
+        if let Some(text) = text.as_object_mut() {
+            text.remove("style");
+        }
+        return;
+    };
+    let style = text.entry("style").or_insert_with(|| json!({}));
+    let Some(style) = style.as_object_mut() else {
+        return;
+    };
+    for (key, value) in patch {
+        match (style.get_mut(key).and_then(Value::as_object_mut), value) {
+            (_, Value::Null) => {
+                style.remove(key);
+            }
+            (Some(old), Value::Object(new)) => old.extend(new.clone()),
+            _ => {
+                style.insert(key.clone(), value.clone());
+            }
+        }
+    }
 }
 
 fn set(item: &mut Value, patch: &Value) -> Result<(), String> {
@@ -89,7 +120,7 @@ fn set(item: &mut Value, patch: &Value) -> Result<(), String> {
             if body.get(k).is_none()
                 && !matches!(
                     (kind.as_str(), k.as_str()),
-                    ("Text", "font") | ("Scene", "source_duration")
+                    ("Text", "font" | "style") | ("Scene", "source_duration")
                 )
             {
                 let mut allowed = item.clone();
@@ -164,7 +195,9 @@ fn add(doc: &mut Value, project: &Project, entry: &Value) -> Result<(), String> 
                 );
             }
             if let Some((name, body)) = item["content"].as_object().and_then(|o| o.iter().next()) {
-                label = body["text"].as_str().unwrap_or(name).into();
+                // A clip with several lines has a name of one.
+                let words = body["text"].as_str().unwrap_or(name).split_whitespace();
+                label = words.collect::<Vec<_>>().join(" ");
                 if let Some(id) = body["asset"].as_str()
                     && let Some(asset) = project.asset(id)
                 {

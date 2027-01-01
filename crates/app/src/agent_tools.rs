@@ -476,23 +476,34 @@ fn prepare_write(doc: &mut Project, plan: &local_tools::Plan) -> Answer<()> {
     }
     Ok(())
 }
+const CHANGED: &str = "Project changed. Read project.json again before continuing.";
+
 fn write_plan(
     folder: &Path,
     before: &str,
     prepare: impl FnOnce(&Project) -> Answer<local_tools::Plan>,
 ) -> Answer<String> {
-    let changed = "Project changed. Read project.json again before continuing.";
-    let path = folder.join("project.json");
-    if path.is_symlink() {
-        return Err(changed.into());
+    if folder.join("project.json").is_symlink() {
+        return Err(CHANGED.into());
     }
     let mut doc = tools::load(folder)?;
     if revision(&doc)? != before {
-        return Err(changed.into());
+        return Err(CHANGED.into());
     }
     let plan = prepare(&doc)?;
     let initial = doc.clone();
     prepare_write(&mut doc, &plan)?;
+    replace(folder, &initial, &doc)?;
+    Ok(
+        json!({"status":"applied","details":plan.lines,"selection":plan.selection,
+        "frames_to_render_with_studio_still":plan.frames})
+        .to_string(),
+    )
+}
+
+/// Writes an edit from the agent's process, unless the document is no longer `initial`.
+pub(crate) fn replace(folder: &Path, initial: &Project, doc: &Project) -> Answer<()> {
+    let path = folder.join("project.json");
     // These tools edit only project.json. Studio refreshes the protected
     // scene index and crate files when it saves the completed turn.
     if doc.scenes != initial.scenes {
@@ -500,22 +511,18 @@ fn write_plan(
     }
     let io = "Could not save the edit in the project folder.";
     let mut tmp = tempfile::NamedTempFile::new_in(folder).map_err(|_| io)?;
-    serde_json::to_writer_pretty(&mut tmp, &doc).map_err(|_| io)?;
+    serde_json::to_writer_pretty(&mut tmp, doc).map_err(|_| io)?;
     tmp.as_file().sync_all().map_err(|_| io)?;
     let _guard = emotion_harness::publication(folder).map_err(|_| io)?;
     // Leave interrupted multi-file saves to Studio's recovery path.
     if !matches!(folder.join(".studio-save").symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
         || path.is_symlink()
-        || tools::load(folder)? != initial
+        || tools::load(folder)? != *initial
     {
-        return Err(changed.into());
+        return Err(CHANGED.into());
     }
     tmp.persist(path).map_err(|_| io)?;
-    Ok(
-        json!({"status":"applied","details":plan.lines,"selection":plan.selection,
-        "frames_to_render_with_studio_still":plan.frames})
-        .to_string(),
-    )
+    Ok(())
 }
 
 #[cfg(test)]

@@ -226,6 +226,7 @@ impl Project {
                         if content.font() == Some(&font) {
                             content.set_font(None);
                         }
+                        content.forget_font(&asset);
                     }
                 }
                 self.clips.retain(|c| !c.content.uses(&asset));

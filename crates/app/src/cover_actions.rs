@@ -182,6 +182,7 @@ impl Studio {
         let [width, height] = self.history.project().size.pixels().map(|n| n as f32);
         let words = "Cover title";
         let content = Content::Text {
+            style: Default::default(),
             x: width / 2.0,
             y: height / 2.0,
             size: (width / 12.0).round(),

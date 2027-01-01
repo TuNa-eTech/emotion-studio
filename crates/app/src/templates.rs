@@ -380,6 +380,11 @@ pub fn takes(template: &Template, slot: &Slot) -> String {
             if let Some((room, size)) = tightest {
                 facts.push(format!("one line up to {room:.0} px at {size:.0} px"));
             }
+            let clips = slot.places.iter().map(|p| &p.clip);
+            let boxes = clips.filter_map(|c| c.content.style()?.width);
+            if let Some(width) = boxes.min_by(f32::total_cmp) {
+                facts.push(format!("lines break at {width:.0} px"));
+            }
         }
         Kind::Picture | Kind::Sound => {
             facts.push(match slot.kind {
@@ -479,7 +484,7 @@ pub fn show(store: &Store, id: &str, pictures: bool) -> Answer<String> {
 }
 
 /// The library a project folder is in.
-fn library(folder: &Path) -> Answer<(Library, String)> {
+pub(crate) fn library(folder: &Path) -> Answer<(Library, String)> {
     let gone = "This is not a project of Emotion Studio.";
     let folder = folder.canonicalize().map_err(|_| gone)?;
     let id = folder.file_name().and_then(|n| n.to_str()).ok_or(gone)?;

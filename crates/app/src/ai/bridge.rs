@@ -27,12 +27,12 @@ struct Query {
     body: String,
 }
 impl Query {
-    // Source analysis can decode uncached media for up to one minute.
+    // Source analysis can decode uncached media for up to one minute. Fonts are downloaded.
     fn decode_budget(&self) -> Duration {
-        if matches!(self.args.as_slice(), [cmd, op, _] if cmd == "template" && op == "measure") {
-            Duration::from_secs(60)
-        } else {
-            Duration::ZERO
+        match self.args.as_slice() {
+            [cmd, op, _] if cmd == "template" && op == "measure" => Duration::from_secs(60),
+            [cmd, ..] if cmd == "fonts" => crate::fonts::PATIENCE,
+            _ => Duration::ZERO,
         }
     }
 }
@@ -240,7 +240,16 @@ impl Studio {
                 }
                 return true;
             }
+            if let ["fonts", rest @ ..] = args.as_slice()
+                && rest.first() != Some(&"release")
+            {
+                if let Err(error) = self.add_fonts(rest, draft.as_ref(), &reply) {
+                    let _ = reply.send(Err(error));
+                }
+                return true;
+            }
             match args.as_slice() {
+                ["fonts", "release", ids @ ..] => self.release_fonts(ids),
                 ["tools", rest @ ..] => self.agent_tools(rest, &q.body, draft.as_deref()),
                 ["template", rest @ ..] => self.template_command(rest, &q.body, draft.as_deref()),
                 _ => self.ai_command(&args, &q.body),

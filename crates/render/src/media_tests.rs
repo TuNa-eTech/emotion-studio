@@ -565,5 +565,7 @@ fn only_sources_visible_or_audible_in_the_selection_are_required() {
     attempt(&doc, 15..30).unwrap();
 }
 
+mod fonts;
 mod formats;
 mod golden;
+mod text;

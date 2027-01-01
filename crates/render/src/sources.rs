@@ -1,17 +1,18 @@
 //! The files of a project, opened for drawing and mixing.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
 
-use emotion_project::{Asset, Files, Media, Project};
+use emotion_project::{Asset, Content, Files, Media, Project};
 use fframes::media::{ImageData, ImageMetadata, PreloadedAudioData, VideoMedia};
 use fframes::usvgr::PreloadedImageData;
 use fframes::{AudioData, DynamicMediaProvider, RawFontData};
 
+use crate::font::{Face, missing};
 use crate::probe::read_picture;
 use crate::scene::{Mode, Scenes, draws_itself};
-use crate::{Error, ProjectFont};
+use crate::{Error, ProjectFont, sfnt};
 
 /// Samples per second of everything that is mixed.
 pub const RATE: u32 = 48_000;
@@ -25,7 +26,8 @@ pub(crate) fn light(asset: &str) -> String {
 #[derive(Default)]
 pub(crate) struct Sources {
     files: Arc<Files>,
-    fonts: HashMap<String, ProjectFont>,
+    /// By the SHA-256 of their files, in an order that is the same in the preview and the export.
+    fonts: BTreeMap<String, RawFontData>,
     pictures: HashMap<String, ImageData<'static>>,
     mode: Mode,
     scenes: Option<Arc<Scenes>>,
@@ -59,40 +61,46 @@ impl Sources {
         self
     }
 
+    /// The fonts text is written in. The others of the project are only read when something may
+    /// need them: the code of a scene names its own, and letters a font lacks are in another one.
     fn load_fonts(&mut self, project: &Project) -> Result<(), Error> {
-        let wanted: HashSet<_> = project
-            .clips
-            .iter()
-            .filter_map(|c| match &c.content {
-                emotion_project::Content::Text { font, .. } => font.as_deref(),
-                _ => None,
-            })
-            .collect();
+        let mut wanted: BTreeSet<_> = texts(project).filter_map(|(_, font)| font).collect();
+        self.read_fonts(&wanted)?;
+        let scenes = || project.clips.iter().any(|c| c.content.scene().is_some());
+        let lacking = |(text, font): (&str, Option<&str>)| {
+            let font = font.and_then(|hash| self.fonts.get(hash));
+            let font = font.map_or(INTER, |font| font.data.as_ref().as_ref());
+            !missing(font, text).is_empty()
+        };
+        if (draws_itself() && scenes()) || texts(project).any(lacking) {
+            let own: BTreeSet<_> = project.assets.iter().filter_map(Asset::font).collect();
+            // Text goes on without them.
+            let mode = std::mem::replace(&mut self.mode, Mode::Live);
+            let read = self.read_fonts(&own);
+            self.mode = mode;
+            read?;
+            wanted.extend(own);
+        }
         self.fonts.retain(|hash, _| wanted.contains(hash.as_str()));
-        for hash in wanted {
-            if !self.fonts.contains_key(hash) {
-                let path = self
-                    .files
-                    .font(hash)
-                    .map_err(|e| Error::Custom(e.to_string()))?;
-                let font = ProjectFont::read(&path, hash).map_err(Error::Custom)?;
-                // fframes resolves by style, not file name. Never silently substitute another face.
-                if self.fonts.values().any(|other| other.face == font.face)
-                    || (font.family() == "Inter"
-                        && font.face.weight == 500
-                        && font.face.style == fframes::FontStyle::Normal
-                        && font.bytes() != include_bytes!("../assets/Inter-Medium.ttf"))
-                {
-                    return Err(Error::Custom(format!(
-                        "Conflicting files for {} at the same style and weight.",
-                        font.family()
-                    )));
-                }
-                self.fonts.insert(hash.into(), font);
+        Ok(())
+    }
+
+    /// An exact picture needs every font. A live one shows text without its font in the app's own.
+    fn read_fonts(&mut self, wanted: &BTreeSet<&str>) -> Result<(), Error> {
+        for &hash in wanted {
+            if self.fonts.contains_key(hash) {
+                continue;
+            }
+            let path = self.files.font(hash).map_err(|e| e.to_string());
+            match path.and_then(|path| ProjectFont::read(&path, hash)) {
+                Ok(font) => drop(self.fonts.insert(hash.into(), font.raw)),
+                Err(why) if self.mode == Mode::Exact => return Err(Error::Custom(why)),
+                Err(why) => fframes::log::warn!("cannot read the font {hash}: {why}"),
             }
         }
         Ok(())
     }
+
     /// Reads the pictures of `project` that are new, and forgets those it does not use. Files
     /// that cannot be read are left out.
     pub fn load_pictures(&mut self, project: &Project) -> Result<&Self, Error> {
@@ -143,10 +151,8 @@ impl Sources {
 
     /// What is loaded, the videos of `project` and the font.
     pub fn provider(&self, project: &Project) -> DynamicMediaProvider<'_> {
-        let mut media = fonts();
-        media
-            .fontdata
-            .extend(self.fonts.values().map(|font| font.raw.clone()));
+        let mut media = DynamicMediaProvider::default().with_font(inter(&self.fonts));
+        media.fontdata.extend(self.fonts.values().cloned());
         media.images.clone_from(&self.pictures);
         for (name, sound) in &self.sounds {
             let shared = PreloadedAudioData {
@@ -169,6 +175,20 @@ impl Sources {
         }
         media
     }
+}
+
+/// Leaves out the assets that no clip uses, and refuses if the file of another one is gone. Fonts
+/// stay, as a scene finds them by their family and text takes the letters it lacks from them.
+pub(crate) fn only_used(project: &mut Project, files: &Files) -> Result<(), Error> {
+    let clips = project.clips.iter();
+    let used: HashSet<_> = clips.flat_map(|c| c.content.used_assets()).collect();
+    let gone = |a: &&Asset| used.contains(a.id.as_str()) && !files.asset(a).is_file();
+    if let Some(gone) = project.assets.iter().find(gone) {
+        return Err(Error::MissingRequiredMedia(gone.name.clone()));
+    }
+    let kept = |a: &Asset| a.media == Media::Font || used.contains(a.id.as_str());
+    project.assets = project.assets.iter().filter(|a| kept(a)).cloned().collect();
+    Ok(())
 }
 
 /// Sounds that a scene draws, such as in a waveform.
@@ -204,15 +224,42 @@ fn tell(asset: &Asset, error: &Error) {
     fframes::log::warn!("cannot read {} ({}): {error}", asset.name, asset.file);
 }
 
-fn fonts() -> DynamicMediaProvider<'static> {
-    let font: &'static [u8] = include_bytes!("../assets/Inter-Medium.ttf");
-    DynamicMediaProvider::default().with_font(RawFontData {
+const INTER: &[u8] = include_bytes!("../assets/Inter-Medium.ttf");
+
+/// The app's own font, which also stands in for every font there is not. Without one fframes
+/// leaves the text out.
+fn inter(others: &BTreeMap<String, RawFontData>) -> RawFontData {
+    /// Where fframes looks last, for it is what fontdb calls its serif font.
+    const LAST: &str = "Times New Roman";
+    static INSTEAD: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+    let taken = |font| Face::read(font).is_some_and(|face| face.family == LAST);
+    let data: Arc<dyn AsRef<[u8]> + Send + Sync> = if others.values().any(taken) {
+        Arc::new(INTER)
+    } else {
+        let named = || sfnt::also_known_as(INTER, &[LAST]).unwrap_or_else(|| INTER.to_vec());
+        INSTEAD.get_or_init(|| Arc::new(named())).clone()
+    };
+    RawFontData {
         file_name: "Inter-Medium.ttf".into(),
-        data: Arc::new(font),
+        data,
+    }
+}
+
+/// The first letters of `text` that the app's own font does not have.
+pub fn missing_letters(text: &str) -> Vec<char> {
+    missing(INTER, text)
+}
+
+/// The words of text clips, each with its font.
+fn texts(project: &Project) -> impl Iterator<Item = (&str, Option<&str>)> {
+    let contents = project.clips.iter().map(|c| &c.content);
+    contents.filter_map(|content| match content {
+        Content::Text { text, font, .. } => Some((text.as_str(), font.as_deref())),
+        _ => None,
     })
 }
 
-/// Preflight face conflicts and tampered files before committing a brand edit.
+/// Whether the fonts of every text are there and unchanged, before an edit is made.
 pub fn check_fonts(project: &Project, files: &Files) -> Result<(), Error> {
     Sources::new(&Arc::new(files.clone())).load_fonts(project)
 }

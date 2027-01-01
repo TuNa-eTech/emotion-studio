@@ -332,6 +332,7 @@ impl Review {
                 fill: color,
                 text,
                 font,
+                ..
             } = &c.content
             else {
                 continue;

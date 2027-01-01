@@ -155,6 +155,7 @@ fn alike(a: &Content, b: &Content) -> bool {
                 size,
                 fill,
                 font,
+                style,
                 ..
             },
             Content::Text {
@@ -162,9 +163,10 @@ fn alike(a: &Content, b: &Content) -> bool {
                 size: size2,
                 fill: fill2,
                 font: font2,
+                style: style2,
                 ..
             },
-        ) => y == y2 && size == size2 && fill == fill2 && font == font2,
+        ) => (y, size, fill, font, style) == (y2, size2, fill2, font2, style2),
         _ => false,
     }
 }

@@ -69,6 +69,7 @@ pub struct Studio {
     pub dna_chat: crate::dna_chat::Chat,
     pub dna_editor: crate::dna_editor::Editor,
     pub templates: crate::templates::State,
+    pub fonts: crate::fonts::State,
     pub chat: Chat,
     pub downloads: crate::models::Downloads,
     /// The selected clip while its volume or a fade is being dragged.
@@ -208,6 +209,7 @@ impl Studio {
             dna_chat: Default::default(),
             dna_editor: Default::default(),
             templates: Default::default(),
+            fonts: Default::default(),
             chat: {
                 let choice = prefs.get(CHAT);
                 let saved = choice.is_some();
@@ -364,6 +366,7 @@ impl Studio {
             }
         }
         redraw |= self.poll_scenes();
+        redraw |= self.poll_fonts() | self.poll_picker(tx);
         redraw |= self.pictures.poll();
         redraw |= self.media.posters.poll();
         redraw |= self.review.photos.poll(&mut self.review.notice);

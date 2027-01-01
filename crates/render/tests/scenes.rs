@@ -10,7 +10,7 @@ use emotion_library::Library;
 use emotion_project::{
     Asset, Clip, Content, Edit, Files, Media, Project, Prop, Props, Track, is_scene_name,
 };
-use emotion_render::{Export, FrameRender, PreviewFrame, Progress, Quality};
+use emotion_render::{Export, FrameRender, PreviewFrame, Progress, ProjectFont, Quality};
 
 const IMPORTS: &str = "use emotion_engine::prelude::*;\n
 pub fn draw<'a>(scene: &Scene<'a>, ctx: &FFramesContext<'a, '_>) -> Svgr<'a> {\n";
@@ -42,6 +42,22 @@ const SHADER: &str = r##"
     let glow = Shader::shadertoy("void mainImage(out vec4 c, in vec2 p) { c = vec4(p.x / iResolution.x, 0.0, 1.0, 1.0); }");
     let layer = glow.draw(&scene.frame, ShaderUniforms::new());
     svgr!(<image href={layer.href()} width="1920" height="1080" />)
+}"##;
+
+/// White letters on black, in the family named by the prop `family` or else the font in `font`.
+const LETTERS: &str = r##"
+    let _ = ctx;
+    let family = match scene.text("family", "") {
+        "" => scene.font("font"),
+        family => family.to_owned(),
+    };
+    svgr!(
+        <g>
+            <rect width={scene.width} height={scene.height} fill="#000000" />
+            <text x="100" y="700" font-size="600" font-family={family} font-weight="700"
+                  fill="#ffffff">{"AgAg"}</text>
+        </g>
+    )
 }"##;
 
 struct Film {
@@ -279,6 +295,55 @@ fn a_scene_draws_media_and_shaders() {
     let shader = film.frame(&mut render, 105).unwrap();
     assert!(at(&shader, 0.1, 0.5)[0] < 60 && at(&shader, 0.9, 0.5)[0] > 200);
     assert_eq!(at(&shader, 0.5, 0.5)[2], 255);
+}
+
+#[test]
+#[ignore = "needs the engine"]
+fn a_scene_writes_in_the_fonts_of_the_project() {
+    let mut film = Film::new(&[("letters", LETTERS)]);
+    // Inter Bold, next to the Medium that the app brings along.
+    let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/media_tests/inter-bold.woff2");
+    let bold = ProjectFont::all(&web).unwrap().remove(0);
+    let id = &bold.hash()[..16];
+    let file = Files::font_name(bold.hash()).unwrap();
+    let assets = film.files().assets.clone();
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join(&file), bold.bytes()).unwrap();
+    let family = |name: &str| Props::from([("family".to_owned(), Prop::from(name))]);
+    film.show("letters", WHOLE, family("Inter"));
+    film.show("letters", WHOLE, family("No Such Font"));
+    film.show("letters", WHOLE, [("font".to_owned(), id.into())].into());
+
+    let mut render = FrameRender::new().unwrap();
+    let mut ink = |film: &Film, frame| {
+        let picture = film.frame(&mut render, frame).unwrap();
+        let pixels = picture.bgra.as_chunks::<4>().0.iter();
+        pixels.filter(|pixel| pixel[0] > 128).count()
+    };
+    let inter = ink(&film, 5);
+    assert!(inter > 1000, "{inter}");
+    // Words stay in the picture when nobody has their font.
+    assert_eq!(ink(&film, 105), inter);
+    assert_eq!(ink(&film, 205), inter);
+
+    let asset = Asset {
+        id: id.into(),
+        name: bold.name(),
+        file,
+        media: Media::Font,
+    };
+    film.project.apply(Edit::AddAsset { asset }).unwrap();
+    // By its weight, and by the prop.
+    let heavy = ink(&film, 5);
+    assert!(heavy > inter + inter / 20, "{heavy} {inter}");
+    assert_eq!(ink(&film, 205), heavy);
+
+    // Without the font the scene stays.
+    film.project
+        .apply(Edit::RemoveAsset { asset: id.into() })
+        .unwrap();
+    assert_eq!(film.project.clips.len(), 3);
+    assert_eq!(ink(&film, 205), inter);
 }
 
 #[test]

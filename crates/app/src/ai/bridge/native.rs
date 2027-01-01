@@ -95,13 +95,13 @@ impl Handle {
             return Err("Request too large.".into());
         }
         let (reply, rx) = mpsc::channel();
+        let deadline = Instant::now() + Duration::from_secs(10) + query.decode_budget();
         self.sender
             .try_send((query, reply))
             .map_err(|_| "Studio session closed or busy")?;
         if let Some(wake) = &self.wake {
             wake()
         }
-        let deadline = Instant::now() + Duration::from_secs(10);
         loop {
             match rx.recv_timeout(Duration::from_millis(10)) {
                 Ok(answer) => {
@@ -123,6 +123,7 @@ impl Handle {
     fn explain(&self, reason: &str) -> String {
         let reason = reason
             .replace("studio ai ", "generate with action ")
+            .replace("studio fonts ", "fonts with action ")
             .replace("studio tools run", "run_tool")
             .replace("studio tools place", "run_tool with place")
             .replace("studio tools list", "the run_tool definition");
@@ -151,9 +152,18 @@ impl Editor for Handle {
         if let Some(answer) = crate::templates::agent::answer(args, &self.folder, doc) {
             return answer;
         }
+        if let Some(words) = crate::fonts::answer(args, &self.folder, doc) {
+            return Ok(words);
+        }
         let mut result = self
             .send(args, body, doc, || stop.stopped())
             .map_err(|e| self.explain(&e))?;
+        if let ["fonts", "release", ids @ ..] = args {
+            doc.release_fonts(ids);
+        }
+        if let ["fonts", ..] = args {
+            return Ok(result["report"].as_str().unwrap_or_default().into());
+        }
         if let ["template", ..] = args {
             if result.get("filled").is_none() {
                 let words = |key: &str| result[key].as_str().unwrap_or_default().to_owned();
@@ -219,6 +229,9 @@ impl Editor for Handle {
     }
     fn samples(&self, template: &str) -> Vec<(String, Picture)> {
         crate::templates::agent::samples(&self.folder, template)
+    }
+    fn notes(&self, saved: &Project) -> Vec<String> {
+        crate::fonts::notes(saved, &crate::tools::files(&self.folder))
     }
     fn published(&mut self, saved: &Project, stop: &Stop<'_>) {
         if std::mem::take(&mut self.filled) {

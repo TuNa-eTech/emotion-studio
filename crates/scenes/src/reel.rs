@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use emotion_project::{Content, Project, Track};
+use emotion_project::{Content, Media, Project, Track};
 
 use crate::host::{Hosts, Trouble};
 use crate::wire::Ask;
@@ -127,7 +127,10 @@ fn lay_out(project: &Project, scale: f64) -> (Project, HashMap<String, u32>, f64
         clips.push(clip);
     }
     let mut assets = project.assets.clone();
-    assets.retain(|asset| clips.iter().any(|clip| clip.content.uses(&asset.id)));
+    // The code can name a font by its family, which no clip tells.
+    assets.retain(|asset| {
+        asset.media == Media::Font || clips.iter().any(|clip| clip.content.uses(&asset.id))
+    });
     let track = Track {
         id: "scenes".into(),
         ..Track::default()

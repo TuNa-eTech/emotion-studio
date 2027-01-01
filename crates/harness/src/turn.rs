@@ -348,8 +348,10 @@ impl Conversation<'_> {
                 };
                 let output = self.steps.execute(&mut context, &call["function"]);
                 self.stop.deadline += context.waited;
-                if matches!(output, Ok(Output::Filled(_))) {
-                    self.work.allow();
+                match &output {
+                    Ok(Output::Filled(_)) => self.work.allow(),
+                    Ok(Output::Released(_, texts)) => self.work.release_fonts(texts),
+                    _ => {}
                 }
                 output
             };
@@ -376,6 +378,7 @@ impl Conversation<'_> {
             return;
         }
         let status = self.work.check(self.folder, host, &self.stop);
+        let mut notes = String::new();
         let summary = match &status {
             Ok(text) => text.as_str(),
             Err(error) => {
@@ -388,9 +391,11 @@ impl Conversation<'_> {
             && let Some(editor) = host.editor()
         {
             editor.published(&self.work.good, &self.stop);
+            let lines = editor.notes(&self.work.good).into_iter();
+            notes = lines.map(|line| line + "\n").collect();
         }
         for index in results.pending.drain(..) {
-            results.text[index].insert_str(0, &format!("{summary}\n"));
+            results.text[index].insert_str(0, &format!("{summary}\n{notes}"));
         }
     }
 
@@ -478,7 +483,7 @@ struct Results {
 impl Results {
     fn push(&mut self, output: Result<Output, String>) {
         let text = match output {
-            Ok(Output::Edited(text) | Output::Filled(text)) => {
+            Ok(Output::Edited(text) | Output::Filled(text) | Output::Released(text, _)) => {
                 self.pending.push(self.text.len());
                 text
             }

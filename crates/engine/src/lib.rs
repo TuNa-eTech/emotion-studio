@@ -95,11 +95,12 @@ fn open() -> Result<(Arc<Project>, Arc<Files>)> {
     let here = std::env::current_dir()?;
     let folder = here.ancestors().find(|f| f.join("project.json").is_file());
     let folder: PathBuf = folder.ok_or("There is no project.json here.")?.into();
-    let project: Project = serde_json::from_slice(&fs::read(folder.join("project.json"))?)?;
+    let mut project: Project = serde_json::from_slice(&fs::read(folder.join("project.json"))?)?;
     if project.version > VERSION {
         return Err("The project was made by a newer version of Emotion Studio.".into());
     }
     project.check()?;
+    project.upgrade();
     let files = Files {
         assets: folder.join("assets"),
         cache: folder.join(".cache"),

@@ -59,9 +59,13 @@ pub fn run(context: &mut Context<'_, '_>, args: &Value) -> Result<Output, String
     };
     if !log.is_empty() {
         let text = match &mut result {
-            Ok(Output::Reply(text) | Output::Edited(text) | Output::Filled(text)) | Err(text) => {
-                text
-            }
+            Ok(
+                Output::Reply(text)
+                | Output::Edited(text)
+                | Output::Filled(text)
+                | Output::Released(text, _),
+            )
+            | Err(text) => text,
         };
         text.push('\n');
         text.push_str(&log);

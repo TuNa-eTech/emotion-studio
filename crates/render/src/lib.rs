@@ -4,7 +4,7 @@
 mod composition;
 mod export;
 mod font;
-pub use font::ProjectFont;
+pub use font::{InstalledFont, ProjectFont, installed_fonts};
 mod light;
 #[cfg(test)]
 mod media_tests;
@@ -14,8 +14,10 @@ mod preview;
 mod probe;
 mod rewrap;
 mod scene;
+mod sfnt;
 mod sound;
 mod sources;
+mod text;
 
 pub use backend::EXPORT_FORMAT;
 pub use composition::Composition;
@@ -31,7 +33,7 @@ pub type Error = fframes::FFramesRendererError;
 
 pub use scene::{Scene, SceneSet, install_scenes};
 pub use sound::{OpenSpeaker, PEAKS, Speaker, peak, peaks};
-pub use sources::{RATE, check_fonts};
+pub use sources::{RATE, check_fonts, missing_letters};
 
 #[cfg(all(target_os = "macos", not(feature = "software-renderer")))]
 mod backend {

@@ -49,6 +49,39 @@ fn atomic_edits_and_defaults() {
 }
 
 #[test]
+fn a_text_style_changes_field_by_field() {
+    let mut p = sample(1);
+    let before = p.clone();
+    let mut style = |to: Value| {
+        let edits = json!({"edits":[{"op":"set","id":"c0","fields":{"style":to}}]});
+        edit::edit(&mut p, &edits)?;
+        Ok::<_, String>(json!(p.clips[0].content)["Text"]["style"].clone())
+    };
+    let outline = json!({"color":"#000000","width":0.05});
+    style(json!({"width":900,"spacing":0,"outline":outline})).unwrap();
+    // The rest stays, also inside the outline.
+    let mixed = style(json!({"align":"Left","outline":{"color":"#ffffff"}})).unwrap();
+    assert_eq!(mixed["align"], "Left");
+    assert_eq!(mixed["width"], 900.0);
+    assert_eq!(mixed["outline"]["color"], "#ffffff");
+    assert!(mixed["outline"]["width"].is_number() && mixed.get("spacing").is_none());
+    // A null takes something away, whether it is there or not.
+    let less = style(json!({"outline":null,"shadow":null})).unwrap();
+    assert_eq!(less, json!({"width":900.0,"align":"Left"}));
+    let error = style(json!({"letterSpacing":1})).unwrap_err();
+    assert!(
+        error.contains("letterSpacing") && error.contains("spacing"),
+        "{error}"
+    );
+    assert!(style(Value::Null).unwrap().is_null());
+    assert_eq!(p, before);
+
+    let wrong = json!({"edits":[{"op":"set","id":"c0","fields":{"style":{"line":40}}}]});
+    edit::edit(&mut p, &wrong).unwrap();
+    assert!(p.review(&before)[0].to_string().contains("style.line"));
+}
+
+#[test]
 fn scene_ranges_whitespace_and_duplicate_matches() {
     let mut p = sample(1);
     scene::edit(

@@ -207,7 +207,6 @@ fn changes(before: &Scenes, now: &Scenes, ours: &Scenes) -> Vec<Edit> {
 /// The numbers a scene lets the person set, with their least and most: lines such as
 /// `//! speed: 0..4` at its top.
 pub fn ranges(source: &str) -> Vec<(String, [f64; 2])> {
-    let comments = source.lines().map_while(|line| line.strip_prefix("//!"));
     let range = |line: &str| {
         let (name, rest) = line.split_once(':')?;
         let (least, rest) = rest.split_once("..")?;
@@ -216,7 +215,21 @@ pub fn ranges(source: &str) -> Vec<(String, [f64; 2])> {
         let fits = least.is_finite() && most.is_finite() && least < most;
         fits.then(|| (name.trim().to_owned(), [least, most]))
     };
-    comments.filter_map(range).collect()
+    comments(source).filter_map(range).collect()
+}
+
+/// The props for which the person picks a font: lines such as `//! title_font: font`.
+pub fn font_props(source: &str) -> Vec<String> {
+    let prop = |line: &str| {
+        let (name, kind) = line.split_once(':')?;
+        (kind.split([',', ' ']).find(|w| !w.is_empty()) == Some("font"))
+            .then(|| name.trim().to_owned())
+    };
+    comments(source).filter_map(prop).collect()
+}
+
+fn comments(source: &str) -> impl Iterator<Item = &str> {
+    source.lines().map_while(|line| line.strip_prefix("//!"))
 }
 
 #[cfg(test)]
@@ -284,5 +297,8 @@ mod tests {
             ranges(source),
             [("speed".into(), [0.0, 4.0]), ("size".into(), [0.5, 2.5])]
         );
+        let source = "//! title_font: font\n//! number_font:font, for the digits\n\
+                      //! Uses: fonts\n//! speed: 0..4\n\n//! late: font\n";
+        assert_eq!(font_props(source), ["title_font", "number_font"]);
     }
 }

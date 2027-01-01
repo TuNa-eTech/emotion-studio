@@ -12,7 +12,7 @@ use fframes_skia_renderer::{SkiaFFramesRenderer, SkiaPipelineConfig};
 
 use crate::Error;
 use crate::composition::with_composition;
-use crate::sources::{RATE, Sources};
+use crate::sources::{RATE, Sources, only_used};
 
 const AUDIO_BITRATE: i64 = 256_000;
 
@@ -126,17 +126,7 @@ pub fn export_range(
         heard.contains(&c.id)
             || (c.content.is_drawn() && project.tracks.iter().any(|t| t.id == c.track && !t.hidden))
     });
-    let used: std::collections::HashSet<_> = cut
-        .clips
-        .iter()
-        .flat_map(|c| c.content.used_assets())
-        .collect();
-    cut.assets.retain(|a| used.contains(a.id.as_str()));
-    for asset in &cut.assets {
-        if !files.asset(asset).is_file() {
-            return Err(Error::MissingRequiredMedia(asset.name.clone()));
-        }
-    }
+    only_used(&mut cut, files)?;
     let project = Arc::new(cut);
     let mut sources = Sources::new(files);
     sources.load_pictures(&project)?;

@@ -98,7 +98,7 @@ impl Head {
     fn read(dir: &Path, id: &str) -> Result<Self> {
         let path = dir.join(HEAD);
         let Format { format } = files::read(&path)?;
-        if format != FORMAT {
+        if !(1..=FORMAT).contains(&format) {
             return Err("This video template needs a newer Emotion Studio.".into());
         }
         let head: Self = files::read(&path)?;
@@ -176,6 +176,7 @@ impl Store {
         }
         let mut version: Version = files::read(&dir.join(format!("v{revision}.json")))?;
         version.template.check()?;
+        version.template.upgrade();
         if version.revision != revision {
             return Err("Cannot read this video template. Original data retained.".into());
         }
@@ -512,6 +513,7 @@ mod tests {
         };
         let shown = |id: &str| project.asset(id).unwrap().content([1920, 1080]).unwrap();
         let words = Content::Text {
+            style: Default::default(),
             x: 960.0,
             y: 200.0,
             size: 90.0,
@@ -707,7 +709,7 @@ mod tests {
         let saved = desk.save(None, &desk.template()).unwrap();
         let store = desk.library.templates();
         let head = store.dir(&saved.id).unwrap().join(HEAD);
-        let newer = r#"{"format":2,"shape":"unknown"}"#;
+        let newer = r#"{"format":99,"shape":"unknown"}"#;
         fs::write(&head, newer).unwrap();
         let catalog = store.list().unwrap();
         assert_eq!((catalog.templates.len(), catalog.newer), (0, 1));

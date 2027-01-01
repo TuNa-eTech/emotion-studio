@@ -37,6 +37,7 @@ mod emotion;
 mod export;
 mod file_access;
 mod finder;
+mod fonts;
 mod importer;
 mod layout;
 mod local_tools;

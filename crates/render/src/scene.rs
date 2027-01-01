@@ -13,6 +13,7 @@ use fframes::usvgr::PreloadedImageData;
 use fframes::{FFramesContext, FFramesSyncedVideoFrame, Frame, Svgr, svgr};
 
 use crate::composition::placed;
+use crate::font::alias;
 use crate::sources::light;
 use crate::{Error, FONT};
 
@@ -52,6 +53,18 @@ impl<'a> Scene<'a> {
         match self.props.get(name) {
             Some(Prop::Flag(flag)) => *flag,
             _ => otherwise,
+        }
+    }
+
+    /// The `font-family` of the font whose asset id is in a prop, and else Inter. A family, such
+    /// as "Playfair Display", stays as it is.
+    pub fn font(&self, name: &str) -> String {
+        // The id of a font is the first half of what its own family is made of.
+        let is_id = |id: &str| id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        match self.text(name, "") {
+            "" => FONT.into(),
+            id if is_id(id) => alias(id),
+            family => family.into(),
         }
     }
 

@@ -21,7 +21,8 @@ pub use fill::fill;
 pub use items::{Item, Seen, What, facts, items};
 
 /// The template format this code writes. It has nothing to do with [`crate::VERSION`].
-pub const FORMAT: u32 = 1;
+/// 2 adds styles and lines to text.
+pub const FORMAT: u32 = 2;
 
 /// What becomes of a part of the finished video.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -315,6 +316,19 @@ impl Template {
         }
     }
 
+    /// Brings a template of an older format up to this one. It makes the same videos as before.
+    pub fn upgrade(&mut self) {
+        if self.format < 2 {
+            let places = self.slots.iter_mut().flat_map(|s| &mut s.places);
+            let samples = self.remake.iter_mut().filter_map(|r| r.sample.as_mut());
+            let kept = self.kept.iter_mut().map(|k| &mut k.clip);
+            for clip in kept.chain(places.map(|p| &mut p.clip)).chain(samples) {
+                clip.content.join_lines();
+            }
+        }
+        self.format = FORMAT;
+    }
+
     /// Fonts its words need, by the digest in their file name.
     pub fn fonts(&self) -> BTreeSet<&str> {
         let places = self.slots.iter().flat_map(|s| &s.places).map(|p| &p.clip);
@@ -333,7 +347,7 @@ impl Template {
 
     /// Checks one from outside. Newer ones are never half understood.
     pub fn check(&self) -> Result<(), String> {
-        if self.format != FORMAT {
+        if !(1..=FORMAT).contains(&self.format) {
             return Err("This video template needs a newer Emotion Studio.".into());
         }
         let broken = || "This video template cannot be read.".to_owned();

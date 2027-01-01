@@ -190,6 +190,7 @@ impl Variant {
             fill: c.into(),
         };
         let text = |x: f32, y: f32, size: f32, c: &str, t: &str| Content::Text {
+            style: Default::default(),
             font: None,
             x,
             y,

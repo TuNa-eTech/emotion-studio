@@ -9,6 +9,7 @@ fn text(id: &str, start: u32) -> Clip {
         duration: 12,
         label: id.into(),
         content: Content::Text {
+            style: Default::default(),
             font: None,
             x: 900.,
             y: 700.,

@@ -34,6 +34,10 @@ impl Editor for EditorHost {
         draft: &mut Project,
         _: &Stop<'_>,
     ) -> Result<String, String> {
+        if let ["fonts", "release", ids @ ..] = args {
+            draft.release_fonts(ids);
+            return Ok("released".into());
+        }
         if args == ["status", "7"] {
             self.waiting.as_ref().unwrap().send(()).unwrap();
             return Ok(json!([{"state":"Running"}]).to_string());
@@ -52,6 +56,7 @@ impl Editor for EditorHost {
                 start: 0,
                 duration: 60,
                 content: emotion_project::Content::Text {
+                    style: Default::default(),
                     x: 960.0,
                     y: 500.0,
                     size: 90.0,
@@ -177,6 +182,51 @@ fn a_filled_template_brings_its_font_and_its_locked_track() {
     assert!(doc.tracks[0].locked);
     let clip = doc.clip("order").unwrap();
     assert_eq!(clip.start, 0, "a locked track of the template is safe");
+}
+
+#[test]
+fn text_leaves_its_brand_font_once_it_is_released() {
+    let mut base = Project::demo();
+    let brand = "a".repeat(64);
+    let mut copy = base.clip("title").unwrap().clone();
+    copy.id = "order".into();
+    copy.start = base.duration;
+    base.clips.push(copy);
+    for clip in &mut base.clips {
+        clip.content.set_font(Some(&brand));
+    }
+    base.settle();
+    let c = Case::new(base);
+    let req = c.request();
+    let plain = |id: &str| edit(json!({"op":"set","id":id,"fields":{"font":null}}));
+    let mut script = Script::new(vec![
+        vec![plain("title")],
+        vec![tool("fonts", json!({"action":"release","ids":["title"]}))],
+        vec![plain("order")],
+    ]);
+    let mut host = EditorHost {
+        folder: req.folder.clone(),
+        budget: Duration::ZERO,
+        waiting: None,
+        builds: 0,
+        published: 0,
+    };
+    let (tx, rx) = mpsc::channel();
+    let _run = Run::native(
+        || {},
+        move |link| {
+            let result = run(link, &mut script, &mut host, req);
+            tx.send(host).unwrap();
+            result
+        },
+    );
+    assert_eq!(
+        rx.recv_timeout(Duration::from_secs(3)).unwrap().published,
+        1
+    );
+    let doc = c.lib.load(&c.id).unwrap();
+    let font = |id: &str| doc.clip(id).unwrap().content.font();
+    assert_eq!((font("title"), font("order")), (None, Some(brand.as_str())));
 }
 
 #[test]

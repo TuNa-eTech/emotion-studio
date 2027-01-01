@@ -32,6 +32,7 @@ fn sound(id: &str, name: &str, seconds: u32) -> Asset {
 
 fn text(words: &str) -> Content {
     Content::Text {
+        style: Default::default(),
         x: 540.0,
         y: 300.0,
         size: 96.0,

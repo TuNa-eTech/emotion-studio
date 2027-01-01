@@ -7,7 +7,7 @@ use super::{
     Choice, Code, FORMAT, Follow, Framing, Item, Kept, Kind, Length, Place, Plan, Remake, Report,
     Role, Seen, Slot, Template, Value, Values, What, called, clock, fill, items,
 };
-use crate::{Clip, Content, Project, Scenes};
+use crate::{Clip, Content, Media, Project, Scenes};
 
 /// Longest slot id, name, hint and note on a template, in letters.
 const LONGEST: [usize; 4] = [40, 80, 240, 600];
@@ -288,8 +288,15 @@ fn build(project: &Project, items: &[Item], plan: &Plan) -> (Template, Values) {
         .flat_map(|k| k.clip.content.used_assets())
         .collect();
     let files = project.assets.iter();
+    // The code of a scene can name a font by its family, so they all come along.
+    let scenes = || {
+        template
+            .kept
+            .iter()
+            .any(|k| k.clip.content.scene().is_some())
+    };
     template.assets = files
-        .filter(|a| used.contains(a.id.as_str()))
+        .filter(|a| used.contains(a.id.as_str()) || (a.media == Media::Font && scenes()))
         .cloned()
         .collect();
     let drawn = template
@@ -433,6 +440,8 @@ fn place(project: &Project, item: &Item, choice: &Choice, run: &[&Clip], follow:
         .and_then(|a| a.media.size());
     let framing = size.and_then(|size| framing(&clip.content, size, project.size.pixels()));
     let room = match clip.content {
+        // Its lines break where its box ends.
+        Content::Text { ref style, .. } if style.width.is_some() => None,
         Content::Text { x, .. } => {
             let across = project.size.pixels()[0] as f32;
             Some((2.0 * x.min(across - x) * AIR).max(0.0))

@@ -15,6 +15,7 @@ fn clip(id: &str, track: &str, start: u32, duration: u32, content: Content) -> C
 }
 fn words(text: &str, y: f32, size: f32) -> Content {
     Content::Text {
+        style: Default::default(),
         x: 960.,
         y,
         size,
@@ -346,6 +347,7 @@ pub fn solve(c: &Case, p: &mut Project) {
     match c.id.as_str() {
         "title" => {
             p.clips[2].content = Content::Text {
+                style: Default::default(),
                 x: 960.,
                 y: 480.,
                 size: 96.,

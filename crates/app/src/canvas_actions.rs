@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use emotion_project::{Content, Edit, Project, Size};
+use emotion_project::{Content, Edit, Project, Size, TextStyle};
 use rune::{Key, KeyEvent, TextEdit, Tx};
 
+use crate::canvas::Typography;
 use crate::layout::Panel;
 use crate::post::Tab;
 use crate::request::Message;
@@ -23,6 +24,7 @@ impl Studio {
         match &event.key {
             Key::Escape if self.canvas.is_full() => self.toggle_full_screen(tx),
             Key::Escape if self.canvas.asking.is_some() => self.canvas.asking = None,
+            Key::Escape if self.canvas.typography.is_some() => self.canvas.typography = None,
             Key::Escape if self.canvas.palette => self.canvas.palette = false,
             Key::Text(text) if text.eq_ignore_ascii_case("f") => self.toggle_full_screen(tx),
             Key::Text(text) if text.eq_ignore_ascii_case("a") => self.ask(tx),
@@ -55,7 +57,7 @@ impl Studio {
         let before = selected.clone();
         self.canvas.press(x, y, add, selected, &project);
         if *selected != before {
-            self.canvas.palette = false;
+            (self.canvas.palette, self.canvas.typography) = (false, None);
         }
         self.keep_asking();
     }
@@ -150,6 +152,77 @@ impl Studio {
                 self.canvas.color = TextEdit::new(now.unwrap_or_default());
             }
         }
+    }
+
+    // Typography
+
+    /// Opens or closes the panel with how the selected text is set.
+    pub fn toggle_typography(&mut self) {
+        let content = self.selected_content().map(|(_, content)| content);
+        let text = content.filter(|content| content.style().is_some());
+        let font = text.and_then(|content| {
+            let path = self.projects.files().font(content.font()?).ok()?;
+            emotion_render::ProjectFont::read(&path, content.font()?).ok()
+        });
+        let panel = text.map(|_| Typography {
+            draft: None,
+            weights: font.as_ref().and_then(|font| font.weights()),
+            usual: font.as_ref().map_or(500, |font| font.weight()),
+        });
+        let closed = self.canvas.typography.is_none();
+        self.canvas.typography = panel.filter(|_| closed);
+        self.canvas.palette = false;
+    }
+
+    /// Changes how the selected text is set. Only the preview shows it until it is `done`.
+    pub fn restyle(&mut self, done: bool, change: impl FnOnce(&mut TextStyle)) {
+        if self.locked() {
+            return;
+        }
+        let Some((clip, before)) = self.selected_content() else {
+            return;
+        };
+        let (clip, mut content, before) = (clip.to_owned(), before.clone(), before.clone());
+        let Some(style) = content.style_mut() else {
+            return;
+        };
+        change(style);
+        let draft = (!done).then(|| style.clone());
+        if let Some(panel) = &mut self.canvas.typography {
+            panel.draft = draft;
+        }
+        let edits = match content == before {
+            true => Vec::new(),
+            false => vec![Edit::SetContent { clip, content }],
+        };
+        match done && !edits.is_empty() {
+            true => self.edit_shown("Change typography", edits),
+            false => self.try_edits(edits),
+        }
+    }
+
+    pub fn cancel_restyle(&mut self) {
+        if let Some(panel) = &mut self.canvas.typography {
+            panel.draft = None;
+        }
+        self.try_edits(Vec::new());
+    }
+
+    /// Breaks the lines of the selected text in a box as wide as it is now, or no more.
+    pub fn toggle_wrapping(&mut self) {
+        let found = self
+            .selected_content()
+            .and_then(|(clip, _)| self.canvas.find(clip));
+        let Some([_, _, wide, _]) = found else {
+            return;
+        };
+        let most = self.shown().size.pixels()[0] as f32 * 0.9;
+        self.restyle(true, |style| {
+            style.width = match style.width {
+                Some(_) => None,
+                None => Some(wide.min(most).round().max(1.0)),
+            };
+        });
     }
 
     // Words

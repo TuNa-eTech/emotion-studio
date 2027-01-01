@@ -11,10 +11,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{describe, draft, list, make, show};
-use crate::ai::{bridge, delivery};
+use crate::ai::bridge;
 use crate::studio::Studio;
 use crate::tools;
-use crate::watch::Watcher;
 
 const CHANGED: &str = "The project changed. Read it again before you continue.";
 const USAGE: &str = "studio template facts | save JSON | list | show ID | fill JSON | measure ID. \
@@ -137,7 +136,8 @@ impl Studio {
     pub(crate) fn known(&self, before: &Arc<Project>) -> Arc<Project> {
         let turn = self.templates.turn.as_ref();
         let turn = turn.filter(|t| Arc::ptr_eq(&t.before, before));
-        turn.map_or_else(|| before.clone(), |t| t.allowed.clone())
+        let known = turn.map_or(before, |t| &t.allowed);
+        self.fonts.released(known.clone())
     }
 
     /// New media changed the document the turn began with.
@@ -271,7 +271,7 @@ impl Studio {
             .cloned()
             .collect();
         // The files come first and stay when the fill is undone, like any other media.
-        self.deliver_template(&new)?;
+        self.register_in_turn("Template media", &new)?;
         let mut allowed = filled.clone();
         for track in &mut allowed.tracks {
             track.locked = false;
@@ -333,48 +333,17 @@ impl Studio {
         })
     }
 
-    fn deliver_template(&mut self, assets: &[emotion_project::Asset]) -> Answer<()> {
-        self.finish_writing();
-        self.save();
-        self.projects.saver.flush();
-        let working = self.chat.working.as_ref().ok_or("No active turn")?;
-        let old = working.before.clone();
-        let mut allowed = self.known(&old);
-        let library = self.projects.library().clone();
-        let open = self.projects.open.clone();
-        let working = self.chat.working.as_mut().ok_or("No active turn")?;
-        delivery::register_as(
-            "Template media",
-            &library,
-            &open,
-            &mut self.history,
-            &mut working.before,
-            &mut allowed,
-            assets,
-        )?;
-        self.rebase_template(&old, allowed);
-        let fps = self.history.project().fps;
-        let files = self.projects.files();
-        for asset in assets {
-            self.media.importer.prepare(asset, &files, fps);
-        }
-        Ok(())
-    }
-
     /// Reads the agent's document against `allowed` from here on.
     fn follow_fill(&mut self, allowed: Project, base: Project, after: Project) -> Answer<()> {
         let folder = self.projects.library().folder(&self.projects.open);
-        let waker = self.chat.waker();
-        let working = self.chat.working.as_mut().ok_or("No active turn")?;
+        let working = self.chat.working.as_ref().ok_or("No active turn")?;
+        let before = working.before.clone();
         let allowed = Arc::new(allowed);
         emotion_library::keep_before(&folder, &allowed)
             .map_err(|_| "Could not prepare the project folder.")?;
-        if !working.watcher.finished() {
-            let folder = folder.canonicalize().unwrap_or(folder);
-            working.watcher = Watcher::spawn(folder, allowed.clone(), waker);
-        }
+        self.review_against(allowed.clone());
         self.templates.turn = Some(Turn {
-            before: working.before.clone(),
+            before,
             allowed,
             base,
             after,
@@ -409,4 +378,4 @@ impl Studio {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -183,6 +183,10 @@ pub enum State {
 pub enum Note {
     /// The turn changed the project.
     Changed,
+    /// It brought fonts into the project, such as "Playfair Display (Regular, Bold)".
+    Fonts(String),
+    /// These texts left the font of their brand kit.
+    Released(String),
     Stopped,
     Interrupted,
     /// The document was wrong, so the agent was asked to fix it.
@@ -480,7 +484,7 @@ impl Conversation {
     pub fn went_wrong(&self, turn: std::ops::Range<usize>) -> bool {
         let mut items = self.items.get(turn).into_iter().flatten();
         items
-            .any(|i| matches!(i, Item::Note(note) if !matches!(note, Note::Changed | Note::Fixing)))
+            .any(|i| matches!(i, Item::Note(note) if !matches!(note, Note::Changed | Note::Fonts(_) | Note::Released(_) | Note::Fixing)))
     }
 
     pub fn may_bill(&self, turn: std::ops::Range<usize>) -> bool {

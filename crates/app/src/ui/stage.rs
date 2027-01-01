@@ -9,6 +9,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use super::{icons, picks};
 use crate::canvas::{Fit, Safe};
+use crate::fonts::picker::Target;
 use crate::projects::count;
 use crate::request::Kind;
 use crate::studio::Studio;
@@ -20,14 +21,17 @@ const HANDLE: f32 = 9.0;
 /// The side of a number on an element.
 const NUMBER: f32 = 16.0;
 
-const BAR: f32 = 370.0;
+const BAR: f32 = 400.0;
 /// Its width with the field for the agent.
 const ASKING: f32 = 340.0;
 const BAR_ROW: f32 = 36.0;
+/// Lines of text in the field for the words, and what each adds to its row.
+const LINES: usize = 4;
+const LINE: f32 = 20.0;
 /// Space between the bar and the element, or the stage's edge.
 const AWAY: f32 = 10.0;
 
-const COLORS: [(&str, &str); 7] = [
+pub(super) const COLORS: [(&str, &str); 7] = [
     ("#ffffff", "White"),
     ("#0b1020", "Black"),
     ("#4f46e5", "Indigo"),
@@ -290,7 +294,15 @@ fn handles(s: &Studio, fit: Fit) -> Vec<El> {
         ("handle-sw", 0.0, 1.0, Cursor::ResizeNesw),
         ("handle-se", 1.0, 1.0, Cursor::ResizeNwse),
     ];
-    let corner = |(key, right, down, cursor)| {
+    let sides = [
+        ("handle-w", 0.0, 0.5, Cursor::ResizeEw),
+        ("handle-e", 1.0, 0.5, Cursor::ResizeEw),
+    ];
+    // Only text has a width of its own, and there has to be room between the corners.
+    let content = s.selected_content().map(|(_, content)| content);
+    let text = content.is_some_and(|c| c.style().is_some()) && height > 2.5 * HANDLE;
+    let sides = sides.into_iter().filter(|_| text);
+    let handle = |(key, right, down, cursor)| {
         let (x, y) = (x + width * right, y + height * down);
         el().key(key)
             .absolute(x - HANDLE / 2.0, y - HANDLE / 2.0)
@@ -300,7 +312,7 @@ fn handles(s: &Studio, fit: Fit) -> Vec<El> {
             .border(1.5, on_stage())
             .cursor(cursor)
     };
-    corners.map(corner).into()
+    corners.into_iter().chain(sides).map(handle).collect()
 }
 
 fn on_drag(s: &mut Studio, drag: &mut Drag, tx: &mut Tx) {
@@ -345,10 +357,15 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
         .into_iter()
         .filter(|open| *open)
         .count();
-    let height = rows as f32 * BAR_ROW;
+    let lines = writing.map_or(1, |(_, edit, _)| {
+        edit.text.split('\n').count().clamp(1, LINES)
+    });
+    let more = (lines - 1) as f32 * LINE;
+    let height = rows as f32 * BAR_ROW + more;
     let width = if asking.is_some() { ASKING } else { BAR };
     let width = width.min(stage[0] - 2.0 * AWAY);
     let [left, top] = beside(rect, [width, height], stage);
+    s.canvas.bar_above.set(top < rect[1]);
     let bar = col()
         .key("element-bar")
         .role("toolbar")
@@ -364,9 +381,10 @@ fn bar(s: &Studio, fit: Fit, stage: [f32; 2], free: bool, k: &Kit) -> Option<El>
         .child(main_row(s, content, width, k))
         .children(asking.map(|edit| ask_row(edit, k)));
     let bar = bar.children(writing.map(|(_, edit, _)| {
-        line().key("words-row").child(
-            rune_kit::TextInput::new(edit)
+        line().key("words-row").h(BAR_ROW + more).child(
+            rune_kit::TextArea::new(edit)
                 .width(None)
+                .auto_grow(lines, lines)
                 .label("Text content")
                 .on_edit_opt(|s: &mut Studio| s.canvas.writing.as_mut().map(|w| &mut w.1))
                 .on_submit(|s: &mut Studio, tx: &mut Tx| {
@@ -403,7 +421,7 @@ fn leave_words(s: &Studio, tx: &mut Tx) {
 }
 
 /// Where something goes that belongs to a part of the picture: below it, else above, else at the
-/// bottom of the stage.
+/// edge of the stage where it covers less of it.
 fn beside(rect: [f32; 4], [width, height]: [f32; 2], stage: [f32; 2]) -> [f32; 2] {
     let left = rect[0] + (rect[2] - width) / 2.0;
     let left = left.clamp(AWAY, (stage[0] - width - AWAY).max(AWAY));
@@ -412,6 +430,7 @@ fn beside(rect: [f32; 4], [width, height]: [f32; 2], stage: [f32; 2]) -> [f32; 2
     let top = match () {
         () if below <= last => below,
         () if above >= AWAY => above,
+        () if AWAY + height - rect[1] < rect[1] + rect[3] - last => AWAY,
         () => last.max(AWAY),
     };
     [left, top]
@@ -452,19 +471,15 @@ fn ask_row(edit: &rune::TextEdit, k: &Kit) -> El {
         }))
 }
 
-/// The fonts the selected text can be written in, once the project has some.
+/// The fonts the selected text can be written in.
 fn fonts(s: &Studio, menu: rune::PopupMenu) -> rune::PopupMenu {
     let project = s.history.project();
     let now = s.selected_content().and_then(|(_, content)| {
         content.text()?;
         Some(content.font())
     });
-    let imported: Vec<_> = project
-        .assets
-        .iter()
-        .filter(|a| a.font().is_some())
-        .collect();
-    let Some(now) = now.filter(|now| now.is_some() || !imported.is_empty()) else {
+    let imported = project.assets.iter().filter(|a| a.font().is_some());
+    let Some(now) = now else {
         return menu;
     };
     let free = !s.chat.is_working();
@@ -475,10 +490,12 @@ fn fonts(s: &Studio, menu: rune::PopupMenu) -> rune::PopupMenu {
     };
     menu.separator()
         .item(item("", "Font: Inter".into(), now.is_none()))
-        .items(imported.into_iter().map(|a| {
+        .items(imported.map(|a| {
             let name = a.name.rsplit_once('.').map_or(&*a.name, |(name, _)| name);
             item(&a.id, format!("Font: {name}"), a.font() == now)
         }))
+        .item(rune::PopupItem::new("more-fonts", "More fonts…").enabled(free))
+        .item(rune::PopupItem::new("typography", "Typography…").enabled(free))
 }
 
 fn line() -> El {
@@ -521,6 +538,22 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
             |s, _| s.start_writing(),
         )
     });
+    let font = content.filter(|content| content.text().is_some());
+    let font = font.filter(|_| width >= 284.).map(|content| {
+        let name = s.font_of(content);
+        let help = format!("Font: {name}");
+        button("font", &icons::FONT, "Font", k, |s, tx| {
+            s.pick_font(Target::Words, tx);
+        })
+        .help(help.clone())
+        .label(help)
+    });
+    let style = content.filter(|content| content.style().is_some() && width >= 314.);
+    let typography = style.map(|_| {
+        button("typography", &icons::TYPOGRAPHY, "Typography", k, |s, _| {
+            s.toggle_typography();
+        })
+    });
     let project = s.shown();
     let selected = s.picked();
     let first = selected.first().and_then(|id| project.clip(id));
@@ -543,6 +576,8 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
         )
         .children(size.filter(|_| width >= 254.))
         .children(write)
+        .children(font)
+        .children(typography)
         .children(content.and_then(Content::color).map(|color| {
             swatch(color, 20.0, k)
                 .key("color")
@@ -587,7 +622,9 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
                         .item(rune::PopupItem::new("delete", "Delete").enabled(free));
                 }
                 menu = fonts(s, menu);
-                tx.popup_menu(menu, "layer-options", |s: &mut Studio, p, _| match p {
+                tx.popup_menu(menu, "layer-options", |s: &mut Studio, p, tx| match p {
+                    Some("more-fonts") => s.pick_font(Target::Words, tx),
+                    Some("typography") => s.toggle_typography(),
                     Some("font:") => s.use_font(None),
                     Some(key) if key.starts_with("font:") => s.use_font(key.get(5..)),
                     Some("bigger") => s.grow_font(4.),
@@ -600,7 +637,7 @@ fn main_row(s: &Studio, content: Option<&Content>, width: f32, k: &Kit) -> El {
             },
         ))
         .children((!s.on_cover()).then(|| {
-            if width >= 344. {
+            if width >= 374. {
                 Button::new("Add to chat")
                     .variant(ButtonVariant::Ghost)
                     .control_size(ControlSize::Small)
@@ -667,9 +704,10 @@ fn palette(s: &Studio, content: &Content, width: f32, k: &Kit) -> El {
     line().key("palette-row").children(swatches).children(code)
 }
 
-fn swatch(color: &str, side: f32, k: &Kit) -> El {
-    el().size(side, side)
-        .radius(side / 2.0)
+pub(super) fn swatch(color: &str, side: f32, k: &Kit) -> El {
+    let round = el().size(side, side).radius(side / 2.0);
+    k.focus_ring(round.focusable(true), 2.0, 1.0)
+        .role("button")
         .fill(hex(color).unwrap_or(Color::WHITE))
         .border(1.0, k.c.border_strong)
         .cursor(Cursor::Pointer)

@@ -10,9 +10,10 @@ use super::*;
 use crate::chat::Working;
 use crate::templates::View;
 use crate::templates::form::Stage;
+use crate::watch::Watcher;
 
 /// Runs a test in a process of its own, as the app reads its folders from the environment.
-fn alone(name: &str, run: impl FnOnce(PathBuf)) {
+pub(crate) fn alone(run: impl FnOnce(PathBuf)) {
     const HOME: &str = "EMOTION_TEST_TEMPLATE_HOME";
     if let Some(home) = std::env::var_os(HOME) {
         return run(home.into());
@@ -27,21 +28,20 @@ fn alone(name: &str, run: impl FnOnce(PathBuf)) {
         .env("EMOTION_STUDIO_ENGINE", home.join("missing-engine"))
         .env("RUNE_PREFS_DIR", home.join("prefs"))
         .env("EMOTION_STUDIO_LIBRARY", home.join("projects"))
-        .args([
-            "--exact",
-            &format!("templates::agent::tests::{name}"),
-            "--nocapture",
-        ])
+        .env("EMOTION_TEST_FONTS", home.join("fonts"))
+        .args(["--exact", std::thread::current().name().unwrap()])
+        .arg("--nocapture")
         .status()
         .unwrap();
     assert!(status.success());
 }
 
-fn until(s: &mut Studio, what: &str, done: impl Fn(&Studio) -> bool) {
+pub(crate) fn until(s: &mut Studio, what: &str, done: impl Fn(&Studio) -> bool) {
     let start = Instant::now();
     while !done(s) {
         assert!(start.elapsed() < Duration::from_secs(60), "no {what}");
         s.poll_templates();
+        s.poll_fonts();
         s.poll_media();
         s.poll_chat();
         std::thread::sleep(Duration::from_millis(5));
@@ -97,6 +97,7 @@ fn video(s: &mut Studio, home: &Path) {
         })
         .into();
     let words = |text: &str, y: f32| Content::Text {
+        style: Default::default(),
         x: 540.0,
         y,
         size: 80.0,
@@ -158,7 +159,7 @@ fn saved(s: &mut Studio, home: &Path) -> String {
 }
 
 /// An agent's turn, without an agent.
-fn begin(s: &mut Studio) {
+pub(crate) fn begin(s: &mut Studio) {
     let folder = s.projects.library().folder(&s.projects.open);
     let folder = folder.canonicalize().unwrap();
     s.save();
@@ -188,7 +189,7 @@ fn begin(s: &mut Studio) {
     });
 }
 
-fn end(s: &mut Studio) {
+pub(crate) fn end(s: &mut Studio) {
     s.chat.working.as_ref().unwrap().run.stop();
     until(s, "end of the turn", |s| !s.chat.is_working());
     s.projects.saver.flush();
@@ -218,7 +219,7 @@ fn texts(s: &Studio) -> Vec<String> {
 
 #[test]
 fn an_agent_cannot_save_a_template_by_itself() {
-    alone("an_agent_cannot_save_a_template_by_itself", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         video(&mut s, &home);
         assert!(s.project_trusted(), "Always allow is on");
@@ -262,7 +263,7 @@ fn an_agent_cannot_save_a_template_by_itself() {
 
 #[test]
 fn a_changed_project_needs_a_new_check() {
-    alone("a_changed_project_needs_a_new_check", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         video(&mut s, &home);
         s.template_from_project();
@@ -308,7 +309,7 @@ fn a_changed_project_needs_a_new_check() {
 
 #[test]
 fn filling_a_template_is_one_step() {
-    alone("filling_a_template_is_one_step", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         let template = saved(&mut s, &home);
         let id = s.projects.create("Túi").unwrap();
@@ -364,7 +365,7 @@ fn filling_a_template_is_one_step() {
 
 #[test]
 fn a_form_makes_a_project_for_each_file_that_fits() {
-    alone("a_form_makes_a_project_for_each_file_that_fits", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         let template = saved(&mut s, &home);
         let before = s.projects.entries.len();
@@ -416,7 +417,7 @@ fn a_form_makes_a_project_for_each_file_that_fits() {
 
 #[test]
 fn emotion_and_a_cli_agent_make_the_same_video() {
-    alone("emotion_and_a_cli_agent_make_the_same_video", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         let template = saved(&mut s, &home);
         let id = s.projects.create("Túi").unwrap();
@@ -455,7 +456,7 @@ fn emotion_and_a_cli_agent_make_the_same_video() {
 
 #[test]
 fn another_file_keeps_the_place_of_a_clip() {
-    alone("another_file_keeps_the_place_of_a_clip", |home| {
+    alone(|home| {
         let mut s = Studio::new();
         video(&mut s, &home);
         let before = s.history.project().clone();
@@ -482,68 +483,65 @@ fn cli_measure_uses_private_runtime_and_returns_only_report() {
     use std::fs;
     use std::os::unix::{fs::PermissionsExt, net::UnixStream};
 
-    alone(
-        "cli_measure_uses_private_runtime_and_returns_only_report",
-        |home| {
-            let mut s = Studio::new();
-            let id = s.projects.create("Measurements").unwrap();
-            let library = s.projects.library().clone();
-            let folder = library.folder(&id).canonicalize().unwrap();
-            let mut doc = library.load(&id).unwrap();
-            let asset = Asset {
-                id: "sample".into(),
-                name: "sample.wav".into(),
-                file: "sample.wav".into(),
-                media: Media::Audio { frames: 30 },
-            };
-            let source = library.files(&id).asset(&asset);
-            fs::create_dir_all(source.parent().unwrap()).unwrap();
-            fs::write(&source, b"mock audio").unwrap();
-            doc.assets.push(asset);
-            library.save(&id, &doc).unwrap();
-            s.visit(&id);
-            begin(&mut s);
-            let runtime = home.join("private-media");
-            fs::create_dir(&runtime).unwrap();
-            let ffmpeg = runtime.join("ffmpeg");
-            fs::write(
-                &ffmpeg,
-                "#!/bin/sh\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\n",
+    alone(|home| {
+        let mut s = Studio::new();
+        let id = s.projects.create("Measurements").unwrap();
+        let library = s.projects.library().clone();
+        let folder = library.folder(&id).canonicalize().unwrap();
+        let mut doc = library.load(&id).unwrap();
+        let asset = Asset {
+            id: "sample".into(),
+            name: "sample.wav".into(),
+            file: "sample.wav".into(),
+            media: Media::Audio { frames: 30 },
+        };
+        let source = library.files(&id).asset(&asset);
+        fs::create_dir_all(source.parent().unwrap()).unwrap();
+        fs::write(&source, b"mock audio").unwrap();
+        doc.assets.push(asset);
+        library.save(&id, &doc).unwrap();
+        s.visit(&id);
+        begin(&mut s);
+        let runtime = home.join("private-media");
+        fs::create_dir(&runtime).unwrap();
+        let ffmpeg = runtime.join("ffmpeg");
+        fs::write(
+            &ffmpeg,
+            "#!/bin/sh\nprintf '\\000\\000\\000\\000\\000\\000\\000\\000'\n",
+        )
+        .unwrap();
+        fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
+        s.chat.choice.access.runtimes[crate::models::runtime::MEDIA] = Some(runtime);
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("ai.sock");
+        s.ai.bridge = Some(bridge::Bridge::open(dir, folder.clone()));
+        let mut measure = || {
+            let mut stream = UnixStream::connect(&socket).unwrap();
+            serde_json::to_writer(
+                &mut stream,
+                &json!({"folder":folder, "args":["template","measure","sample"],"body":""}),
             )
             .unwrap();
-            fs::set_permissions(&ffmpeg, fs::Permissions::from_mode(0o755)).unwrap();
-            s.chat.choice.access.runtimes[crate::models::runtime::MEDIA] = Some(runtime);
-            let dir = tempfile::tempdir().unwrap();
-            let socket = dir.path().join("ai.sock");
-            s.ai.bridge = Some(bridge::Bridge::open(dir, folder.clone()));
-            let mut measure = || {
-                let mut stream = UnixStream::connect(&socket).unwrap();
-                serde_json::to_writer(
-                    &mut stream,
-                    &json!({"folder":folder, "args":["template","measure","sample"],"body":""}),
-                )
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let start = Instant::now();
+            while !s.poll_bridge() {
+                assert!(start.elapsed() < Duration::from_secs(3));
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            stream
+                .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
-                stream.shutdown(std::net::Shutdown::Write).unwrap();
-                let start = Instant::now();
-                while !s.poll_bridge() {
-                    assert!(start.elapsed() < Duration::from_secs(3));
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                serde_json::from_reader::<_, Answer<String>>(stream).unwrap()
-            };
-            let reply = parse(&measure().unwrap()).unwrap();
-            assert!(
-                reply["report"].as_str().unwrap().contains("Loudest"),
-                "{reply}"
-            );
-            assert_eq!(reply.as_object().unwrap().len(), 1);
-            fs::remove_file(&source).unwrap();
-            std::os::unix::fs::symlink(&ffmpeg, &source).unwrap();
-            assert!(measure().is_err());
-            end(&mut s);
-        },
-    );
+            serde_json::from_reader::<_, Answer<String>>(stream).unwrap()
+        };
+        let reply = parse(&measure().unwrap()).unwrap();
+        assert!(
+            reply["report"].as_str().unwrap().contains("Loudest"),
+            "{reply}"
+        );
+        assert_eq!(reply.as_object().unwrap().len(), 1);
+        fs::remove_file(&source).unwrap();
+        std::os::unix::fs::symlink(&ffmpeg, &source).unwrap();
+        assert!(measure().is_err());
+        end(&mut s);
+    });
 }

@@ -410,7 +410,7 @@ impl Studio {
     }
 
     /// The text elements selected on the stage or the timeline.
-    fn selected_words(&self) -> Vec<&Clip> {
+    pub(crate) fn selected_words(&self) -> Vec<&Clip> {
         let project = self.shown();
         let clips = self.picked().iter().filter_map(|id| project.clip(id));
         clips.filter(|c| c.content.text().is_some()).collect()
@@ -418,20 +418,38 @@ impl Studio {
 
     /// Writes the selected text in an imported font, or in the app's own.
     pub fn use_font(&mut self, asset: Option<&str>) {
+        self.write_words_in(Vec::new(), asset);
+    }
+
+    /// The same with fonts that come into the project in the same step.
+    pub(crate) fn write_words_in(&mut self, new: Vec<Asset>, asset: Option<&str>) {
         if self.locked() {
             return;
         }
-        let asset = asset.and_then(|id| self.history.project().asset(id));
-        let edits = font_edits(
-            self.shown(),
-            &self.selected_words(),
-            asset,
-            &self.media.files,
-        );
-        match edits {
-            Ok(edits) if edits.is_empty() => {}
-            Ok(edits) => self.edit_shown("Change font", edits),
-            Err(problem) => self.media.complain(problem),
+        let project = self.history.project();
+        let found = new.iter().find(|a| Some(a.id.as_str()) == asset);
+        let asset = found.or_else(|| project.asset(asset?));
+        let written = font_edits(&self.selected_words(), asset, &self.projects.files());
+        let (words, told) = match written {
+            Ok(written) => written,
+            Err(problem) => return self.import_problem(&Then::Nothing, problem),
+        };
+        let mut edits: Vec<Edit> = new
+            .into_iter()
+            .map(|asset| Edit::AddAsset { asset })
+            .collect();
+        if self.on_cover() && !words.is_empty() {
+            let mut cover = self.cover_now();
+            cover.layers = Layer::of_scene(&with(self.shown(), words));
+            edits.push(Edit::SetCover(Some(cover)));
+        } else {
+            edits.extend(words);
+        }
+        if !edits.is_empty() {
+            self.edit("Change font", edits);
+        }
+        if let Some(told) = told {
+            self.import_problem(&Then::Nothing, told);
         }
     }
 
@@ -704,48 +722,34 @@ fn changed_nothing(project: &Project, edits: &[Edit]) -> bool {
     !made || draft == *project
 }
 
-/// Writes clips of `project` in an imported font, or in the app's own.
+/// Writes clips in an imported font, or in the app's own. It also says what the font cannot write:
+/// that looks odd, but who picked it may want it for the other letters.
 fn font_edits(
-    project: &std::sync::Arc<Project>,
     words: &[&Clip],
     asset: Option<&Asset>,
     files: &emotion_project::Files,
-) -> Result<Vec<Edit>, String> {
+) -> Result<(Vec<Edit>, Option<String>), String> {
     if words.is_empty() {
         return Err("Select the text to write in this font first.".into());
     }
     let hash = asset.and_then(Asset::font);
-    if let Some((asset, hash)) = asset.zip(hash) {
+    let mut told = None;
+    if let Some(hash) = hash {
         let path = files.font(hash).map_err(|e| e.to_string())?;
         let font = emotion_render::ProjectFont::read(&path, hash)?;
         let text: String = words.iter().filter_map(|c| c.content.text()).collect();
-        let missing = font.missing(&text);
-        if !missing.is_empty() {
-            let missing: String = missing.into_iter().collect();
-            return Err(format!(
-                "{} has no letters for “{missing}”, so the text keeps its font.",
-                asset.name
-            ));
-        }
+        told = crate::fonts::lacks(&font, &text);
     }
-    let edits: Vec<Edit> = words
-        .iter()
-        .filter(|c| c.content.font() != hash)
-        .map(|clip| {
-            let mut content = clip.content.clone();
-            content.set_font(hash);
-            Edit::SetContent {
-                clip: clip.id.clone(),
-                content,
-            }
-        })
-        .collect();
-    // Two files that call themselves the same cannot both be used in a video.
-    emotion_render::check_fonts(&with(project, edits.clone()), files).map_err(|e| {
-        let words = e.to_string();
-        words.trim().lines().last().unwrap_or_default().to_owned()
-    })?;
-    Ok(edits)
+    let edits = words.iter().filter(|c| c.content.font() != hash);
+    let edits = edits.map(|clip| {
+        let mut content = clip.content.clone();
+        content.set_font(hash);
+        Edit::SetContent {
+            clip: clip.id.clone(),
+            content,
+        }
+    });
+    Ok((edits.collect(), told))
 }
 
 fn is_font(asset: &Asset) -> bool {
@@ -996,7 +1000,7 @@ mod tests {
     }
 
     #[test]
-    fn text_takes_a_font_that_has_its_letters_and_a_name_of_its_own() {
+    fn text_takes_a_font_and_tells_which_letters_it_lacks() {
         let folder = tempfile::tempdir().unwrap();
         let library = emotion_library::Library::open(folder.path().join("library")).unwrap();
         let id = library.create(&Project::new("x")).unwrap();
@@ -1004,7 +1008,7 @@ mod tests {
         let inter = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../render/assets/Inter-Medium.ttf");
         let font = crate::importer::import(&library, &id, 30, &inter, None).unwrap();
-        // The same names inside, but another file.
+        // Another file with the same names inside.
         let clash = folder.path().join("Other.ttf");
         let mut bytes = std::fs::read(&inter).unwrap();
         bytes.extend([0; 4]);
@@ -1015,25 +1019,22 @@ mod tests {
         project.assets = vec![font.clone(), clash.clone()];
         let project = std::sync::Arc::new(project);
         let title = project.clip("title").unwrap();
-        let edits = font_edits(&project, &[title], Some(&font), &files).unwrap();
+        let (edits, told) = font_edits(&[title], Some(&font), &files).unwrap();
+        assert_eq!(told, None);
         let after = with(&project, edits);
         let written = after.clip("title").unwrap();
         assert_eq!(written.content.font(), font.font());
-        // Nothing to do, and back to the app's own.
-        assert_eq!(
-            font_edits(&after, &[written], Some(&font), &files),
-            Ok(vec![])
-        );
-        assert_eq!(
-            font_edits(&after, &[written], None, &files).unwrap().len(),
-            1
-        );
-
-        assert!(font_edits(&project, &[], Some(&font), &files).is_err());
-        assert!(font_edits(&project, &[title], Some(&clash), &files).is_err());
+        let count = |words: &Clip, font| font_edits(&[words], font, &files).unwrap().0.len();
+        // Nothing to do, back to the app's own, and another font of the same name.
+        assert_eq!(count(written, Some(&font)), 0);
+        assert_eq!(count(written, None), 1);
+        assert_eq!(count(written, Some(&clash)), 1);
+        assert!(font_edits(&[], Some(&font), &files).is_err());
+        // It is the person who knows whether that is fine.
         let mut chinese = title.clone();
         chinese.content.set_text("Xin chào 漢");
-        let error = font_edits(&project, &[&chinese], Some(&font), &files).unwrap_err();
-        assert!(error.contains("“漢”"), "{error}");
+        let (edits, told) = font_edits(&[&chinese], Some(&font), &files).unwrap();
+        let told = told.unwrap();
+        assert!(edits.len() == 1 && told.contains("“漢”"), "{told}");
     }
 }
