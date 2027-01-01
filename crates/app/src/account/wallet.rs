@@ -104,6 +104,8 @@ pub struct Entry {
 #[serde(rename_all = "camelCase")]
 pub struct Offers {
     pub enabled: bool,
+    /// Who sells new purchases. Absent on servers that only sold through Polar.
+    provider_name: Option<String>,
     currency: String,
     pub pro_price_cents: u64,
     pub pro_credits: u64,
@@ -111,9 +113,29 @@ pub struct Offers {
     pub max_top_up_usd: u64,
     pub credits_per_usd: u64,
 }
+impl Offers {
+    pub fn seller(&self) -> &str {
+        self.provider_name.as_deref().unwrap_or("Polar")
+    }
+}
+
+/// Payment pages this version can open. Servers hide purchases from versions
+/// that don't list the provider in use.
+const PROVIDERS: &str = "?providers=polar,dodo";
+
+#[derive(Clone, Copy, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Provider {
+    #[default]
+    Polar,
+    Dodo,
+}
+
 #[derive(Deserialize)]
 struct Browser {
     url: String,
+    #[serde(default)]
+    provider: Provider,
     id: Option<String>,
 }
 #[derive(Deserialize)]
@@ -246,20 +268,31 @@ pub fn storage(session: &Session) -> Answer<PathBuf> {
         .join("managed")
         .join(&session.scope))
 }
-pub(super) fn browser(url: String) -> Answer<String> {
-    validate_browser(url, super::polar_sandbox())
+fn browser(page: Browser) -> Answer<String> {
+    validate_browser(page.url, page.provider, super::polar_sandbox())
 }
 
-fn validate_browser(url: String, sandbox: bool) -> Answer<String> {
+fn validate_browser(url: String, provider: Provider, sandbox: bool) -> Answer<String> {
     let uri = url.parse::<ureq::http::Uri>().map_err(|_| UNEXPECTED)?;
     let host = uri.host().unwrap_or_default();
+    let within = |domain: &str| {
+        host.strip_suffix(domain)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+    };
+    let expected = match provider {
+        Provider::Polar if sandbox => within("sandbox.polar.sh"),
+        Provider::Polar => within("polar.sh"),
+        // Test pages carry a `test` label, such as test.checkout.dodopayments.com.
+        Provider::Dodo => {
+            within("dodopayments.com") && (!sandbox || host.split('.').any(|label| label == "test"))
+        }
+    };
     if uri.scheme_str() != Some("https")
-        || !(host == "polar.sh" || host.ends_with(".polar.sh"))
-        || (sandbox && !(host == "sandbox.polar.sh" || host.ends_with(".sandbox.polar.sh")))
+        || !expected
         || uri.authority().is_none_or(|a| a.as_str() != host)
         || url.contains(['\\', '\r', '\n'])
     {
-        return Err("Polar sent an unexpected address. Check your account.".into());
+        return Err("The payment page has an unexpected address. Check your account.".into());
     }
     Ok(url)
 }
@@ -291,8 +324,8 @@ pub(super) fn payment(api: &Session, path: &Path) -> Answer<Payment> {
 
 pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -> Answer<News> {
     if matches!(action, Action::Portal) {
-        let b: Browser = api.post("billing/portal", &json!({}))?;
-        return Ok(News::Browser(browser(b.url)?, false));
+        let b: Browser = api.post(&format!("billing/portal{PROVIDERS}"), &json!({}))?;
+        return Ok(News::Browser(browser(b)?, false));
     }
     let mut p = match (pending(path)?, action) {
         (Some(p), Action::Resume) => p,
@@ -315,7 +348,7 @@ pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -
     if let Some(units) = p.units {
         payload["units"] = units.into();
     }
-    let b: Browser = match api.submit_once("billing/checkouts", &payload) {
+    let b: Browser = match api.submit_once(&format!("billing/checkouts{PROVIDERS}"), &payload) {
         Ok(b) => b,
         Err((uncertain, message)) => {
             if !uncertain && p.id.is_none() {
@@ -324,14 +357,14 @@ pub(super) fn checkout(api: &Session, path: &Path, action: Action, units: u64) -
             return Err(message);
         }
     };
-    let id = b.id.ok_or(UNEXPECTED)?;
+    let id = b.id.clone().ok_or(UNEXPECTED)?;
     checked(&id)?;
     if p.id.as_ref().is_some_and(|old| old != &id) {
         return Err(UNEXPECTED.into());
     }
     p.id = Some(id);
     atomic(path, &p)?;
-    Ok(News::Browser(browser(b.url)?, true))
+    Ok(News::Browser(browser(b)?, true))
 }
 
 impl Wallet {
@@ -353,7 +386,7 @@ impl Wallet {
                 "Checkout couldn’t start. Check your plan and the current price before trying again."
             }
             Payment::Open => "Waiting for payment confirmation.",
-            Payment::Processing => "Waiting for Polar to confirm payment.",
+            Payment::Processing => "Your payment is being confirmed.",
             Payment::Review => "Payment under review. Don’t pay again.",
             Payment::Paid => "Payment confirmed.",
             Payment::Closed => "Checkout closed without payment.",
@@ -505,7 +538,7 @@ impl Wallet {
                             None
                         };
                         let catalog = api.get("ai/catalog");
-                        let offers = api.get("billing/offers").ok();
+                        let offers = api.get(&format!("billing/offers{PROVIDERS}")).ok();
                         let history = api.get("credits/entries?limit=20");
                         Ok(News::Snapshot {
                             session: api,
@@ -658,7 +691,9 @@ mod tests {
     #[test]
     fn sandbox_browser_rejects_production_checkout_and_portal() {
         for host in ["sandbox.polar.sh", "checkout.sandbox.polar.sh"] {
-            assert!(validate_browser(format!("https://{host}/test"), true).is_ok());
+            assert!(
+                validate_browser(format!("https://{host}/test"), Provider::Polar, true).is_ok()
+            );
         }
         for host in [
             "polar.sh",
@@ -666,9 +701,36 @@ mod tests {
             "sandbox.polar.sh@polar.sh",
             "notsandbox.polar.sh",
         ] {
-            assert!(validate_browser(format!("https://{host}/test"), true).is_err());
+            assert!(
+                validate_browser(format!("https://{host}/test"), Provider::Polar, true).is_err()
+            );
         }
-        assert!(validate_browser("https://polar.sh/test".into(), false).is_ok());
+        assert!(validate_browser("https://polar.sh/test".into(), Provider::Polar, false).is_ok());
+        let dodo = |url: &str, sandbox| validate_browser(url.into(), Provider::Dodo, sandbox);
+        assert!(dodo("https://test.checkout.dodopayments.com/session/x", true).is_ok());
+        assert!(dodo("https://checkout.dodopayments.com/session/x", true).is_err());
+    }
+
+    #[test]
+    fn browser_only_opens_pages_of_the_provider_the_server_names() {
+        let open = |body| browser(serde_json::from_value::<Browser>(body).unwrap());
+        let dodo = "https://checkout.dodopayments.com/session/x";
+        assert!(open(json!({"url":dodo,"provider":"dodo"})).is_ok());
+        // Servers before the provider field only sold through Polar.
+        assert!(open(json!({"url":"https://polar.sh/x"})).is_ok());
+        assert!(open(json!({"url":dodo})).is_err());
+        assert!(open(json!({"url":"https://polar.sh/x","provider":"dodo"})).is_err());
+        for url in [
+            "http://checkout.dodopayments.com/x",
+            "https://checkout.dodopayments.com:8443/x",
+            "https://a@checkout.dodopayments.com/x",
+            "https://evildodopayments.com/x",
+            "https://dodopayments.com.example.invalid/x",
+        ] {
+            assert!(open(json!({"url":url,"provider":"dodo"})).is_err());
+        }
+        let unknown = json!({"url":dodo,"provider":"other"});
+        assert!(serde_json::from_value::<Browser>(unknown).is_err());
     }
 
     fn offer() -> Offers {

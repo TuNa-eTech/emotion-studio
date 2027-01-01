@@ -295,10 +295,11 @@ fn answer(
             }
             json(200, json!({"items":items}))
         }
-        ("GET", "/billing/offers") => json(
+        ("GET", "/billing/offers?providers=polar,dodo") => json(
             200,
             json!({
                 "enabled": matches!(mode, "billing_free" | "billing_pro" | "manual"),
+                "provider": "dodo", "providerName": "Dodo Payments",
                 "currency": "usd", "proPriceCents": 999, "proCredits": 2800000,
                 "minTopUpUsd": 5, "maxTopUpUsd": 100, "creditsPerUsd": 200000
             }),
@@ -324,7 +325,7 @@ fn answer(
             }
             json(200, entries.into())
         }
-        ("POST", "/billing/checkouts") => {
+        ("POST", "/billing/checkouts?providers=polar,dodo") => {
             seen.checkout.push(data);
             if mode.starts_with("before_") && seen.checkout.len() == 1 {
                 return None;
@@ -345,7 +346,7 @@ fn answer(
             }
             json(
                 200,
-                json!({"id":CHECKOUT,"url":"https://sandbox.polar.sh/checkout"}),
+                json!({"id":CHECKOUT,"provider":"dodo","url":"https://test.checkout.dodopayments.com/session/x"}),
             )
         }
         ("GET", p) if p == format!("/billing/checkouts/{CHECKOUT}") => {
@@ -653,7 +654,7 @@ fn fixture_account(server: &Mock) -> super::Account {
     let w = &mut account.wallet;
     w.access = Some(session.get("ai/access").unwrap());
     w.catalog = session.get("ai/catalog").unwrap();
-    w.set_offers(session.get("billing/offers").ok());
+    w.set_offers(session.get("billing/offers?providers=polar,dodo").ok());
     w.history = session.get("credits/entries?limit=20").unwrap();
     w.email = Some("editor@example.invalid".into());
     w.session = Some(session);
@@ -1742,7 +1743,7 @@ mod tests {
 
     #[test]
     fn checkout_is_pending_on_early_return_and_reuses_the_same_intent() {
-        use crate::account::wallet::{Action, browser, checkout, payment};
+        use crate::account::wallet::{Action, checkout, payment};
         for mode in ["declined", "missing_checkout"] {
             let (mock, ctx, _) = context(mode);
             let path = ctx.root.join("checkout.json");
@@ -1769,13 +1770,5 @@ mod tests {
         assert_eq!(log.checkout.len(), 2);
         assert_eq!(log.checkout[0], log.checkout[1]);
         assert!(log.submissions.is_empty());
-        for url in [
-            "https://polar.sh.example.invalid",
-            "http://polar.sh",
-            "https://bad@polar.sh",
-            "file:///test",
-        ] {
-            assert!(browser(url.into()).is_err());
-        }
     }
 }

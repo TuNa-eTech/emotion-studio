@@ -290,7 +290,7 @@ impl Session {
             invalid_asset = status == 422 && code == "invalid_asset";
             // A checkout reservation may already exist on a conflict. Only
             // authenticated admission refusals can retire a pending key.
-            refused = if route == "billing/checkouts" {
+            refused = if route.starts_with("billing/checkouts") {
                 matches!(
                     (status, code),
                     (403, "plan_required") | (422, "invalid_state") | (400, "bad_request")
