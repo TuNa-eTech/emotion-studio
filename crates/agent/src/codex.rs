@@ -242,6 +242,63 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore = "requires Codex CLI with named permission profiles"]
+    fn codex_opens_a_session_when_it_is_installed_as_a_link() {
+        use std::{
+            io::{BufRead, BufReader},
+            os::unix::fs::symlink,
+            process::Stdio,
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let library = tmp.path().canonicalize().unwrap();
+        let turn = project_turn(&library);
+        // Codex reads this file through its sandbox before it opens a session.
+        std::fs::write(turn.folder.join("AGENTS.md"), "Rules").unwrap();
+        // The sandbox lets programs start from the system temp directory, even by a link.
+        let other = tempfile::tempdir_in("/tmp").unwrap();
+        let installed = crate::Tools::find().program(crate::Agent::Codex).unwrap();
+        symlink(
+            installed.canonicalize().unwrap(),
+            other.path().join("codex"),
+        )
+        .unwrap();
+        let tools = crate::Tools::at(format!("{}:/usr/bin:/bin", other.path().display()));
+        let Start {
+            args: mut list,
+            input,
+            ..
+        } = start(&turn);
+        let prompt = other.path().join("prompt");
+        std::fs::write(&prompt, input).unwrap();
+        // No sign-in, and a provider that is not there: nothing is sent to a model.
+        let offline = args(&[
+            "-c",
+            r#"model_provider="offline""#,
+            "-c",
+            r#"model_providers.offline={name="offline",base_url="http://127.0.0.1:9/v1",wire_api="responses"}"#,
+        ]);
+        list.splice(1..1, offline);
+        let mut child = tools
+            .command(crate::Agent::Codex, None)
+            .unwrap()
+            .current_dir(&turn.folder)
+            .env("CODEX_HOME", other.path())
+            .args(list)
+            .stdin(std::fs::File::open(prompt).unwrap())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let opened = lines
+            .map_while(Result::ok)
+            .any(|line| line.contains("thread.started"));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(opened);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore = "requires Codex CLI with named permission profiles"]
     fn codex_sandbox_blocks_neighboring_projects_in_temp() {
         use std::{fs, os::unix::fs::symlink, process::Command};
         let tmp = tempfile::tempdir_in("/tmp").unwrap();

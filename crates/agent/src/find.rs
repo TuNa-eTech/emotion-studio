@@ -116,7 +116,11 @@ impl Tools {
 
     /// A command that runs an agent's program, with `first` before the other folders.
     pub(crate) fn command(&self, agent: Agent, first: Option<&Path>) -> Option<Command> {
-        let mut command = Command::new(self.program(agent)?);
+        let mut program = self.program(agent)?;
+        if agent == Agent::Codex {
+            program = unlinked(program);
+        }
+        let mut command = Command::new(program);
         let folders = first.map(Path::to_path_buf).into_iter();
         let path = std::env::join_paths(folders.chain(std::env::split_paths(&self.path)));
         command.env("PATH", path.as_deref().unwrap_or(&self.path));
@@ -182,6 +186,28 @@ impl Tools {
             }
         }
     }
+}
+
+/// Codex starts itself again inside its sandbox, by the path it was started with. macOS refuses
+/// that for a link, so the file behind the link is used.
+#[cfg(unix)]
+fn unlinked(program: PathBuf) -> PathBuf {
+    match program.canonicalize() {
+        // Volta, mise and others link to one program that goes by the name it is called with.
+        Ok(file)
+            if file
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("codex")) =>
+        {
+            file
+        }
+        _ => program,
+    }
+}
+
+#[cfg(windows)]
+fn unlinked(program: PathBuf) -> PathBuf {
+    program
 }
 
 /// Runs a command, gives it `input` and reads lines until `done` says so. The command is then
@@ -379,6 +405,35 @@ mod tests {
         let tools = Tools::at(std::env::join_paths([bin]).unwrap());
         assert_eq!(tools.program(Agent::Codex), Some(exe));
         assert_eq!(tools.program(Agent::Claude), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn codex_is_started_from_the_file_behind_a_link() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let started = |agent: Agent, file: &str| {
+            let folder = tempfile::tempdir_in(&root).unwrap().keep();
+            let (file, bin) = (folder.join(file), folder.join("bin"));
+            std::fs::write(&file, "").unwrap();
+            std::fs::create_dir(&bin).unwrap();
+            let link = bin.join(agent.cli().unwrap().program);
+            // Installers link to a link that follows the current version.
+            symlink(&file, folder.join("current")).unwrap();
+            symlink(folder.join("current"), &link).unwrap();
+            let command = Tools::at(&bin).command(agent, None).unwrap();
+            let program = PathBuf::from(command.get_program());
+            (program == file, program == link)
+        };
+        for file in ["codex", "codex.js", "codex-aarch64-apple-darwin"] {
+            assert_eq!(started(Agent::Codex, file), (true, false), "{file}");
+        }
+        // A version manager needs to be called by the name of the link.
+        for file in ["volta-shim", "mise"] {
+            assert_eq!(started(Agent::Codex, file), (false, true), "{file}");
+        }
+        assert_eq!(started(Agent::Claude, "2.1.0"), (false, true));
     }
 
     #[test]
