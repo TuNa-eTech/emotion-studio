@@ -81,7 +81,7 @@ impl Studio {
     fn import_problem(&mut self, then: &Then, problem: String) {
         if *then == Then::Mention {
             self.local_error(problem);
-        } else if self.panels.media_open && !self.review.focus {
+        } else if self.off_screen || self.panels.media_open && !self.review.focus {
             self.media.complain(problem);
         } else {
             self.projects.problem = Some(problem);
@@ -118,12 +118,17 @@ impl Studio {
 
     /// A snapshot shows the files, and what was made from them.
     fn finish_if_headless(&mut self) {
-        if rune::is_headless() {
+        if rune::is_headless() && !self.off_screen {
             for _ in 0..2 {
                 self.media.importer.flush();
                 self.poll_media();
             }
         }
+    }
+
+    /// Whether files are on their way into this project.
+    pub fn is_importing(&self) -> bool {
+        self.media.importer.is_importing(&self.projects.open)
     }
 
     /// Takes in what the importer finished. Returns whether something on screen changed.
@@ -139,21 +144,17 @@ impl Studio {
                     failed,
                     then,
                 } => {
-                    self.media.importer.waiting -= 1;
+                    self.media.importer.arrived(&project);
                     // The user may have gone to another project meanwhile.
-                    if project == self.projects.open {
-                        self.take_in(assets, &failed, then, folders);
-                    }
+                    self.with_desk(&project, |s| s.take_in(assets, &failed, then, folders));
                 }
                 Done::Restored {
                     project,
                     asset,
                     same,
                 } => {
-                    self.media.importer.waiting -= 1;
-                    if project == self.projects.open {
-                        self.is_back(&asset, same);
-                    }
+                    self.media.importer.arrived(&project);
+                    self.with_desk(&project, |s| s.is_back(&asset, same));
                 }
                 Done::Peaks { asset, peaks } => self.media.set_peaks(asset, peaks),
                 Done::Light { asset, made } => {
@@ -341,7 +342,8 @@ impl Studio {
         if let Some(words) = told {
             self.import_problem(&then, words);
         }
-        if self.media.browser.source != MediaSource::Catalog && !ids.is_empty() {
+        if !self.off_screen && self.media.browser.source != MediaSource::Catalog && !ids.is_empty()
+        {
             let visible: std::collections::HashSet<_> = self.media_ids().into_iter().collect();
             self.media.browser.reset_selection();
             self.media
@@ -537,9 +539,14 @@ impl Studio {
             self.media
                 .importer
                 .prepare(asset, &self.media.files, project.fps);
-            self.pictures.forget(&asset.id);
+            if !self.off_screen {
+                self.pictures.forget(&asset.id);
+            }
         }
         self.media.look_for(&project);
+        if self.off_screen {
+            return;
+        }
         self.media.browser.invalidate();
         self.pictures.want(&project, &self.media.files);
         self.engine.reload();

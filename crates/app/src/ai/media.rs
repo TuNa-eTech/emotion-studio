@@ -236,7 +236,7 @@ impl Ai {
 }
 impl Studio {
     pub fn use_ai(&mut self, plan: u64, timeline: bool) -> Answer<()> {
-        if self.chat.is_working() || self.media.importer.waiting > 0 {
+        if self.chat.is_working() || self.is_importing() {
             return Err("Wait for the current edit or import.".into());
         }
         let project = self.ai_project()?;

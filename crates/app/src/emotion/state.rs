@@ -112,8 +112,8 @@ impl Studio {
         self.chat.emotion.requested = true;
         self.account.wallet.refresh();
     }
-    pub fn poll_emotion(&mut self) -> bool {
-        let mut news = self.default_writing_agent();
+    /// Takes in what the turns of this project cost.
+    pub(crate) fn settle_bills(&mut self) -> bool {
         let mut bills = Vec::new();
         self.chat.emotion.pending.retain(|(id, rx)| {
             match rx.try_recv() {
@@ -131,8 +131,13 @@ impl Studio {
             }
             self.save_chats();
             self.refresh_emotion();
-            news = true;
+            return true;
         }
+        false
+    }
+
+    pub fn poll_emotion(&mut self) -> bool {
+        let mut news = self.default_writing_agent() | self.settle_bills();
         let a = Agent::Emotion;
         let wanted = self.chat.choice.agent == a
             || self.dna_chat.choice.agent == a

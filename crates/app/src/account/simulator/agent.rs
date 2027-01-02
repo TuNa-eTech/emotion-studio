@@ -412,6 +412,49 @@ mod studio_tests {
         }
     }
 
+    /// Opens another project, where the person is until the agent here has nothing left to do.
+    fn finish_elsewhere(s: &mut Studio) {
+        let id = s.projects.open.clone();
+        let new = emotion_project::Project::new("Elsewhere");
+        let other = s.projects.library().create(&new).unwrap();
+        s.visit(&other);
+        assert_eq!(s.projects.open, other);
+        assert!(!s.chat.is_working() && s.chat.queue.is_empty());
+        let shown = s.history.project().clone();
+        let mut looks = 0;
+        while s.activity(&id) != Some(crate::desk::Activity::Done) || s.is_any_desk_busy() {
+            assert!(looks < 4000, "{:?}", s.activity(&id));
+            s.poll_media();
+            s.poll_chat();
+            s.poll_desks(f64::from(looks));
+            looks += 1;
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(s.history.project(), &shown);
+        assert!(s.chat.chats.now().items.is_empty());
+        s.visit(&id);
+        assert_eq!(s.projects.open, id);
+    }
+
+    /// A message that waits is sent after the turn, also while another project is open.
+    fn check_queue_elsewhere(s: &mut Studio, server: &Mock) {
+        s.choose_agent(Agent::Emotion);
+        s.new_chat();
+        s.set_project_trusted(true);
+        let opens = server.log.lock().unwrap().opens.len();
+        s.send_message("Rename".into());
+        assert!(s.chat.is_working());
+        s.send_message("Once more".into());
+        assert_eq!(s.chat.queue.len(), 1);
+        finish_elsewhere(s);
+        assert_eq!(server.log.lock().unwrap().opens.len(), opens + 2);
+        let chat = s.chat.chats.now();
+        assert_eq!(chat.outcomes.len(), 2);
+        assert!(chat.outcomes.iter().all(|o| o.charge.is_some()));
+        assert!(chat.waiting.is_empty() && s.chat.queue.is_empty());
+        s.undo();
+    }
+
     fn writing_chats(s: &mut Studio) {
         use crate::{brand_chat::tests as brand, dna_chat::tests as dna};
         for mode in [
@@ -665,11 +708,11 @@ mod studio_tests {
     fn check_delayed_sends(s: &mut Studio) {
         // A direct send can wait for an import. Losing the verified
         // folder before it can start must put the message back.
-        s.media.importer.waiting = 1;
+        s.media.importer.hold(&s.projects.open);
         s.send_message("Check the opening".into());
         assert_eq!(s.chat.queue.len(), 1);
         let key = s.projects.trust_key.take();
-        s.media.importer.waiting = 0;
+        s.media.importer.arrived(&s.projects.open);
         s.poll_chat();
         assert!(!s.chat.is_working());
         assert_eq!(s.chat.chats.now().waiting[0].words, "Check the opening");
@@ -711,7 +754,7 @@ mod studio_tests {
         s.cancel_outgoing();
         s.remove_waiting(0);
 
-        s.media.importer.waiting = 1;
+        s.media.importer.hold(&s.projects.open);
         s.send();
         assert_eq!(s.chat.queue.len(), 1);
         s.chat.set_found(
@@ -719,13 +762,13 @@ mod studio_tests {
             Found::Ready(emotion_agent::Ready { models: vec![] }),
         );
         s.choose_agent(Agent::Claude);
-        s.media.importer.waiting = 0;
+        s.media.importer.arrived(&s.projects.open);
         assert!(s.chat.queue.is_empty());
         assert_eq!(s.chat.chats.now().waiting[0].words, "Change the title");
 
         // One project choice applies even after changing agents. Block the
         // queue so no provider starts while we exercise each send path.
-        s.media.importer.waiting = 1;
+        s.media.importer.hold(&s.projects.open);
         for agent in Agent::ALL {
             if agent != Agent::Emotion {
                 s.chat
@@ -762,7 +805,7 @@ mod studio_tests {
         std::fs::write(folder.join("chat.json"), b"other").unwrap();
         s.save_chats();
         s.prepare_skills(Agent::Claude);
-        s.media.importer.waiting = 0;
+        s.media.importer.arrived(&s.projects.open);
         s.poll_chat();
         assert!(!s.chat.is_working());
         assert!(s.chat.queue.is_empty());
@@ -1017,6 +1060,10 @@ mod studio_tests {
                 s.panels.set_open(crate::layout::Panel::Media, true);
             }
 
+            if matches!(mode, "emotion-ready" | "emotion-images") {
+                finish_elsewhere(&mut s);
+            }
+
             if images {
                 // Simulate an answer (or Stop) before the first job finishes.
                 if mode == "emotion-background" {
@@ -1248,7 +1295,10 @@ mod studio_tests {
                     .create(&emotion_project::Project::new("Other"))
                     .unwrap();
                 s.open_project(&other);
-                assert_eq!(s.projects.open, id);
+                assert_eq!(s.projects.open, other);
+                assert!(!s.chat.is_working());
+                s.open_project(&id);
+                assert!(s.chat.is_working(), "it went on meanwhile");
                 s.send_message("Next".into());
                 assert!(s.chat.local.outgoing.is_none(), "Always allow starts on");
                 assert_eq!(s.chat.queue.len(), 1);
@@ -1327,6 +1377,7 @@ mod studio_tests {
                 if mode == "emotion-ready" {
                     check_delayed_sends(&mut s);
                     assert_eq!(server.log.lock().unwrap().opens.len(), 1);
+                    check_queue_elsewhere(&mut s, &server);
                 }
             } else if mode.starts_with("refuse") {
                 assert_eq!(s.chat.chats.now().waiting[0].words, "Rename");

@@ -29,6 +29,7 @@ mod chat_local;
 mod chat_picker;
 mod cover;
 mod cover_actions;
+mod desk;
 mod dna;
 mod dna_chat;
 mod dna_editor;
@@ -127,7 +128,7 @@ fn main() -> ExitCode {
     })
     .app_id(studio::APP_ID)
     .titlebar(Titlebar::new(layout::HEADER))
-    .on_quit_request(Studio::confirm_export_quit)
+    .on_quit_request(Studio::confirm_quit)
     .on_close(Studio::close)
     .on_open_url(Studio::open_link)
     .run();

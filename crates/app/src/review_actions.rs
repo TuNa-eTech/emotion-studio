@@ -11,9 +11,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 impl Studio {
     pub fn load_review_draft(&mut self) {
+        self.chat.local.reset();
+        self.load_drafts();
+    }
+
+    /// Goes on with the message and the notes that were not sent.
+    pub(crate) fn load_drafts(&mut self) {
         self.refresh_editor_dna();
         self.refresh_brand_project();
-        self.chat.local.reset();
         self.chat.unlisted = None;
         self.review.reset();
         let chat = self.chat.chats.now();
@@ -51,11 +56,19 @@ impl Studio {
     }
     pub fn save_review_draft(&mut self) {
         self.give_back_queue();
+        self.keep_drafts();
+    }
+
+    /// The same for a project that goes on beside the one on screen, with the messages that
+    /// wait for their turn.
+    pub(crate) fn keep_drafts(&mut self) {
         if self.review.sketch.is_some() {
             self.commit_mark();
         }
-        let chat = self.chat.chats.now();
+        let chat = self.chat.chats.now_mut();
         if chat.typed != self.chat.composer.text || chat.draft != self.chat.attachments {
+            chat.typed.clone_from(&self.chat.composer.text);
+            chat.draft.clone_from(&self.chat.attachments);
             self.save_chats();
         }
     }

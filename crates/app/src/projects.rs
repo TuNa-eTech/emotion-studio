@@ -12,7 +12,7 @@ use rune::image::{Pixels, png_rgba_bytes};
 use sha2::{Digest, Sha256};
 
 use crate::saver::{Done, Saver};
-use crate::shelf::{self, Shelf};
+use crate::shelf::Shelf;
 
 /// Puts the library somewhere else, for tests.
 const FOLDER: &str = "EMOTION_STUDIO_LIBRARY";
@@ -188,14 +188,10 @@ impl Projects {
         changed
     }
 
-    /// Makes `id` the open project and returns it, unless it cannot be read.
-    pub fn switch(&mut self, id: &str) -> Option<Project> {
+    /// Reads a project to open it. Says so in the header if that fails.
+    pub fn load(&mut self, id: &str) -> Option<Project> {
         let project = self.library.load(id);
-        let project = self.tell("Couldn't open the project", project)?;
-        self.open = id.into();
-        self.trust_key = trust_key(&self.library, id);
-        self.shelf.opened(id, shelf::now());
-        Some(project)
+        self.tell("Couldn't open the project", project)
     }
 
     /// Creates an empty project and returns its id.

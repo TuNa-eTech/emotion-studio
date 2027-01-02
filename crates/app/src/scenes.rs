@@ -129,6 +129,7 @@ impl Studio {
         if self.scenes.needs_engine {
             self.want_scenes();
         }
+        self.desks_got_engine();
         if let Some(viewer) = &self.media.viewer
             && viewer.needs_engine
         {
@@ -144,9 +145,11 @@ impl Studio {
         }
         if self.scenes.error.is_none() {
             emotion_scenes::select(&self.history.project().scenes, &self.media.files.cache);
-            self.engine.reload();
-            self.pictures
-                .want(self.history.project(), &self.media.files);
+            if !self.off_screen {
+                self.engine.reload();
+                self.pictures
+                    .want(self.history.project(), &self.media.files);
+            }
             // The saver leaves out the thumbnail of scenes that are not compiled.
             self.projects.draw_thumbnail(&self.projects.open);
         }

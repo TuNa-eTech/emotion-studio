@@ -34,12 +34,17 @@ impl Studio {
     pub fn playhead(&self) -> u32 {
         match self.on_cover() {
             true => clamped(self.timeline.playhead().into(), self.history.project()),
+            // The preview shows another project.
+            false if self.off_screen => self.timeline.playhead(),
             false => self.engine.frame(),
         }
     }
 
     /// Shows the stage's document with edits that are not made yet.
     pub fn try_edits(&mut self, edits: Vec<Edit>) {
+        if self.off_screen {
+            return;
+        }
         self.engine.set_project(with(self.shown(), edits));
         self.wait_if_headless(self.engine.frame());
     }

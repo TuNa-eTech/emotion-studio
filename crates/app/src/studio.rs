@@ -52,6 +52,13 @@ const SAVE_AFTER: f64 = 0.5;
 
 /// State of the window. The project in `history` is the source of truth.
 pub struct Studio {
+    /// The projects that are not on screen, by their id.
+    pub desks: std::collections::HashMap<String, crate::desk::Desk>,
+    /// What runs now is about one of those, so the window must not show it.
+    pub off_screen: bool,
+    pub quitting: crate::export::Quitting,
+    /// The agent and model chosen last, while the open project goes on with others, and those.
+    pub(crate) chosen: Option<[crate::chat::Choice; 2]>,
     pub splash: Option<crate::ui::splash::Splash>,
     pub history: History,
     pub projects: Projects,
@@ -89,9 +96,9 @@ pub struct Studio {
     pub theme: Theme,
     /// Set by the first `poll`, as only a `Tx` can do it.
     theme_shown: Option<Theme>,
-    unsaved: bool,
+    pub(crate) unsaved: bool,
     /// When to save. `None` right after an edit, which starts the wait again.
-    save_at: Option<f64>,
+    pub(crate) save_at: Option<f64>,
     prefs: Prefs,
     stats_at: f64,
     /// When the media files were last looked for.
@@ -190,6 +197,10 @@ impl Studio {
         });
         media.browser.used = prefs.get("catalog-usage").unwrap_or_default();
         let mut studio = Self {
+            desks: Default::default(),
+            off_screen: false,
+            quitting: Default::default(),
+            chosen: None,
             splash: None,
             updates: crate::updates::Updates::new(
                 prefs.get("automatic-updates").unwrap_or(true),
@@ -408,6 +419,11 @@ impl Studio {
         redraw |= self.poll_ai(tx);
         redraw |= self.poll_account(now, tx);
         redraw |= self.poll_managed(now, tx);
+        let (news, wake) = self.poll_desks(now);
+        redraw |= news;
+        if let Some(at) = wake {
+            tx.wake_at(at);
+        }
         redraw |= self.poll_updates(now, tx);
         crate::ui::poll_models(self, tx);
         if self.chat.is_working() {
@@ -587,7 +603,7 @@ impl Studio {
     }
 
     /// Moves the playhead on the timeline and on the seek bar.
-    fn show_playhead(&mut self, frame: u32) {
+    pub(crate) fn show_playhead(&mut self, frame: u32) {
         self.timeline.set_playhead(frame);
         // The cover has the seek bar for its own frame.
         if !self.on_cover() {
@@ -706,6 +722,9 @@ impl Studio {
         self.mixing_draft = None;
         let project = self.history.project();
         self.post.show(&project.post);
+        if self.off_screen {
+            return self.follow_document();
+        }
         if !self.on_cover() {
             self.engine.set_project(project.clone());
         }
@@ -747,6 +766,18 @@ impl Studio {
         }
     }
 
+    /// The document of a project that is not on screen changed.
+    fn follow_document(&mut self) {
+        self.want_scenes();
+        let project = self.history.project().clone();
+        self.media.look_for(&project);
+        self.timeline.changed(&project);
+        let end = project.duration;
+        let region = self.timeline.region.take().filter(|r| r.start < end);
+        self.timeline.region = region.map(|r| r.start..r.end.min(end));
+        self.show_playhead(self.playhead());
+    }
+
     /// Saves now, if there is something to save.
     pub fn save(&mut self) {
         if self.unsaved {
@@ -767,11 +798,13 @@ impl Studio {
         self.updates.shutdown();
         self.save_review_draft();
         self.close_dna_chat();
+        self.stop_desks();
         self.close_chat();
         self.exporter.finish();
         self.media.importer.finish();
         self.poll_media();
         self.save();
+        self.close_desks();
         self.projects.saver.finish();
     }
 
@@ -797,24 +830,14 @@ impl Studio {
     }
 
     pub fn open_project(&mut self, id: &str) {
-        if id == self.projects.open || self.locked() {
+        if id == self.projects.open {
             return;
         }
-        self.save_review_draft();
-        // Files still on their way in belong to this project.
-        self.media.importer.stop();
-        self.poll_media();
-        self.save();
-        self.projects.saver.flush();
-        if let Some(project) = self.projects.switch(id) {
-            self.show(project);
-        }
+        self.get_up();
+        self.sit_down(id, true);
     }
 
     pub fn new_project(&mut self) {
-        if self.locked() {
-            return;
-        }
         if let Some(id) = self.projects.create(NEW) {
             self.visit(&id);
             self.pages.archived = false;
@@ -825,7 +848,7 @@ impl Studio {
     }
 
     pub fn duplicate_project(&mut self, id: &str) {
-        if id == self.projects.open && self.locked() {
+        if self.is_taken(id) {
             return;
         }
         self.save();
@@ -836,12 +859,11 @@ impl Studio {
     pub fn trash_project(&mut self, id: &str) {
         // Nothing may write to the folder after it moved.
         let open = id == self.projects.open;
-        if open && self.locked() {
+        if self.is_taken(id) {
             return;
         }
-        if open {
-            self.media.importer.stop();
-        }
+        self.media.importer.stop(id);
+        let key = crate::projects::trust_key(self.projects.library(), id);
         self.save();
         self.projects.saver.flush();
         if !self.projects.trash(id) {
@@ -852,19 +874,20 @@ impl Studio {
         }
         self.pages.finder.forget(id);
         self.remember_shelf();
-        if id != self.projects.open {
+        if let Some(key) = key {
+            self.ai.hold(&key);
+        }
+        self.desks.remove(id);
+        if !open {
             return;
         }
         // The archive is the last place to look for another one.
         let mut others: Vec<_> = self.projects.entries.iter().map(|e| e.id.clone()).collect();
         others.sort_by_key(|id| self.projects.shelf.is_archived(id));
-        let next = others.iter().find_map(|id| self.projects.switch(id));
-        let next = next.or_else(|| {
-            let id = self.projects.create(NEW)?;
-            self.projects.switch(&id)
-        });
-        if let Some(project) = next {
-            self.show(project);
+        if !others.iter().any(|id| self.sit_down(id, false))
+            && let Some(id) = self.projects.create(NEW)
+        {
+            self.sit_down(&id, false);
         }
     }
 
@@ -897,40 +920,30 @@ impl Studio {
             let title = title.into();
             self.edit("Rename project", [Edit::Rename { title }]);
             self.save();
-        } else {
-            self.projects.rename(&id, title);
+        } else if !self.is_taken(&id) {
+            let edit = Edit::Rename {
+                title: title.into(),
+            };
+            let renamed = self.with_desk(&id, |s| {
+                s.edit("Rename project", [edit]);
+                s.save();
+            });
+            if renamed.is_none() {
+                self.projects.rename(&id, title);
+            }
         }
     }
 
-    /// Starts over with another document.
-    fn show(&mut self, project: Project) {
-        let project = Arc::new(project);
-        self.ai.switch_project();
-        self.media.importer.stop();
-        self.media.open(self.projects.files(), &project);
-        self.media.browser.used = self.prefs.get("catalog-usage").unwrap_or_default();
-        self.mixing_draft = None;
-        self.engine.open(project.clone(), self.media.files.clone());
-        self.timeline = Timeline::new(project.fps, self.timeline.switches);
-        self.canvas.leave();
-        self.post = Editor::open(&project.post);
-        self.cover = Default::default();
-        self.history = History::new(project);
-        self.scenes.saves(&self.history.project().scenes);
-        self.want_scenes();
-        self.pictures
-            .want(self.history.project(), &self.media.files);
-        self.chat.show(self.read_chats());
-        self.prepare_skills(self.chat.choice.agent);
-        self.review.ready = None;
-        self.review.focus = false;
-        self.review.photos.cache.clear();
-        self.load_review_draft();
-        self.show_playhead(0);
-        (self.unsaved, self.save_at) = (false, None);
-        self.remember(OPEN, &self.projects.open.clone());
+    /// Opens this project again the next time.
+    pub(crate) fn remember_open(&mut self) {
+        let open = self.projects.open.clone();
+        self.projects.shelf.opened(&open, crate::shelf::now());
+        self.remember(OPEN, &open);
         self.remember_shelf();
-        self.wait_if_headless(0);
+    }
+
+    pub(crate) fn catalog_usage(&self) -> std::collections::HashMap<String, u32> {
+        self.prefs.get("catalog-usage").unwrap_or_default()
     }
 
     pub fn remember_shelf(&mut self) {
@@ -1000,6 +1013,7 @@ impl Studio {
         let revision = self.engine.revision();
         // Playback has moved on by the time its frames are here.
         while rune::is_headless()
+            && !self.off_screen
             && !self.engine.is_playing()
             && let Ok(rendered) = self.rendered.recv_timeout(Duration::from_secs(30))
         {

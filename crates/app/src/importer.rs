@@ -1,10 +1,11 @@
 //! Brings files into a project, on worker threads: one copies and reads them and draws up their
 //! waveforms, the other makes light copies, which can take a while.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 #[cfg(target_os = "macos")]
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, mpsc};
 use std::thread::JoinHandle;
 
@@ -73,6 +74,7 @@ pub enum Then {
 
 enum Job {
     Import {
+        stopped: Arc<AtomicBool>,
         project: String,
         fps: u32,
         paths: Vec<PathBuf>,
@@ -145,14 +147,21 @@ impl Shared {
     }
 }
 
+/// The batches of a project that are not reported yet.
+#[derive(Default)]
+struct Batches {
+    count: usize,
+    stopped: Arc<AtomicBool>,
+}
+
 pub struct Importer {
     /// `None` once the app is closing: one for what is quick, one for light copies.
     jobs: Option<[mpsc::Sender<(u64, Job)>; 2]>,
     done: mpsc::Receiver<Done>,
     workers: Vec<JoinHandle<()>>,
     shared: Arc<Shared>,
-    /// Batches of files not reported yet.
-    pub waiting: usize,
+    /// Batches of files not reported yet, by their project.
+    waiting: HashMap<String, Batches>,
 }
 
 impl Importer {
@@ -180,7 +189,7 @@ impl Importer {
             done,
             workers,
             shared,
-            waiting: 0,
+            waiting: HashMap::new(),
         }
     }
 
@@ -197,11 +206,12 @@ impl Importer {
         base: String,
         expected: std::collections::HashMap<PathBuf, Asset>,
     ) {
-        self.waiting += 1;
+        let stopped = self.expect(project);
         let project = project.to_owned();
         self.send(
             0,
             Job::Import {
+                stopped,
                 project,
                 fps,
                 paths,
@@ -213,7 +223,7 @@ impl Importer {
     }
 
     pub fn restore(&mut self, project: &str, asset: &Asset, path: PathBuf) {
-        self.waiting += 1;
+        self.expect(project);
         let (project, asset) = (project.to_owned(), asset.clone());
         self.send(
             0,
@@ -251,26 +261,79 @@ impl Importer {
         self.shared.copying().is_some()
     }
 
-    /// Drops what is left to prepare and waits until no file is being written.
-    pub fn stop(&self) {
+    /// Notes a batch of a project. Returns what stops it.
+    fn expect(&mut self, project: &str) -> Arc<AtomicBool> {
+        let batches = self.waiting.entry(project.to_owned()).or_default();
+        batches.count += 1;
+        batches.stopped.clone()
+    }
+
+    /// Files that never arrive.
+    #[cfg(test)]
+    pub fn hold(&mut self, project: &str) {
+        self.expect(project);
+    }
+
+    /// Takes note of a batch that was reported.
+    pub fn arrived(&mut self, project: &str) {
+        if let Some(batches) = self.waiting.get_mut(project) {
+            batches.count -= 1;
+            if batches.count == 0 {
+                self.waiting.remove(project);
+            }
+        }
+    }
+
+    /// Whether files are on their way into a project.
+    pub fn is_importing(&self, project: &str) -> bool {
+        self.waiting.contains_key(project)
+    }
+
+    /// Whether files are on their way into any project.
+    pub fn is_busy(&self) -> bool {
+        !self.waiting.is_empty()
+    }
+
+    /// Drops what is left to prepare. Files go on coming into their projects.
+    pub fn leave(&self) {
         self.shared.round.fetch_add(1, Ordering::Relaxed);
         if let Some(copying) = &*self.shared.copying() {
             copying.progress.cancel();
         }
-        self.flush();
+    }
+
+    /// Stops what goes on in a project and waits until none of its files is being written.
+    pub fn stop(&self, project: &str) {
+        self.leave();
+        if let Some(batches) = self.waiting.get(project) {
+            batches.stopped.store(true, Ordering::Relaxed);
+        }
+        self.wait(1);
+        // The window must not wait for the files of other projects.
+        if self.waiting.keys().all(|other| other == project) {
+            self.wait(0);
+        }
     }
 
     pub fn flush(&self) {
         for thread in [0, 1] {
-            let (reply, answer) = mpsc::channel();
-            self.send(thread, Job::Flush(reply));
-            let _ = answer.recv();
+            self.wait(thread);
         }
+    }
+
+    fn wait(&self, thread: usize) {
+        let (reply, answer) = mpsc::channel();
+        self.send(thread, Job::Flush(reply));
+        let _ = answer.recv();
     }
 
     /// Stops for good, as the app closes.
     pub fn finish(&mut self) {
-        self.stop();
+        self.leave();
+        for batches in self.waiting.values() {
+            batches.stopped.store(true, Ordering::Relaxed);
+        }
+        self.flush();
         self.jobs = None;
         for worker in self.workers.drain(..) {
             let _ = worker.join();
@@ -309,6 +372,7 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
     let dropped = || shared.round.load(Ordering::Relaxed) != round;
     match job {
         Job::Import {
+            stopped,
             project,
             fps,
             paths,
@@ -329,7 +393,7 @@ fn run(library: &Library, shared: &Shared, round: u64, job: Job, report: &mpsc::
             };
             let mut todo: Vec<_> = paths.into_iter().rev().map(|p| (p, base.clone())).collect();
             while let Some((path, folder)) = todo.pop() {
-                if dropped() {
+                if stopped.load(Ordering::Relaxed) {
                     break;
                 }
                 if let Some(expected) = &mut checksums {

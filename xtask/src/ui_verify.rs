@@ -385,6 +385,17 @@ const CASES: &[(&str, &[&str])] = &[
     ("emotion-notice-small", EMOTION_NOTICE),
     ("emotion-edit-small", SEND_EMOTION),
     ("emotion-question-small", SEND_EMOTION),
+    // An agent waits for an answer while another project is open.
+    ("desk-sidebar", &["new-project", "wait-save"]),
+    (
+        "desk-asking-small",
+        &["new-project", "fold-projects", "wait-save"],
+    ),
+    (
+        "desk-projects-small",
+        &["new-project", "all-projects", "wait-save"],
+    ),
+    ("desk-quit-small", &["new-project", "wait-save", "quit"]),
     ("emotion-lost-small", SEND_EMOTION),
     (
         "emotion-answer-small",
@@ -1719,6 +1730,9 @@ fn check_home(
     if name.starts_with("emotion-dnaready-") || name.starts_with("emotion-brandready-") {
         full.splice(..0, ["agent", "menu:antigravity", "wait-save"]);
     }
+    if name.starts_with("desk-") {
+        full.splice(..0, SEND_EMOTION.iter().copied());
+    }
     if name.starts_with("emotion-abilityundo-") {
         full.extend(["wait-save", "undo-turn", "wait-save", "wait-save"]);
     }
@@ -1759,6 +1773,8 @@ fn check_home(
             }
             Some(if *key == "scroll-wallet" {
                 json!({"t":t,"type":"scroll","key":"settings-Billing","dy":-900,"dur":0.2})
+            } else if *key == "quit" {
+                json!({"t":t,"quit_request":"user"})
             } else if *key == "scroll-choices" {
                 json!({"t":t,"type":"scroll","key":"question-body-0","dy":-800,"dur":0.2})
             } else if *key == "scroll-messages-up" {
@@ -1918,9 +1934,12 @@ fn check_home(
         }
         _ => {}
     }
-    let emotion = name
-        .strip_prefix("emotion-")
-        .and_then(|n| n.split('-').next());
+    let emotion = match name.starts_with("desk-") {
+        true => Some("question"),
+        false => name
+            .strip_prefix("emotion-")
+            .and_then(|n| n.split('-').next()),
+    };
     if let Some(case) = emotion {
         command
             .env_remove("EMOTION_STUDIO_AI_FIXTURE")
@@ -2121,6 +2140,38 @@ fn check_home(
     }
     match name {
         _ if name.starts_with("template-") => templates::check(name, nodes, home.path(), rect)?,
+        _ if name.starts_with("desk-") => {
+            let says = |key: &str, words: &str| {
+                nodes
+                    .iter()
+                    .any(|n| n["key"] == key && n["role"] == "status" && n["label"] == words)
+            };
+            // The other project has its own empty chat.
+            ensure!(!nodes.iter().any(|n| n["key"] == "question-body-0"));
+            match name {
+                "desk-sidebar" | "desk-projects-small" => {
+                    ensure!(says("status", "The agent is waiting for you"));
+                    rect("elsewhere")?;
+                    rect("status")?;
+                }
+                "desk-asking-small" => {
+                    rect("elsewhere")?;
+                    ensure!(says(
+                        "elsewhere",
+                        "The agent is waiting for you in another project"
+                    ));
+                }
+                _ => {
+                    rect("stop-and-quit")?;
+                    rect("keep-working")?;
+                    ensure!(nodes.iter().any(|n| {
+                        n["text"]
+                            .as_str()
+                            .is_some_and(|t| t.starts_with("An agent is working in “"))
+                    }));
+                }
+            }
+        }
         "generation-no-speech" => {
             rect("attachment-0")?;
             ensure!(gone("speech-source"));

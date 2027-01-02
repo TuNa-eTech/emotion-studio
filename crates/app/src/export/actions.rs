@@ -2,6 +2,15 @@ use super::*;
 use crate::studio::{Studio, to_surface};
 use rune::{FileDialogOptions, QuitResponse, Tx};
 
+/// Whether the app is about to go while agents work.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quitting {
+    #[default]
+    No,
+    Asked,
+    Sure,
+}
+
 impl Studio {
     pub fn show_export(&mut self, file: &Path, reveal: bool, tx: &mut Tx) {
         let shown = if reveal {
@@ -197,7 +206,16 @@ impl Studio {
         self.poll_export_queue() || changed || suggested
     }
 
-    pub fn confirm_export_quit(&mut self, tx: &mut Tx) -> QuitResponse {
+    /// Asks before agents or an export are stopped.
+    pub fn confirm_quit(&mut self, tx: &mut Tx) -> QuitResponse {
+        match self.quitting {
+            Quitting::Sure => return QuitResponse::Quit,
+            _ if !self.working_in().is_empty() => {
+                self.quitting = Quitting::Asked;
+                return QuitResponse::Defer;
+            }
+            _ => self.quitting = Quitting::No,
+        }
         if self.exporter.job.is_none() {
             return QuitResponse::Quit;
         }
@@ -206,5 +224,18 @@ impl Studio {
         }
         self.exporter.quitting = true;
         QuitResponse::Defer
+    }
+
+    /// Goes on with the work after the question whether to quit.
+    pub fn stay(&mut self, tx: &mut Tx) {
+        self.quitting = Quitting::No;
+        tx.cancel_quit();
+    }
+
+    /// Ends the agents and the export with the app. `close` keeps what they did so far.
+    pub fn stop_and_quit(&mut self, tx: &mut Tx) {
+        self.quitting = Quitting::Sure;
+        self.exporter.finish();
+        tx.quit();
     }
 }

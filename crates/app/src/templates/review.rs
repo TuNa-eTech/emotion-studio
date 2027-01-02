@@ -340,7 +340,7 @@ impl Studio {
     /// Keeps an agent's choices for the person to look at.
     pub(super) fn review_proposal(&mut self, doc: Project, plan: &Plan) -> Answer<()> {
         if let Some(review) = &self.templates.review
-            && (review.opened || !review.agent)
+            && (review.opened || !review.agent || review.project != self.projects.open)
         {
             return Err(
                 "The person is already checking a video template. Wait until they finish.".into(),
@@ -355,6 +355,9 @@ impl Studio {
         review.about = TextEdit::new(plan.about.trim().to_owned());
         review.agent = true;
         self.templates.review = Some(review);
+        if self.off_screen {
+            self.tell(crate::pages::News::Waiting);
+        }
         Ok(())
     }
 

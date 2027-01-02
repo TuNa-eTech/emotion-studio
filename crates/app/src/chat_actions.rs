@@ -10,7 +10,7 @@ use rune::{TextEdit, Tx};
 use crate::abilities::Ability;
 use crate::chat::{Asking, Chats, Found, Item, Note, Queued, Working};
 use crate::layout::Panel;
-use crate::pages::Page;
+use crate::pages::News;
 use crate::post::Tab;
 use crate::replies::{Outcome, Place};
 use crate::request::{AgentTool, Attachment, Message, Pick, Request};
@@ -524,7 +524,7 @@ impl Studio {
         if self.chat.asking.is_none()
             && let Some(ask) = self.chat.queued_asks.pop_front()
         {
-            self.show_chat_decision();
+            self.bring_up_chat();
             self.chat.asking = Some(Asking {
                 ask,
                 show_details: false,
@@ -604,7 +604,7 @@ impl Studio {
             Some(Found::Ready(_)) => {}
             Some(Found::Missing(_)) | None => return self.give_back_queue(),
         }
-        if self.media.importer.waiting > 0
+        if self.is_importing()
             || self.review.photos.saving > 0
             || self.chat.local.job.is_some()
             || self.chat.local.review.is_some()
@@ -745,7 +745,19 @@ impl Studio {
 
     /// Takes in what the agent did. Returns whether something on screen changed.
     pub fn poll_chat(&mut self) -> bool {
-        let mut news = self.poll_local() | self.chat.poll_found() | self.poll_emotion();
+        // What is the same for all projects.
+        let news = self.poll_service() | self.chat.local.voices.poll() | self.chat.poll_found();
+        let news = news | self.poll_job() | self.poll_emotion();
+        news | self.follow_turn()
+    }
+
+    /// The same for a project that is not on screen, without what is there once for all.
+    pub(crate) fn poll_turn(&mut self) -> bool {
+        self.poll_job() | self.settle_bills() | self.follow_turn()
+    }
+
+    fn follow_turn(&mut self) -> bool {
+        let mut news = false;
         let Some(working) = &mut self.chat.working else {
             let queued = !self.chat.queue.is_empty();
             if queued {
@@ -805,12 +817,18 @@ impl Studio {
         }
     }
 
+    /// Brings the chat into sight, as something in it waits for the person. A project that is
+    /// not on screen only says so in the list of projects.
     pub(crate) fn show_chat_decision(&mut self) {
+        self.bring_up_chat();
+        self.tell(News::Waiting);
+    }
+
+    fn bring_up_chat(&mut self) {
         // On compact layouts only the most recently opened side panel fits.
-        if !self.panels.chat_open || !self.panels.prefers_chat {
+        if !self.off_screen && (!self.panels.chat_open || !self.panels.prefers_chat) {
             self.set_open(Panel::Chat, true);
         }
-        self.pages.news = self.pages.now != Page::Editor;
     }
 
     fn hear(&mut self, event: Event) {
@@ -1013,6 +1031,7 @@ impl Studio {
                 automatic: false,
             });
         }
+        let stopped = how == Err(Failure::Stopped);
         if let Err(failure) = how {
             if failure == Failure::SignedOut {
                 let missing = Found::Missing(Missing::SignedOut);
@@ -1047,7 +1066,13 @@ impl Studio {
         });
         chat.is_up_to_date(agent);
         self.save_chats();
-        self.pages.news = self.pages.now != Page::Editor;
+        // What waits for the person is still there after the turn.
+        if self.pages.news != News::Waiting {
+            self.tell(match went_well || stopped {
+                true => News::Done,
+                false => News::Failed,
+            });
+        }
         if went_well {
             self.start_next();
         } else {
@@ -1087,7 +1112,7 @@ impl Studio {
         self.give_back_queue();
         if let Some(working) = &self.chat.working {
             working.run.finish();
-            self.poll_chat();
+            self.poll_turn();
             if self
                 .chat
                 .working
@@ -1140,7 +1165,11 @@ impl Studio {
     /// A snapshot shows the end of a turn, or the question it waits with.
     pub fn wait_for_agent(&mut self) {
         let clock = Instant::now();
-        while rune::is_headless() && self.chat.is_working() && self.chat.asking.is_none() {
+        while rune::is_headless()
+            && !self.off_screen
+            && self.chat.is_working()
+            && self.chat.asking.is_none()
+        {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_scenes();
             self.poll_fonts();

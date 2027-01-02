@@ -137,6 +137,10 @@ impl Managed {
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.available.is_some()
     }
+    /// Whether a result is made or looked for.
+    pub fn goes_on(&self) -> bool {
+        self.busy() || !self.next.is_empty()
+    }
     pub fn row(&self, key: &str) -> Option<&Record> {
         self.rows.iter().find(|r| r.key == key)
     }
@@ -830,7 +834,7 @@ impl Studio {
             }
         }
         if let Some((key, _)) = &self.ai.managed.available {
-            if self.media.importer.waiting > 0
+            if self.media.importer.is_importing(&self.projects.open)
                 || self.timeline.drag.is_some()
                 || self.canvas.drag.is_some()
                 || self.canvas.writing.is_some()

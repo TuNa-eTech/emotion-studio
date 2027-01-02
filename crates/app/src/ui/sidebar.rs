@@ -10,6 +10,7 @@ use rune::{
 use rune_kit::{HoverCard, IconButton, IconButtonVariant, Kit, Placement, Spinner};
 
 use super::{account, fold_button, icons};
+use crate::desk::Activity;
 use crate::export::End;
 use crate::layout::{PANEL_HEAD, Panel, Zone};
 use crate::pages::Page;
@@ -48,7 +49,7 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, over: &mut Vec<El>) -> El {
     };
     let places = Page::PLACES.map(|page| place(s, page, open, k));
     let side = side
-        .child(head(open, k))
+        .child(head(s, open, k))
         .child(line(
             &icons::PLUS,
             "New project",
@@ -69,36 +70,47 @@ pub fn view(s: &Studio, zone: Zone, k: &Kit, over: &mut Vec<El>) -> El {
         peek(s, k, over);
     }
     let count = s.projects.entries.len() - s.projects.shelf.archived.len();
-    side.child(place_named(
+    let all = place_named(
         s,
         Page::Projects,
         format!("All projects ({count})"),
         open,
         k,
-    ))
-    .child(place(s, Page::Import, open, k))
-    .child(archive(s, open, k))
-    .child(line(
-        &icons::WALLET,
-        crate::settings::Section::Billing.title(),
-        "plans-credits",
-        (false, open),
-        k,
-        |s, tx| s.open_billing("plans-credits", tx),
-    ))
-    .child(line(
-        &icons::ACCOUNT,
-        account::name(s),
-        "account",
-        (false, open),
-        k,
-        account::press,
-    ))
-    .child(place(s, Page::Settings, open, k))
+    );
+    // The list has little or no room in a low window, so this row tells too.
+    let all = match elsewhere(s, k).filter(|_| open) {
+        Some(dot) => row()
+            .w_full()
+            .pr(PAD)
+            .center_y()
+            .child(all.grow(1.0).min_w(0.0))
+            .child(dot),
+        None => all,
+    };
+    side.child(all)
+        .child(place(s, Page::Import, open, k))
+        .child(archive(s, open, k))
+        .child(line(
+            &icons::WALLET,
+            crate::settings::Section::Billing.title(),
+            "plans-credits",
+            (false, open),
+            k,
+            |s, tx| s.open_billing("plans-credits", tx),
+        ))
+        .child(line(
+            &icons::ACCOUNT,
+            account::name(s),
+            "account",
+            (false, open),
+            k,
+            account::press,
+        ))
+        .child(place(s, Page::Settings, open, k))
 }
 
 /// The workspace, the search and the button that folds the sidebar.
-fn head(open: bool, k: &Kit) -> El {
+fn head(s: &Studio, open: bool, k: &Kit) -> El {
     let fold = fold_button(Panel::Sidebar, "projects", &icons::SIDEBAR, open, k);
     let search = IconButton::new(&icons::SEARCH)
         .variant(IconButtonVariant::Ghost)
@@ -111,7 +123,12 @@ fn head(open: bool, k: &Kit) -> El {
         return col()
             .items_center()
             .gap(2.0)
-            .child(row().h(PANEL_HEAD).center_y().child(fold))
+            .child(
+                row().h(PANEL_HEAD).center_y().child(
+                    el().child(fold)
+                        .children(elsewhere(s, k).map(|dot| dot.absolute(20.0, 0.0))),
+                ),
+            )
             .child(workspace(false, k))
             .child(search);
     }
@@ -123,6 +140,21 @@ fn head(open: bool, k: &Kit) -> El {
         .child(workspace(true, k))
         .child(search)
         .child(fold)
+}
+
+/// A dot for what goes on in the projects that are not on screen.
+fn elsewhere(s: &Studio, k: &Kit) -> Option<El> {
+    let (color, help) = told(s.activity_elsewhere()?, k);
+    let help = format!("{help} in another project");
+    Some(
+        el().key("elsewhere")
+            .size(8.0, 8.0)
+            .radius(4.0)
+            .fill(color)
+            .role("status")
+            .label(help.clone())
+            .help(help),
+    )
 }
 
 /// There is one workspace so far: this computer.
@@ -533,23 +565,34 @@ pub fn picture(s: &Studio, id: &str, [width, height]: [f32; 2], radius: f32) -> 
     )
 }
 
-/// What goes on in a project, if anything does. Only one at a time can have an agent.
-fn status(s: &Studio, id: &str, k: &Kit) -> Option<El> {
-    let open = s.projects.open == id;
-    let dot = |color, help: &'static str| {
-        el().key("status")
-            .size(8.0, 8.0)
-            .radius(4.0)
-            .fill(color)
-            .role("status")
-            .label(help)
-            .help(help)
-    };
-    if open && s.chat.asking.is_some() {
-        return Some(dot(k.c.danger.fg, "The agent is waiting for you"));
+/// The color and the words for what an agent does, or did.
+fn told(activity: Activity, k: &Kit) -> (rune::Color, &'static str) {
+    match activity {
+        Activity::Waiting => (k.c.danger.fg, "The agent is waiting for you"),
+        Activity::Working => (k.c.icon_accent, "The agent is working"),
+        Activity::Failed => (k.c.danger.fg, "The agent stopped with a problem"),
+        Activity::Done => (k.c.icon_accent, "The agent is done"),
     }
-    if open && s.chat.is_working() {
-        return Some(Spinner::new().size(12.0).color(k.c.icon_accent).build(k));
+}
+
+/// What goes on in a project, if anything does.
+pub fn status(s: &Studio, id: &str, k: &Kit) -> Option<El> {
+    let activity = s.activity(id);
+    let words = |words: &'static str, color| text(words).font(k.ty.small).color(color);
+    let agent = activity.map(|activity| {
+        let (color, help) = told(activity, k);
+        let sign = match activity {
+            Activity::Working => Spinner::new().size(12.0).color(color).build(k),
+            Activity::Failed => words("Failed", color),
+            _ => el().size(8.0, 8.0).radius(4.0).fill(color),
+        };
+        sign.key("status").role("status").label(help).help(help)
+    });
+    if matches!(
+        activity,
+        Some(Activity::Waiting | Activity::Working | Activity::Failed)
+    ) {
+        return agent;
     }
     if s.exporter.project == id {
         let words = |words: String, color| text(words).font(k.ty.small).color(color);
@@ -563,7 +606,7 @@ fn status(s: &Studio, id: &str, k: &Kit) -> Option<El> {
             );
         }
     }
-    (open && s.pages.news).then(|| dot(k.c.icon_accent, "The agent is done"))
+    agent
 }
 
 fn project(s: &Studio, entry: &Entry, inside: f32, k: &Kit) -> El {
@@ -722,6 +765,9 @@ pub fn project_menu(id: &str, s: &mut Studio, at: PopupAnchor, tx: &mut Tx) {
     let mut menu = PopupMenu::new()
         .item(PopupItem::new("rename", "Rename").enabled(readable))
         .item(PopupItem::new("duplicate", "Duplicate").enabled(readable));
+    if s.working_in().contains(&id) {
+        menu = menu.item(PopupItem::new("stop", "Stop agent"));
+    }
     if s.can_undo_turn(id) {
         menu = menu.item(PopupItem::new("undo", "Undo last agent edit"));
     }
@@ -741,6 +787,7 @@ pub fn project_menu(id: &str, s: &mut Studio, at: PopupAnchor, tx: &mut Tx) {
         .item(PopupItem::new("trash", "Move to Trash"));
     let id = id.to_owned();
     tx.popup_menu(menu, at, move |s: &mut Studio, picked, tx| match picked {
+        Some("rename") if s.is_taken(&id) => {}
         Some("rename") => {
             // The name is typed in the sidebar.
             s.set_open(Panel::Sidebar, true);
@@ -748,6 +795,9 @@ pub fn project_menu(id: &str, s: &mut Studio, at: PopupAnchor, tx: &mut Tx) {
             s.start_renaming(&id);
         }
         Some("duplicate") => s.duplicate_project(&id),
+        Some("stop") => {
+            s.with_desk(&id, Studio::stop_agent);
+        }
         Some("undo") => s.undo(),
         Some("pin") => s.arrange(|shelf| shelf.toggle_pin(&id)),
         Some("archive") => s.arrange(|shelf| shelf.toggle_archived(&id)),

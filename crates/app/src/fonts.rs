@@ -21,9 +21,11 @@ pub use agent::{PATIENCE, answer, command, notes};
 pub use catalog::{Family, Style};
 
 /// What the app knows about fonts that are not in the project.
+pub(crate) use agent::State as AgentState;
+
 #[derive(Default)]
 pub struct State {
-    agent: agent::State,
+    pub(crate) agent: agent::State,
     pub picker: Option<picker::Picker>,
     pub samples: picker::Samples,
 }

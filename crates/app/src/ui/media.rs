@@ -100,7 +100,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
         .children(tools::tree(s, k));
     if count == 0 {
         let message = match b.source {
-            Project if s.media.importer.waiting > 0 => "Importing…",
+            Project if s.is_importing() => "Importing…",
             Project
                 if b.directory.is_some()
                     && b.query().search.text.is_empty()
@@ -165,7 +165,7 @@ fn content(s: &Studio, width: f32, k: &Kit) -> El {
         .gap(6.)
         .child(tools::toolbar(s, count, k))
         .children(
-            (count > 0 && s.media.importer.waiting > 0)
+            (count > 0 && s.is_importing())
                 .then(|| text("Importing…").font(k.ty.small).color(k.c.text_muted)),
         )
         .child(scroll)

@@ -23,6 +23,7 @@ mod palette;
 mod picks;
 mod post;
 mod preview;
+mod quit;
 mod references;
 pub mod reply;
 mod review;
@@ -77,6 +78,7 @@ pub fn view(s: &Studio, cx: &mut Cx<Studio>) -> El {
         ));
     }
     account::view(s, &k, &mut over);
+    quit::view(s, &k, &mut over);
     if s.canvas.is_full() {
         export::view(s, window, &k, &mut over);
         return preview::full_screen(s, [window.0, window.1]).children(over);

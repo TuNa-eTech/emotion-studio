@@ -195,8 +195,17 @@ impl Studio {
         self.save();
         self.projects.saver.flush();
         let library = self.projects.library().clone();
+        // An agent may be halfway through writing the file of a project.
+        let waiting = self.working_in();
+        let waiting = waiting.into_iter().map(str::to_owned);
+        let documents: std::collections::HashMap<_, _> = waiting
+            .filter_map(|id| Some((id.clone(), self.document(&id)?.clone())))
+            .collect();
         self.exporter.follow_queue(|id| {
-            let doc = library.load(id).map_err(|e| e.to_string())?;
+            let doc = match documents.get(id) {
+                Some(doc) => Project::clone(doc),
+                None => library.load(id).map_err(|e| e.to_string())?,
+            };
             Ok((doc, library.files(id)))
         })
     }

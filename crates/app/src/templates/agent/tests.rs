@@ -158,8 +158,20 @@ fn saved(s: &mut Studio, home: &Path) -> String {
     s.templates.catalog.templates[0].id.clone()
 }
 
-/// An agent's turn, without an agent.
+/// An agent's turn, without an agent. It goes on until it is stopped.
 pub(crate) fn begin(s: &mut Studio) {
+    begin_with(s, |link| {
+        while !link.stopped() {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    });
+}
+
+pub(crate) fn begin_with(
+    s: &mut Studio,
+    work: impl FnOnce(&emotion_agent::Link) -> Result<(), emotion_agent::Failure> + Send + 'static,
+) {
     let folder = s.projects.library().folder(&s.projects.open);
     let folder = folder.canonicalize().unwrap();
     s.save();
@@ -170,15 +182,7 @@ pub(crate) fn begin(s: &mut Studio) {
     s.chat.working = Some(Working {
         snapshot: Instant::now(),
         agent: Agent::Claude,
-        run: Run::native(
-            || {},
-            |link| {
-                while !link.stopped() {
-                    std::thread::sleep(Duration::from_millis(2));
-                }
-                Ok(())
-            },
-        ),
+        run: Run::native(|| {}, work),
         watcher: Watcher::spawn(folder, known, None),
         before,
         prompt: String::new(),

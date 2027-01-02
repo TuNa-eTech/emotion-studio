@@ -281,6 +281,9 @@ impl Studio {
         }
     }
     pub fn dna_learn(&mut self, before: &Project) {
+        if self.off_screen {
+            return;
+        }
         if !self
             .dna_editor
             .may_learn(self.pages.now, self.chat.chats.now().dna_draft.is_some())

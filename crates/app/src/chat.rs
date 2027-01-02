@@ -542,6 +542,15 @@ fn read_access<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Options, D::Err
 }
 
 impl Choice {
+    /// Takes over what was chosen in another project, but for the agent and model of a turn that
+    /// still goes on here.
+    pub fn follow(&mut self, other: &Self, goes_on: bool) {
+        self.access.clone_from(&other.access);
+        if !goes_on {
+            self.agent = other.agent;
+            self.models.clone_from(&other.models);
+        }
+    }
     pub fn saved_effort(&self) -> Option<String> {
         self.models.get(&self.agent)?.1.clone()
     }

@@ -70,6 +70,17 @@ impl Palette {
     }
 }
 
+/// What happened in a project while nobody looked at it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum News {
+    #[default]
+    None,
+    Done,
+    Failed,
+    /// Something in its chat waits for the person.
+    Waiting,
+}
+
 pub struct Pages {
     pub now: Page,
     /// What to make, typed on the home page.
@@ -83,8 +94,8 @@ pub struct Pages {
     pub peek: Option<String>,
     /// The row or folder a dragged project is over.
     pub over: Option<String>,
-    /// An agent finished while another page was open.
-    pub news: bool,
+    /// What happened in the open project while another page was open.
+    pub news: News,
     pub finder: Finder,
     // Typed on pages that do nothing with it yet.
     pub link: TextEdit,
@@ -103,7 +114,7 @@ impl Default for Pages {
             palette: None,
             peek: None,
             over: None,
-            news: false,
+            news: News::None,
             finder: Finder::default(),
             link: TextEdit::default(),
             saved: false,

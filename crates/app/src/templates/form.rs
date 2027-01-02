@@ -597,9 +597,6 @@ impl Studio {
     /// Makes a project with the open row's files and leaves the rest to an agent. The person
     /// sends the message.
     pub fn ask_agent_with_template(&mut self) {
-        if self.locked() {
-            return;
-        }
         let Some(form) = &mut self.templates.form else {
             return;
         };

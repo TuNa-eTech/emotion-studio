@@ -88,7 +88,8 @@ fn total(path: &Path, stop: &AtomicBool, skipped: &mut usize) -> u64 {
 }
 struct Scan {
     lib: Library,
-    open: String,
+    /// Projects that are open, on screen or not.
+    open: Vec<String>,
     models: Option<PathBuf>,
     excluded: Vec<PathBuf>,
 }
@@ -131,7 +132,7 @@ impl Scan {
             };
             u.projects += all.saturating_sub(cache);
             u.cache += cache;
-            if id == self.open
+            if self.open.iter().any(|open| open == id)
                 || cache == 0
                 || files.cache.is_symlink()
                 || !id.starts_with("project-")
@@ -252,15 +253,14 @@ impl Studio {
             return;
         }
         if clear
-            && (self.chat.is_working()
+            && (self.is_any_working()
                 || self.media.importer.is_copying()
-                || self.media.importer.waiting > 0
+                || self.media.importer.is_busy()
                 || self
                     .downloads
                     .states
                     .iter()
                     .any(|state| matches!(state, crate::models::State::Busy(_)))
-                || self.chat.local.job.is_some()
                 || self.exporter.status().is_some()
                 || self.engine.is_playing())
         {
@@ -271,7 +271,12 @@ impl Studio {
         let a = &self.chat.choice.access;
         let scan = Scan {
             lib: self.projects.library().clone(),
-            open: self.projects.open.clone(),
+            open: self
+                .desks
+                .keys()
+                .chain([&self.projects.open])
+                .cloned()
+                .collect(),
             models: self.downloads.directory(),
             excluded: [
                 &a.scratch,
@@ -389,7 +394,7 @@ mod tests {
         fs::write(&other, b"user").unwrap();
         let mut scan = Scan {
             lib,
-            open: id.clone(),
+            open: vec![id.clone()],
             models: None,
             excluded: vec![],
         };

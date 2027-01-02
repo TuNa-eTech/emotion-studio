@@ -79,7 +79,7 @@ pub struct Media {
     pub problem: Option<String>,
     /// Whether the panel with volume and fades is open.
     pub mixing: bool,
-    missing: HashSet<String>,
+    pub(crate) missing: HashSet<String>,
     peaks: HashMap<String, Arc<Vec<u8>>>,
 }
 

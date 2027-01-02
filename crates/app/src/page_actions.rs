@@ -8,7 +8,7 @@ use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use crate::chat_actions::STEP;
 use crate::export::movies;
 use crate::layout::Panel;
-use crate::pages::{Page, Palette, title_from};
+use crate::pages::{News, Page, Palette, title_from};
 use crate::shelf::{Sort, name};
 use crate::studio::Studio;
 
@@ -98,7 +98,7 @@ impl Studio {
         self.pages.now = page;
         self.pages.peek = None;
         match page {
-            Page::Editor => self.pages.news = false,
+            Page::Editor => self.pages.news = News::None,
             Page::Home => self.pages.idea.focused = true,
             Page::CreativeDna => self.refresh_dna(),
             Page::BrandKits => self.refresh_brands(),
@@ -297,7 +297,7 @@ impl Studio {
     /// Makes a project from what is typed on the home page and asks the agent for it.
     pub fn start_idea(&mut self) {
         let idea = self.pages.idea.text.trim().to_owned();
-        if idea.is_empty() || self.locked() {
+        if idea.is_empty() {
             return;
         }
         let Some(id) = self.projects.create(&title_from(&idea)) else {

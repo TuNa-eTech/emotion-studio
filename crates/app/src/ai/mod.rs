@@ -38,8 +38,8 @@ pub struct Ai {
     pub confirm_delete: bool,
     pub message: String,
     pub focus_plan: Option<u64>,
-    // Only new Chat generations in this open project can insert clips automatically.
-    auto_place: std::collections::BTreeSet<u64>,
+    // Only new Chat generations in this project can insert clips automatically.
+    pub(crate) auto_place: std::collections::BTreeSet<u64>,
     pub loading: bool,
     pub tab: usize,
     pub usage_days: u32,
@@ -100,20 +100,21 @@ impl Ai {
             rx,
         }
     }
-    pub fn switch_project(&mut self) {
-        self.managed.leave_project();
-        self.auto_place.clear();
-        self.focus_plan = None;
-        self.message.clear();
-        self.bridge = None;
-        if self
-            .data()
-            .is_some_and(|d| d.jobs.iter().any(|j| j.state == State::Queued))
-        {
+    /// Whether jobs of a project wait to be sent.
+    pub fn has_queued(&self, project: &str) -> bool {
+        self.data().is_some_and(|d| {
+            d.jobs
+                .iter()
+                .any(|j| j.state == State::Queued && j.project == project)
+        })
+    }
+    /// Sends nothing more for a project that is gone.
+    pub fn hold(&mut self, project: &str) {
+        if self.has_queued(project) {
             let _ = self.change(|d| {
-                for j in &mut d.jobs {
-                    if j.state == State::Queued {
-                        j.state = State::Review
+                for job in &mut d.jobs {
+                    if job.state == State::Queued && job.project == project {
+                        job.state = State::Review;
                     }
                 }
                 Ok(())
@@ -387,6 +388,17 @@ impl Studio {
         {
             tx.wake_after(std::time::Duration::from_millis(150))
         }
+        if self.drive_ai() {
+            tx.wake_after(std::time::Duration::from_millis(100));
+            news = true;
+        }
+        news
+    }
+
+    /// Sends the next jobs of this project and puts finished sounds on its timeline. Returns
+    /// whether it did anything.
+    pub(crate) fn drive_ai(&mut self) -> bool {
+        let mut news = false;
         if rune::is_headless() {
             return news;
         }
@@ -415,13 +427,12 @@ impl Studio {
                     .unwrap_or_else(|error| Event::NotSent(job.id, error));
                 let _ = sender.send(event);
             });
-            tx.wake_after(std::time::Duration::from_millis(100));
         }
         // The agent watcher owns project.json during a turn. Let it finish
         // before importing assets, then place one complete batch per undo step.
         if !self.ai.auto_place.is_empty()
             && !self.chat.is_working()
-            && self.media.importer.waiting == 0
+            && !self.media.importer.is_importing(&self.projects.open)
             && self.chat.local.job.is_none()
             && let Some((plan, ready)) = self.ai.next_placement(project)
         {
@@ -443,7 +454,6 @@ impl Studio {
                 self.chat.local.notice =
                     Some("Audio incomplete. Check the failed steps in Chat.".into());
             }
-            tx.wake_after(std::time::Duration::from_millis(100));
             news = true;
         }
         news

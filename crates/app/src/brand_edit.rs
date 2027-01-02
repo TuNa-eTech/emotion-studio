@@ -521,7 +521,7 @@ impl Review {
             || s.timeline.drag.is_some()
             || s.canvas.drag.is_some()
             || s.mixing_draft.is_some()
-            || s.media.importer.waiting > 0
+            || s.is_importing()
         {
             return Err("Finish editing or importing before applying the kit.".into());
         }

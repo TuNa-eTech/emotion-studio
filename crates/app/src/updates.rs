@@ -426,7 +426,7 @@ impl Studio {
         if self.exporter.status().is_some() || self.exporter.cover.is_busy() {
             return Some("Wait for the export to finish before updating.");
         }
-        if self.media.importer.waiting > 0
+        if self.media.importer.is_busy()
             || self.media.importer.is_copying()
             || self.review.photos.saving > 0
             || self.settings.disk.cleaning
@@ -434,8 +434,8 @@ impl Studio {
         {
             return Some("Wait for file operations to finish before updating.");
         }
-        if self.chat.is_working()
-            || self.chat.local.job.is_some()
+        if self.is_any_working()
+            || self.is_any_desk_busy()
             || self.dna.job.is_some()
             || self.dna_chat.job.is_some()
             || self.brand.chat.busy()

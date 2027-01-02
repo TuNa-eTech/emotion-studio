@@ -3,6 +3,7 @@ mod actions;
 mod cover;
 mod destination;
 mod queue;
+pub use actions::Quitting;
 use destination::Policy;
 
 use std::ops::Range;

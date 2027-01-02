@@ -121,6 +121,12 @@ impl Local {
         self.outgoing = None;
         self.notice = None;
         self.last_result = None;
+        self.background = false;
+        self.fold();
+    }
+
+    /// Closes the lists and menus, and forgets what they showed of another project.
+    pub fn fold(&mut self) {
         self.filter = 0;
         self.add_open = false;
         self.section = None;
@@ -128,7 +134,6 @@ impl Local {
         self.references.take();
         self.help = false;
         self.workflows = false;
-        self.background = false;
         self.show_originals = false;
         self.expanded_tools = false;
     }
@@ -331,7 +336,7 @@ impl Studio {
                         && start.elapsed() < std::time::Duration::from_secs(15)
                     {
                         std::thread::sleep(std::time::Duration::from_millis(10));
-                        self.poll_local();
+                        self.poll_job();
                     }
                 }
                 Err(e) => self.local_error(e),
@@ -409,9 +414,10 @@ impl Studio {
             })
         }
     }
-    pub fn poll_local(&mut self) -> bool {
-        let mut news = self.poll_service() | self.chat.local.voices.poll();
-        if self.media.importer.waiting == 0 {
+    /// Goes on with a tool that runs for this project.
+    pub fn poll_job(&mut self) -> bool {
+        let mut news = false;
+        if !self.is_importing() {
             self.chat.local.import_sources.clear();
         }
         if let Some(j) = &self.chat.local.job
@@ -422,6 +428,12 @@ impl Studio {
                 self.chat.local.background = false;
             }
             news = true;
+            if self.off_screen {
+                self.tell(match result {
+                    Ok(_) => crate::pages::News::Done,
+                    Err(_) => crate::pages::News::Failed,
+                });
+            }
             match result {
                 Ok(product) => {
                     if let Some(r) = &mut self.chat.local.review {

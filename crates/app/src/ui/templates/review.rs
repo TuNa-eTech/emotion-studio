@@ -569,6 +569,9 @@ fn follow_menu(s: &mut Studio, index: usize, tx: &mut Tx) {
 /// Above the message field: an agent's proposal nobody has looked at.
 pub fn waiting(s: &Studio, k: &Kit) -> Option<El> {
     let review = s.templates.waits()?;
+    if review.project != s.projects.open {
+        return None;
+    }
     Some(
         row()
             .key("template-waits")

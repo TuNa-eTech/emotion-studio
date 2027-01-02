@@ -104,7 +104,7 @@ fn idea(s: &Studio, k: &Kit) -> El {
     let go = Button::new("Make it")
         .variant(ButtonVariant::Contrast)
         .control_size(ControlSize::Large)
-        .disabled(empty || s.chat.is_working())
+        .disabled(empty)
         .on_press(Studio::start_idea)
         .build(k)
         .key("start-idea");
@@ -230,6 +230,7 @@ pub fn projects(s: &Studio, entries: &[&Entry], room: f32, k: &Kit) -> El {
             None => when,
         };
         let picture = sidebar::picture(s, &id, [width, (width * 9.0 / 16.0).round()], 10.0);
+        let goes_on = sidebar::status(s, &id, k);
         k.interactive(col())
             .key(format!("tile-{id}"))
             .role("button")
@@ -258,7 +259,14 @@ pub fn projects(s: &Studio, entries: &[&Entry], room: f32, k: &Kit) -> El {
                             .font(k.ty.ui_compact)
                             .color(k.c.text_base),
                     )
-                    .child(small(facts, k).w_full().truncate()),
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(8.0)
+                            .center_y()
+                            .child(small(facts, k).grow(1.0).min_w(0.0).truncate())
+                            .children(goes_on),
+                    ),
             )
     })
     .key("project-tiles")

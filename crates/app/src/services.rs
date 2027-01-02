@@ -187,9 +187,7 @@ fn perform(action: ServiceAction, key: &str, access: &Options, sample: &str) -> 
 }
 impl Studio {
     pub fn access_locked(&self) -> bool {
-        self.chat.is_working()
-            || self.chat.local.eleven.busy().is_some()
-            || self.chat.local.job.is_some()
+        self.is_any_working() || self.chat.local.eleven.busy().is_some()
     }
     pub fn set_access(&mut self, change: impl FnOnce(&mut Options)) {
         if self.access_locked() {
