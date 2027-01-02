@@ -87,6 +87,8 @@ pub struct Managed {
     identity: Option<Identity>,
     parked: HashMap<Identity, (String, mpsc::Receiver<Event>)>,
     misses: HashMap<String, u8>,
+    // Never restore permission to submit from an old journal.
+    speech_retries: HashMap<String, u8>,
     pub form: Option<Form>,
     pub prompt: TextEdit,
     pub rows: Vec<Record>,
@@ -154,7 +156,10 @@ impl Managed {
             || self.available.as_ref().is_some_and(|(k, _)| k == key)
     }
     pub fn selected(&self) -> Option<&Record> {
-        self.focus.as_ref().and_then(|key| self.row(key))
+        self.focus
+            .as_ref()
+            .and_then(|key| self.row(key))
+            .filter(|r| !r.agent_speech())
     }
     pub fn check_now(&mut self, key: String) {
         if let Some(r) = self.row(&key)
@@ -175,7 +180,7 @@ impl Managed {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.active = Some(row.key.clone());
-        if !matches!(work, Work::Check(_)) {
+        if !row.agent_speech() && !matches!(work, Work::Check(_)) {
             self.focus = Some(row.key.clone());
         }
         self.error = None;
@@ -334,6 +339,7 @@ impl Studio {
             current.operation = Some(record.key.clone());
             Ok(())
         })?;
+        self.ai.managed.speech_retries.insert(record.key.clone(), 0);
         self.ai
             .managed
             .start_chat_generation(ctx, record, intent, vec![]);
@@ -867,7 +873,7 @@ impl Studio {
                         next.focus = next.active.clone().or_else(|| {
                             next.rows
                                 .iter()
-                                .find(|r| r.phase.poll())
+                                .find(|r| r.phase.poll() && !r.agent_speech())
                                 .map(|r| r.key.clone())
                         });
                     }
@@ -912,16 +918,33 @@ impl Studio {
                     if !files.is_empty() {
                         m.available = Some((r.key.clone(), files));
                     }
-                    if r.phase.poll() && r.error.is_none() {
+                    if r.agent_speech() && (r.job.is_some() || r.phase == Phase::Failed) {
+                        m.speech_retries.remove(&r.key);
+                    }
+                    if r.missing && r.agent_speech() {
+                        m.misses.remove(&r.key);
+                        if let Some(attempt) = m.speech_retries.get_mut(&r.key)
+                            && *attempt < 4
+                        {
+                            *attempt += 1;
+                            m.next
+                                .insert(r.key.clone(), now + 2f64.powi(i32::from(*attempt)));
+                        } else {
+                            // One last lookup for a late receipt, with no permission to POST.
+                            m.speech_retries.remove(&r.key);
+                            m.next.insert(r.key.clone(), now + 2.);
+                        }
+                    } else if r.phase.poll() && r.error.is_none() {
                         m.misses.remove(&r.key);
                         m.next.insert(
                             r.key.clone(),
                             now + if r.phase == Phase::Review { 30. } else { 2. },
                         );
-                    } else if matches!(
+                    } else if (matches!(
                         r.phase,
                         Phase::Submitted | Phase::Queued | Phase::Running | Phase::Review
-                    ) && !r.missing
+                    ) || r.agent_speech() && r.phase == Phase::Ready)
+                        && !r.missing
                         && r.error.as_deref() != Some(SIGN_IN)
                     {
                         // Only read status after an ambiguous send or temporary outage.
@@ -939,21 +962,30 @@ impl Studio {
                     if matches!(r.phase, Phase::Failed | Phase::Ready | Phase::Queued) {
                         self.account.wallet.refresh();
                     }
-                    if r.op == Operation::Speech
-                        && r.chat
+                    if r.agent_speech()
                         && (matches!(r.phase, Phase::Review | Phase::Failed)
-                            || r.missing
-                            || r.error.is_some() && !m.next.contains_key(&r.key))
+                            || (r.missing || r.error.is_some()) && !m.next.contains_key(&r.key))
                         && let Ok(queue) = &mut self.ai.queue
                         && let Some(id) = queue
                             .data()
                             .jobs
                             .iter()
-                            .find(|j| j.operation.as_ref() == Some(&r.key) && j.active())
+                            .find(|j| {
+                                j.operation.as_ref() == Some(&r.key)
+                                    && j.project == r.owner
+                                    && j.revision == r.scope
+                                    && (j.active()
+                                        || j.state == super::State::Unknown
+                                            && r.phase == Phase::Failed
+                                            && r.charged == Some(0))
+                            })
                             .map(|j| j.id)
                     {
+                        m.speech_retries.remove(&r.key);
                         let result = queue.change(|d| {
-                            if r.phase == Phase::Failed && r.job.is_none() {
+                            if r.phase == Phase::Failed && r.charged == Some(0) {
+                                d.speech_declined(id, &r.key, r.job.is_some())
+                            } else if r.phase == Phase::Failed && r.job.is_none() {
                                 d.failed_before_send(id, r.message())
                             } else {
                                 d.finish_speech(id, Err(r.message()))
@@ -1044,7 +1076,26 @@ impl Studio {
                             })
                             .map(|j| (Box::new(j.clone()), queue.root().to_owned()))
                     });
-                    self.ai.managed.run(ctx, r, Work::Check(audio));
+                    let resume = r.agent_speech()
+                        && r.missing
+                        && self.ai.managed.speech_retries.contains_key(&key)
+                        && audio.as_ref().is_some_and(|(job, _)| {
+                            self.ai.data().is_some_and(|d| d.can_resume_speech(job))
+                                && super::speech::intent(&job.request).is_ok_and(|intent| {
+                                    self.ready(&intent, &[]).is_ok()
+                                        && Record::fingerprint(&intent, &[]).as_ref()
+                                            == Ok(&r.fingerprint)
+                                })
+                        });
+                    let work = if resume {
+                        Work::SendMissing
+                    } else {
+                        if r.missing {
+                            self.ai.managed.speech_retries.remove(&key);
+                        }
+                        Work::Check(audio)
+                    };
+                    self.ai.managed.run(ctx, r, work);
                     wake(now + 0.1);
                 }
             }

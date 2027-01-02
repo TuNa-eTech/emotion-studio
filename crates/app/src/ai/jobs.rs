@@ -1,5 +1,5 @@
-//! Recovery reads status and collects existing files. Only explicit consent
-//! after an authoritative missing-key response permits the original POST.
+//! Recover existing files by key. A live narration may resume admission on the
+//! original key only after verified absence and a fresh check of the same terms.
 use super::inputs::{Bundle, Input, Source};
 use crate::{
     account::{
@@ -201,12 +201,19 @@ impl Record {
     pub fn save(&self, ctx: &Context) -> Answer<()> {
         atomic(&self.path(ctx)?, self)
     }
+    pub fn agent_speech(&self) -> bool {
+        self.chat && self.op == Operation::Speech
+    }
     pub fn chat_key(&self) -> &str {
         self.batch.as_ref().map_or(&self.key, |b| &b.root)
     }
     pub fn report(&self) -> Value {
         // Keep the journal's Review variant compatible with existing installs.
         let (state, next) = match self.phase {
+            Phase::Submitted if self.agent_speech() => (
+                "Submitted".into(),
+                "Studio handles speech recovery. Never resubmit or request approval.",
+            ),
             Phase::Review => (
                 "ServiceCheck".into(),
                 "The service is checking an uncertain result. Studio tracks it automatically. Stop waiting. Never resubmit or ask the user to approve.",
@@ -230,6 +237,9 @@ impl Record {
             "next":next})
     }
     pub fn message(&self) -> String {
+        if self.agent_speech() && self.missing {
+            return "The service has not confirmed this narration.".into();
+        }
         if self.reattach && self.missing && self.error.is_none() {
             return REATTACH.into();
         }
@@ -407,7 +417,23 @@ impl Record {
         } else {
             Arc::new(ctx.materials(inputs)?)
         };
-        let estimate = estimate(&ctx.api, intent, materials, Some(&self.key))?;
+        // No files or manual preview for agent narration. The binding quote
+        // covers the complete text and voice, so no preflight round trip.
+        let direct = self.agent_speech()
+            && preview.is_none()
+            && inputs.is_empty()
+            && materials.files.is_empty();
+        let estimate = if direct {
+            let quote = ctx
+                .api
+                .quote(&json!({"requestKey":self.key,"request":request(intent,vec![],false)}))?;
+            Estimate {
+                quote,
+                bundle: materials,
+            }
+        } else {
+            estimate(&ctx.api, intent, materials, Some(&self.key))?
+        };
         if preview.is_some_and(|e| !e.quote.same_terms(&estimate.quote))
             || !repair
                 && self.batch.as_ref().is_some_and(|b| b.number > 1)
@@ -440,13 +466,17 @@ impl Record {
             assets,
             estimate.bundle.files.iter().any(|f| f.has_audio),
         );
-        let quote = match ctx
-            .api
-            .quote_assets(&json!({"requestKey":self.key,"request":request}))?
-        {
-            Admission::Accepted(q) => q,
-            Admission::InvalidAsset if repair => return self.invalid_asset(ctx),
-            Admission::InvalidAsset => return Err(REATTACH.into()),
+        let quote = if direct {
+            estimate.quote.clone()
+        } else {
+            match ctx
+                .api
+                .quote_assets(&json!({"requestKey":self.key,"request":request}))?
+            {
+                Admission::Accepted(q) => q,
+                Admission::InvalidAsset if repair => return self.invalid_asset(ctx),
+                Admission::InvalidAsset => return Err(REATTACH.into()),
+            }
         };
         if repair && let Some(job) = ctx.api.lookup(&self.key, None)? {
             return self.update(ctx, &job);
@@ -515,7 +545,7 @@ impl Record {
             Err((true, _)) => Err(WAIT.into()),
         }
     }
-    // Available only from a user gesture. Repeat a fresh lookup immediately
+    // Manual recovery or live narration only. Repeat a fresh lookup immediately
     // before quoting the original request. A late acceptance wins the race.
     pub fn send_missing(&mut self, ctx: &Context) -> Answer<()> {
         self.path(ctx)?;
@@ -561,6 +591,7 @@ impl Record {
     }
     pub fn check(&mut self, ctx: &Context) -> Answer<Vec<Asset>> {
         self.path(ctx)?;
+        let confirm_absence = self.agent_speech() && self.missing && self.job.is_none();
         self.missing = false;
         if !ctx.valid() || !self.phase.poll() {
             return Err(WRONG.into());
@@ -591,6 +622,17 @@ impl Record {
                 && self.terms.is_some()
                 && self.copy(ctx)?.read().is_ok()
             {
+                // The live retry path clears missing before each attempt.
+                // Two authenticated not-found results without a POST between
+                // them retire an exhausted or legacy request, never replay it.
+                if confirm_absence {
+                    self.phase = Phase::Failed;
+                    self.charged = Some(0);
+                    self.error = Some("The service did not accept this narration.".into());
+                    self.save(ctx)?;
+                    self.copy(ctx)?.discard();
+                    return Ok(vec![]);
+                }
                 self.missing = true;
                 self.error = None;
                 self.save(ctx)?;

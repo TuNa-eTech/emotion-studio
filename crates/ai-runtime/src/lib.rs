@@ -311,8 +311,28 @@ impl Data {
         }
         None
     }
+    /// Only the live job can resume admission. Restored jobs are lookup-only.
+    pub fn can_resume_speech(&self, job: &Job) -> bool {
+        job.connection() == EMOTION
+            && job.state == State::Running
+            && job.operation.is_some()
+            && self.dispatch_check(job).is_ok()
+    }
+
     fn dispatch_check(&self, j: &Job) -> Answer<()> {
         self.check_target(j)?;
+        // A batch may contain independent lines without "after" links. Do not
+        // multiply holds if the service cannot deliver even the first line.
+        if j.connection() == EMOTION
+            && self.jobs.iter().any(|other| {
+                other.plan == j.plan
+                    && other.project == j.project
+                    && other.connection() == EMOTION
+                    && matches!(other.state, State::Unknown | State::Failed)
+            })
+        {
+            return Err("Speech batch stopped after an earlier service failure.".into());
+        }
         if let Some(i) = j.request.after
             && !self
                 .job(j.plan + i as u64)
@@ -360,6 +380,22 @@ impl Data {
         j.reason = reason;
         Ok(())
     }
+    /// A final service failure with a zero charge can also retire an older
+    /// uncertain operation. Never infer this from a network error or timeout.
+    pub fn speech_declined(&mut self, id: u64, key: &str, accepted: bool) -> Answer<()> {
+        let job = self.job_mut(id)?;
+        if job.connection() != EMOTION
+            || job.operation.as_deref() != Some(key)
+            || !matches!(job.state, State::Running | State::Unknown)
+        {
+            return Err("Stale speech failure.".into());
+        }
+        job.submitted = accepted;
+        job.state = State::Failed;
+        job.reason = "No audio delivered. No credits charged.".into();
+        Ok(())
+    }
+
     /// A lookup of the original operation can resolve an interrupted request.
     pub fn finish_speech(&mut self, id: u64, result: Answer<ResultInfo>) -> Answer<()> {
         let j = self.job_mut(id)?;
@@ -630,7 +666,21 @@ mod tests {
         assert!(d.next_available("p", true).is_none());
         assert_eq!(d.next("p").unwrap().id, id);
         d.job_mut(id).unwrap().operation = Some("original".into());
+        assert!(d.can_resume_speech(d.job(id).unwrap()));
+        let mut outage = d.clone();
+        outage
+            .finish_speech(id, Err("Service check".into()))
+            .unwrap();
+        assert!(!outage.can_resume_speech(outage.job(id).unwrap()));
+        let blocked = outage.next("p").unwrap();
+        assert_eq!(blocked.state, State::Failed);
+        assert!(!blocked.submitted);
+        assert!(outage.speech_declined(id, "different", false).is_err());
+        outage.speech_declined(id, "original", true).unwrap();
+        assert_eq!(outage.job(id).unwrap().state, State::Failed);
+        assert!(outage.generate("p", vec![speech.clone()]).is_ok());
         d.config.speech_source = SpeechSource::Personal;
+        assert!(!d.can_resume_speech(d.job(id).unwrap()));
         d.finish_speech(id, Err("Lost response".into())).unwrap();
         let blocked = d.next("p").unwrap();
         assert_eq!(blocked.state, State::Failed);

@@ -289,7 +289,10 @@ fn answer(
                 item("image.generate.v1", false),
                 item("image.edit.v1", false),
             ];
-            if matches!(mode, "speech" | "speech-lost" | "emotion-speech" | "manual") {
+            if matches!(
+                mode,
+                "speech" | "speech-lost" | "speech-busy" | "emotion-speech" | "manual"
+            ) {
                 items.push(json!({"capability":"speech.generate.v1","quality":"Standard","isDefault":true,
                     "aspectRatios":[],"resolutions":[],"durationsMs":[],"maxReferences":0,"roles":[],"maxCount":1,"allowAudio":false}));
             }
@@ -389,8 +392,10 @@ fn answer(
             }
             let mut quote = fx["quote"].clone();
             if data["request"]["capability"] == "speech.generate.v1" {
-                if !matches!(mode, "speech" | "speech-lost" | "emotion-speech" | "manual")
-                    || data.get("plannedAssets").is_some()
+                if !matches!(
+                    mode,
+                    "speech" | "speech-lost" | "speech-busy" | "emotion-speech" | "manual"
+                ) || data.get("plannedAssets").is_some()
                 {
                     return json(422, json!({"error":{"code":"unsupported_options"}}));
                 }
@@ -426,6 +431,9 @@ fn answer(
         ),
         ("POST", "/ai/jobs") => {
             seen.attempts += 1;
+            if mode == "speech-busy" || mode == "speech-lost" && seen.attempts == 1 {
+                return json(503, json!({"error":{"code":"service_paused"}}));
+            }
             if images && seen.attempts == 2 {
                 job["id"] = CHECKOUT.into();
             }

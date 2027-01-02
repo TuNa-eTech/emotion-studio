@@ -234,10 +234,18 @@ impl Session {
         }
     }
     pub fn quote_assets(&self, body: &Value) -> Answer<Admission<Quote>> {
-        let Admission::Accepted(quote) = self
-            .admit::<Quote>("ai/quotes", body)
-            .map_err(|(_, message)| message)?
-        else {
+        // Speech quotes have no uploads or holds. A transient gateway failure
+        // can be retried before dispatch, never retry the job POST here.
+        let speech = body["request"]["capability"] == "speech.generate.v1";
+        let mut reply = self.admit::<Quote>("ai/quotes", body);
+        for delay in [1, 2, 4] {
+            if !speech || !matches!(&reply, Err((true, message)) if message != SIGN_IN) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs(delay));
+            reply = self.admit("ai/quotes", body);
+        }
+        let Admission::Accepted(quote) = reply.map_err(|(_, message)| message)? else {
             return Ok(Admission::InvalidAsset);
         };
         checked(&quote.quote_id)?;

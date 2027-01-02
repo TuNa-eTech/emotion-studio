@@ -835,6 +835,76 @@ mod studio_tests {
         s.toggle_always_allow();
     }
 
+    fn speech_outage(s: &mut Studio) {
+        let server = Mock::start("speech-busy");
+        s.account = fixture_account(&server);
+        s.sync_media_account();
+        s.ai.config(|c| {
+            c.speech_source = emotion_ai_core::SpeechSource::Emotion;
+            Ok(())
+        });
+        let lines: Vec<_> = (0..31)
+            .map(|i| {
+                json!({
+                    "capability":"speech.generate.v1","input":{"text":format!("Outage {i}")}
+                })
+            })
+            .collect();
+        let total = s.history.project().clips.len();
+        let plan = s
+            .ai_command(&["generate"], &json!(lines).to_string())
+            .unwrap()["plan"]
+            .as_u64()
+            .unwrap();
+        for tick in 0..1500 {
+            s.drive_ai();
+            s.drive_generation(f64::from(tick), |_| {});
+            assert!(s.ai.managed.selected().is_none());
+            if !s.ai.placing(plan) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!s.ai.placing(plan));
+        let data = s.ai.data().unwrap();
+        let jobs = data.jobs.iter().filter(|j| j.plan == plan);
+        assert_eq!(jobs.clone().count(), 31);
+        assert_eq!(jobs.clone().filter(|j| j.operation.is_some()).count(), 1);
+        assert!(jobs.skip(1).all(|j| !j.submitted && !j.active()));
+        assert_eq!(s.history.project().clips.len(), total);
+        let attempts = server.log.lock().unwrap().attempts;
+        assert_eq!(attempts, 5);
+        let saved =
+            s.ai.managed
+                .rows
+                .iter()
+                .find(|r| r.agent_speech())
+                .unwrap()
+                .clone();
+        assert_eq!(saved.charged, Some(0));
+        assert!(!data.job(plan).unwrap().submitted);
+        assert!(!saved.message().contains("send the original"));
+        s.ai.managed.focus = Some(saved.key.clone());
+        assert!(s.ai.managed.selected().is_none());
+        // Reattaching the account must not bring the recovery card back.
+        s.account = Default::default();
+        s.sync_media_account();
+        s.account = fixture_account(&server);
+        s.sync_media_account();
+        for tick in 0..120 {
+            s.drive_generation(f64::from(tick), |_| {});
+            assert!(s.ai.managed.selected().is_none());
+            if !s.ai.managed.goes_on() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let log = server.log.lock().unwrap();
+        assert_eq!(log.attempts, attempts);
+        assert!(log.submissions.is_empty());
+        assert!(log.lookups.iter().all(|k| k == &saved.key));
+    }
+
     fn agent_speech(s: &mut Studio) {
         let server = Mock::start("speech-lost");
         s.account = fixture_account(&server);
@@ -872,6 +942,10 @@ mod studio_tests {
             s.drive_ai();
             s.drive_generation(f64::from(tick), |_| {});
             s.poll_media();
+            assert!(
+                s.ai.managed.selected().is_none(),
+                "Agent speech exposed a recovery card"
+            );
             if s.history.project().clips.len() == before + 2 {
                 break;
             }
@@ -882,8 +956,15 @@ mod studio_tests {
         assert_eq!(report[1]["state"], "Ready", "{report}");
         let log = server.log.lock().unwrap();
         assert_eq!(log.submissions.len(), 2);
-        assert_eq!(log.attempts, 2);
-        assert!(log.lookups.len() >= 2);
+        // The first POST was refused before admission. The following two
+        // reached the service but their responses were lost.
+        assert_eq!(log.attempts, 3);
+        assert!(log.lookups.len() >= 4);
+        assert!(
+            log.lookups[..3]
+                .iter()
+                .all(|k| k == &log.submissions[0]["requestKey"])
+        );
         assert_eq!(
             log.submissions[0]["request"]["input"],
             json!({"text":"Xin chào", "voice":"alloy"})
@@ -1543,6 +1624,7 @@ mod studio_tests {
                 assert_eq!(s.history.project(), &before);
             }
         }
+        speech_outage(&mut s);
         agent_speech(&mut s);
     }
 }

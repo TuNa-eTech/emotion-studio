@@ -828,6 +828,13 @@ fn audio_notice(s: &Studio, k: &Kit) -> Option<El> {
         .map(|j| j.plan)
         .or(s.ai.focus_plan)?;
     let batch = || jobs().filter(|j| j.plan == plan);
+    // The agent already reports narration in Chat. Do not duplicate the
+    // batch or its individual recovery controls above the composer.
+    if batch().all(|job| {
+        job.request.capability == emotion_ai_core::Task::Speech && job.state != State::Review
+    }) {
+        return None;
+    }
     let j = batch()
         .rev()
         .find(|j| j.state == State::Review)

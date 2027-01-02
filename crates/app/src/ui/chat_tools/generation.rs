@@ -102,6 +102,9 @@ pub(crate) fn status(s: &Studio, r: &Record, id: &str, k: &Kit) -> El {
             b.selected.extend(ids.clone());
         }));
     }
+    if r.agent_speech() {
+        return result;
+    }
     if r.phase.poll() {
         if r.missing && r.reattach {
             let key_id = op.clone();
