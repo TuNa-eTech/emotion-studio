@@ -337,14 +337,10 @@ impl Studio {
         review.settle();
     }
 
-    /// Keeps an agent's choices for the person to look at.
+    /// Keep the choices in memory until the originating turn succeeds.
     pub(super) fn review_proposal(&mut self, doc: Project, plan: &Plan) -> Answer<()> {
-        if let Some(review) = &self.templates.review
-            && (review.opened || !review.agent || review.project != self.projects.open)
-        {
-            return Err(
-                "The person is already checking a video template. Wait until they finish.".into(),
-            );
+        if self.templates.review.is_some() {
+            return Err("Studio is already checking a video template.".into());
         }
         let round = self.templates.next();
         let project = self.projects.open.clone();
@@ -355,10 +351,27 @@ impl Studio {
         review.about = TextEdit::new(plan.about.trim().to_owned());
         review.agent = true;
         self.templates.review = Some(review);
-        if self.off_screen {
-            self.tell(crate::pages::News::Waiting);
-        }
         Ok(())
+    }
+
+    pub(crate) fn finish_template_proposal(&mut self, success: bool) {
+        if !self.templates.review.as_ref().is_some_and(|r| {
+            r.agent
+                && !r.opened
+                && !r.checking
+                && r.checked.is_none()
+                && r.project == self.projects.open
+        }) {
+            return;
+        }
+        if success && self.review_is_current() {
+            self.check_review();
+        } else {
+            self.templates.review = None;
+            if success {
+                self.templates.error = Some(CHANGED.into());
+            }
+        }
     }
 
     pub fn show_review(&mut self) {
@@ -385,7 +398,7 @@ impl Studio {
         let Some(review) = &mut self.templates.review else {
             return;
         };
-        if !review.opened || review.reading || review.checking || review.saving {
+        if (!review.opened && !review.agent) || review.reading || review.checking || review.saving {
             return;
         }
         let plan = review.plan();
@@ -440,6 +453,14 @@ impl Studio {
             template: found.template,
             report: found.report,
         });
+        if review.agent
+            && !review.opened
+            && review.update.is_none()
+            && review.can_save()
+            && self.projects.verify_trust_folder()
+        {
+            self.save_template();
+        }
     }
 
     /// Whether the video is still the one that was checked.
@@ -449,7 +470,7 @@ impl Studio {
         })
     }
 
-    /// Saves the checked template. Only a press of the person gets here.
+    /// Save only the video that passed the check.
     pub fn save_template(&mut self) {
         if !self.review_is_current() {
             self.templates.error = Some(CHANGED.into());

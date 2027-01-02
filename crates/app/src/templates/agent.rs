@@ -1,5 +1,5 @@
 //! Templates in an agent's turn. Studio owns the shared catalog and publishes checked CLI fills.
-//! Emotion edits its own draft. A new template only ever goes to the review.
+//! Emotion edits its own draft. New templates are checked again after the turn.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -228,7 +228,7 @@ impl Studio {
         }
     }
 
-    /// Opens the review. Nothing is saved, whatever the person allows an agent to do.
+    /// Queue a new template. Never update an existing template from a tool call.
     fn propose_template(&mut self, body: &str, current: Option<&Project>) -> Answer<Value> {
         let plan: Plan =
             serde_json::from_str(body).map_err(|e| format!("Cannot read the choices: {e}."))?;
@@ -240,9 +240,9 @@ impl Studio {
         let words = report.text("Fits together.");
         self.review_proposal(doc, &plan)?;
         Ok(json!({
-            "status": "awaiting_review",
+            "status": "queued",
             "report": words,
-            "next": "Waiting for review in Studio. It is not saved until the person agrees."
+            "next": "Studio will automatically check and save a new template after the turn. Do not repeat."
         }))
     }
 

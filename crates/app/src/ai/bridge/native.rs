@@ -184,10 +184,6 @@ impl Editor for Handle {
             return Ok(applied.to_string());
         }
         match args {
-            ["tools", "run"] if result["status"] == "awaiting_review" => {
-                result["next"] =
-                    json!("Waiting for review in Chat. Tell the person and do not wait.")
-            }
             ["list", ..] | ["models"] => {
                 result["next"] =
                     json!("Use describe with a task ID or voices with a connection ID.")
@@ -196,10 +192,10 @@ impl Editor for Handle {
                 result["submit"] = json!(if parse_task(args[1])?.generates_audio() {
                     "generate takes an array. Charges may apply. Audio is placed after the turn."
                 } else {
-                    "propose takes an array. Review required before upload."
+                    "propose runs directly for recordings pinned or selected in this message."
                 })
             }
-            ["generate"] => result["next"] = json!("Use wait with the plan ID."),
+            ["generate" | "propose"] => result["next"] = json!("Use wait with the plan ID."),
             ["visual"] => {
                 result["run"] = json!(
                     "Use image or video once per request number. For multiple images set count to the requested total. Studio handles per-job limits. Use default quality unless requested."

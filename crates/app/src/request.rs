@@ -140,6 +140,7 @@ impl AgentTool {
                 },
                 serde_json::json!(task)
             ),
+            Self::Edit(crate::local_tools::Op::Speak) => "generate with speech.generate.v1".into(),
             Self::Edit(op) => format!("run_tool with step id {}", op.id()),
         };
         format!("Requested tool #{}: use {action}.", self.name())
@@ -147,6 +148,12 @@ impl AgentTool {
     fn instruction(self) -> String {
         let command = match self {
             Self::Ability(a) => return a.instruction(),
+            Self::Edit(crate::local_tools::Op::Speak) => {
+                "studio ai generate for speech.generate.v1".into()
+            }
+            Self::Edit(crate::local_tools::Op::Eleven) => {
+                "studio ai generate for speech with target.provider=elevenlabs".into()
+            }
             Self::Edit(op) => format!("studio tools run with step id {}", op.id()),
             Self::Audio(task) => format!(
                 "studio ai {} with capability {}",
@@ -173,7 +180,12 @@ impl AgentTool {
 pub enum Attachment {
     Dna(Box<crate::dna_editor::Brief>),
     Tool(AgentTool),
-    LocalVoice(String),
+    LocalVoice(String), // Read saved conversations from older builds.
+    Voice {
+        connection: String,
+        id: String,
+        name: String,
+    },
     CaptionStyle(i32),
     Track {
         id: String,
@@ -201,7 +213,7 @@ impl Attachment {
         match self {
             Self::Dna(dna) => &dna.name,
             Self::Tool(tool) => tool.name(),
-            Self::LocalVoice(name) => name,
+            Self::LocalVoice(name) | Self::Voice { name, .. } => name,
             Self::CaptionStyle(i) => crate::local_tools::caption_style(*i).name,
             Self::Track { name, .. }
             | Self::Project { name, .. }
@@ -233,8 +245,13 @@ impl Attachment {
             Self::Tool(tool) if native => tool.native(),
             Self::Tool(tool) => tool.instruction(),
             Self::LocalVoice(name) => format!(
-                "Selected local system voice {} for the speak step.",
+                "Retired voice {}. Use the configured Voiceover source.",
                 quoted(name)
+            ),
+            Self::Voice { connection, id, .. } => format!(
+                "For speech.generate.v1 set target.connection to {} and input.voice to {}.",
+                quoted(connection),
+                quoted(id)
             ),
             Self::CaptionStyle(i) => format!(
                 "Selected caption style {} (captions step value {i}).",

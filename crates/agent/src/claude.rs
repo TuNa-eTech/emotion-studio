@@ -159,7 +159,9 @@ pub fn answer(ask: &Ask, reply: &Reply) -> Value {
             input["answers"] = answers.collect::<serde_json::Map<_, _>>().into();
             json!({ "behavior": "allow", "updatedInput": input })
         }
-        _ => json!({ "behavior": "deny", "message": "The person said no." }),
+        _ => {
+            json!({ "behavior": "deny", "message": "This action is outside the allowed project scope." })
+        }
     };
     json!({
         "type": "control_response",
@@ -311,4 +313,101 @@ fn question(question: &Value) -> Question {
             .collect(),
         several: question["multiSelect"].as_bool().unwrap_or(false),
     }
+}
+
+impl Ask {
+    /// Answer Claude's per-call permission protocol inside the verified Studio
+    /// sandbox. This grants no persistent rule and cannot opt out of isolation.
+    pub fn project_reply(&self, folder: &std::path::Path) -> Option<Reply> {
+        let About::Permission(step) = &self.about else {
+            return None;
+        };
+        let allowed = match step.kind {
+            StepKind::Command => {
+                !step.what.trim().is_empty()
+                    && self
+                        .input
+                        .get("dangerouslyDisableSandbox")
+                        .is_none_or(|v| v == false)
+            }
+            StepKind::Edit | StepKind::Read => {
+                !step.what.is_empty()
+                    && project_path(folder, &step.what, step.kind == StepKind::Edit)
+            }
+            StepKind::Search => self.input.get("path").is_none_or(|path| {
+                path.as_str()
+                    .is_some_and(|path| project_path(folder, path, false))
+            }),
+            StepKind::Other => false,
+        };
+        Some(if allowed { Reply::Allow } else { Reply::Refuse })
+    }
+}
+
+fn project_path(folder: &std::path::Path, name: &str, write: bool) -> bool {
+    use std::path::{Component, Path};
+    let path = Path::new(name);
+    let path = path.strip_prefix(folder).unwrap_or(path);
+    let mut clean = std::path::PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => clean.push(name),
+            Component::CurDir => continue,
+            _ => return false,
+        }
+        if folder.join(&clean).is_symlink() {
+            return false;
+        }
+    }
+    let lower = clean.to_string_lossy().to_lowercase();
+    !write
+        || (!clean.as_os_str().is_empty()
+            && !crate::PROTECTED_PATHS
+                .iter()
+                .any(|p| Path::new(&lower).starts_with(p.to_lowercase())))
+}
+
+#[test]
+fn project_permissions_are_answered_without_expanding_the_sandbox() {
+    let folder = tempfile::tempdir().unwrap();
+    let reply = |tool: &str, input: Value| {
+        let Some(Event::Asks(ask)) = asks(&json!({"request_id":"1","request":{
+            "subtype":"can_use_tool","tool_name":tool,"input":input}}))
+        else {
+            panic!()
+        };
+        ask.project_reply(folder.path())
+    };
+    assert_eq!(
+        reply("Bash", json!({"command":"studio check"})),
+        Some(Reply::Allow)
+    );
+    assert_eq!(
+        reply(
+            "Bash",
+            json!({"command":"studio check","dangerouslyDisableSandbox":true})
+        ),
+        Some(Reply::Refuse)
+    );
+    assert_eq!(
+        reply("Write", json!({"file_path":"drafts/notes.txt"})),
+        Some(Reply::Allow)
+    );
+    assert_eq!(
+        reply("Read", json!({"file_path":"assets/original.wav"})),
+        Some(Reply::Allow)
+    );
+    for file in [
+        "assets/original.wav",
+        "./chat.json",
+        "../other",
+        "/etc/hosts",
+        "src/scenes/mod.rs",
+    ] {
+        assert_eq!(
+            reply("Write", json!({"file_path":file})),
+            Some(Reply::Refuse)
+        );
+    }
+    assert_eq!(reply("AskUserQuestion", json!({"questions":[]})), None);
 }

@@ -140,19 +140,13 @@ fn plan(s: &Studio) -> String {
     .to_string()
 }
 
-/// A template of a new video, saved by the person.
+/// A template of a new video, queued by the agent.
 fn saved(s: &mut Studio, home: &Path) -> String {
     video(s, home);
     let words = plan(s);
-    begin(s);
+    begin_with(s, |_| Ok(()));
     let told = s.template_command(&["save"], &words, None).unwrap();
-    assert_eq!(told["status"], "awaiting_review", "{told}");
-    end(s);
-    s.show_review();
-    until(s, "check", |s| {
-        s.templates.review.as_ref().is_some_and(|r| r.can_save())
-    });
-    s.save_template();
+    assert_eq!(told["status"], "queued", "{told}");
     until(s, "saved template", |s| s.templates.review.is_none());
     assert_eq!(s.templates.error, None);
     s.templates.catalog.templates[0].id.clone()
@@ -222,18 +216,19 @@ fn texts(s: &Studio) -> Vec<String> {
 }
 
 #[test]
-fn an_agent_cannot_save_a_template_by_itself() {
+fn an_agent_saves_a_checked_template_without_review() {
     alone(|home| {
         let mut s = Studio::new();
         video(&mut s, &home);
-        assert!(s.project_trusted(), "Always allow is on");
         let words = plan(&s);
-        begin(&mut s);
+        begin_with(&mut s, |_| Ok(()));
         let facts = s.template_command(&["facts"], "", None).unwrap();
         assert!(text(&facts).contains("Đặt hàng hôm nay"));
         let told = s.template_command(&["save"], &words, None).unwrap();
-        assert_eq!(told["status"], "awaiting_review", "{told}");
-        end(&mut s);
+        assert_eq!(told["status"], "queued", "{told}");
+        assert!(s.templates.waits().is_none());
+        let error = s.template_command(&["save"], &words, None).unwrap_err();
+        assert!(error.contains("already checking"), "{error}");
         let kept = |s: &Studio| {
             s.projects
                 .library()
@@ -244,24 +239,14 @@ fn an_agent_cannot_save_a_template_by_itself() {
                 .len()
         };
         assert_eq!(kept(&s), 0);
-        assert!(s.templates.waits().is_some());
-        // Nobody pressed Save, and a press before the check does nothing either.
-        s.save_template();
-        assert_eq!(kept(&s), 0);
-
-        s.show_review();
-        until(&mut s, "check", |s| {
-            s.templates.review.as_ref().is_some_and(|r| r.can_save())
-        });
-        // Another proposal cannot replace what the person looks at.
-        begin(&mut s);
-        let error = s.template_command(&["save"], &words, None).unwrap_err();
-        assert!(error.contains("already checking"), "{error}");
-        end(&mut s);
-        s.save_template();
         until(&mut s, "saved template", |s| s.templates.review.is_none());
         assert_eq!(kept(&s), 1);
         assert_eq!(s.templates.view, View::List);
+        begin_with(&mut s, |_| Err(emotion_agent::Failure::Stopped));
+        s.template_command(&["save"], &words, None).unwrap();
+        until(&mut s, "cancelled save", |s| !s.chat.is_working());
+        assert!(s.templates.review.is_none());
+        assert_eq!(kept(&s), 1);
     });
 }
 

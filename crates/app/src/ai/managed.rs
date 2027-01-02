@@ -74,11 +74,12 @@ impl Form {
 }
 enum Work {
     Create(Box<(Intent, Vec<Input>, Option<Estimate>)>),
-    Check,
+    Check(Option<(Box<super::Job>, std::path::PathBuf)>),
     SendMissing,
 }
 enum Event {
     Progress(Record),
+    Audio(u64, Answer<super::ResultInfo>),
     Done(Record, Vec<Asset>),
 }
 #[derive(Default)]
@@ -134,6 +135,9 @@ impl Managed {
             ..Default::default()
         };
     }
+    pub(super) fn submission_busy(&self) -> bool {
+        self.busy() || self.remaining.is_some()
+    }
     pub fn busy(&self) -> bool {
         self.rx.is_some() || self.available.is_some()
     }
@@ -171,7 +175,7 @@ impl Managed {
         let (tx, rx) = mpsc::channel();
         self.rx = Some(rx);
         self.active = Some(row.key.clone());
-        if !matches!(work, Work::Check) {
+        if !matches!(work, Work::Check(_)) {
             self.focus = Some(row.key.clone());
         }
         self.error = None;
@@ -185,7 +189,22 @@ impl Managed {
                     })
                     .map(|_| vec![])
                 }
-                Work::Check => row.check(&ctx),
+                Work::Check(audio) => {
+                    let files = row.check(&ctx);
+                    if let (Some((job, root)), Ok(assets)) = (audio, &files)
+                        && let [asset] = assets.as_slice()
+                    {
+                        let result = super::speech::cache(
+                            &job,
+                            &root,
+                            &ctx.files.asset(asset),
+                            &asset.id,
+                            &row.key,
+                        );
+                        let _ = tx.send(Event::Audio(job.id, result));
+                    }
+                    files
+                }
                 Work::SendMissing => row.send_missing(&ctx).map(|_| vec![]),
             };
             let files = match result {
@@ -203,6 +222,36 @@ impl Managed {
             };
             let _ = tx.send(Event::Done(row, files));
         });
+    }
+}
+
+impl super::Ai {
+    // A lost worker must not leave this connection permanently busy. Keep the
+    // original key so that only a lookup can resolve an uncertain submission.
+    fn interrupt_speech(&mut self, key: Option<&str>, reason: &str) {
+        let Some((scope, owner)) = &self.managed.identity else {
+            return;
+        };
+        let Some(id) = self.data().and_then(|data| {
+            data.jobs
+                .iter()
+                .find(|job| {
+                    job.state == super::State::Running
+                        && job.connection() == super::EMOTION
+                        && job.project == *owner
+                        && job.revision == *scope
+                        && job
+                            .operation
+                            .as_deref()
+                            .is_some_and(|op| key.is_none_or(|k| op == k))
+                })
+                .map(|job| job.id)
+        }) else {
+            return;
+        };
+        if let Err(e) = self.change(|d| d.finish_speech(id, Err(reason.into()))) {
+            self.message = e;
+        }
     }
 }
 
@@ -229,6 +278,15 @@ impl Studio {
             return Err("Wait for the current account to load.".into());
         }
         let wallet = &self.account.wallet;
+        if intent.capability == Operation::Speech
+            && !self.ai.data().is_some_and(|d| {
+                d.config
+                    .offers(super::Task::Speech)
+                    .any(|(a, _)| a.id == super::EMOTION)
+            })
+        {
+            return Err("Emotion speech is unavailable. Check Voice & Audio.".into());
+        }
         let access = wallet.access.as_ref().ok_or_else(|| {
             wallet
                 .error
@@ -254,6 +312,34 @@ impl Studio {
             .validate(intent, inputs.iter().any(|v| v.sound && v.role.video()))?;
         Ok(ctx)
     }
+    pub(super) fn start_speech(&mut self, job: &super::Job) -> Answer<()> {
+        self.sync_media_account();
+        let intent = super::speech::intent(&job.request)?;
+        let ctx = self.ready(&intent, &[])?;
+        if job.revision != ctx.api.scope
+            || job.project != ctx.owner
+            || self.ai.managed.submission_busy()
+        {
+            return Err("The speech account or project changed.".into());
+        }
+        let record = Record::new(&ctx, &intent, &[], true)?;
+        record.save(&ctx)?;
+        // Persist the lookup key before handing the request to a worker.
+        self.ai.change(|d| {
+            let current = d
+                .jobs
+                .iter_mut()
+                .find(|j| j.id == job.id && j.operation.is_none())
+                .ok_or("Speech already dispatched.")?;
+            current.operation = Some(record.key.clone());
+            Ok(())
+        })?;
+        self.ai
+            .managed
+            .start_chat_generation(ctx, record, intent, vec![]);
+        Ok(())
+    }
+
     pub fn speech_choice(&self) -> bool {
         use crate::{
             abilities::Ability,
@@ -263,6 +349,12 @@ impl Studio {
         let steps = &self.chat.chats.now().steps;
         let pins = &self.chat.attachments;
         self.account.wallet.speech_enabled()
+            && self.ai.data().is_some_and(|d| {
+                matches!(
+                    d.config.speech_source,
+                    emotion_ai_core::SpeechSource::Auto | emotion_ai_core::SpeechSource::Emotion
+                )
+            })
             && !self.chat.is_working()
             && self.chat.asking.is_none()
             && ((steps.is_empty()
@@ -638,6 +730,19 @@ impl Studio {
     }
 
     fn owns_request(&self, key: &str) -> bool {
+        if self
+            .ai
+            .managed
+            .row(key)
+            .is_some_and(|r| r.chat && r.op == Operation::Speech)
+            && self.ai.data().is_some_and(|d| {
+                d.jobs
+                    .iter()
+                    .any(|j| j.operation.as_deref() == Some(key) && self.ai.placing(j.plan))
+            })
+        {
+            return true;
+        }
         let key = self.ai.managed.row(key).map_or(key, Record::chat_key);
         self.chat.working.as_ref().is_some_and(|w| {
             matches!(self.chat.chats.now().items.get(w.asked),
@@ -704,6 +809,7 @@ impl Studio {
         changed | self.drive_generation(now, |at| tx.wake_at(at))
     }
     pub(crate) fn sync_media_account(&mut self) -> bool {
+        self.sync_speech();
         let mut changed = false;
         let identity = self
             .account
@@ -712,6 +818,13 @@ impl Studio {
             .as_ref()
             .and_then(|s| Some((s.scope.clone(), self.ai_project().ok()?)));
         if self.ai.managed.identity != identity {
+            if let Some((scope, _)) = &self.ai.managed.identity
+                && identity
+                    .as_ref()
+                    .is_none_or(|(current, _)| current != scope)
+            {
+                self.ai.interrupt_speech(None, SIGN_IN);
+            }
             let mut next = Managed {
                 identity,
                 ..Default::default()
@@ -775,6 +888,14 @@ impl Studio {
         let m = &mut self.ai.managed;
         while let Some(rx) = &m.rx {
             match rx.try_recv() {
+                Ok(Event::Audio(id, result)) => {
+                    if let Ok(queue) = &mut self.ai.queue
+                        && let Err(e) = queue.change(|d| d.finish_speech(id, result))
+                    {
+                        self.ai.message = e;
+                    }
+                    changed = true;
+                }
                 Ok(Event::Progress(r)) => {
                     m.remember(r);
                     changed = true;
@@ -818,6 +939,30 @@ impl Studio {
                     if matches!(r.phase, Phase::Failed | Phase::Ready | Phase::Queued) {
                         self.account.wallet.refresh();
                     }
+                    if r.op == Operation::Speech
+                        && r.chat
+                        && (matches!(r.phase, Phase::Review | Phase::Failed)
+                            || r.missing
+                            || r.error.is_some() && !m.next.contains_key(&r.key))
+                        && let Ok(queue) = &mut self.ai.queue
+                        && let Some(id) = queue
+                            .data()
+                            .jobs
+                            .iter()
+                            .find(|j| j.operation.as_ref() == Some(&r.key) && j.active())
+                            .map(|j| j.id)
+                    {
+                        let result = queue.change(|d| {
+                            if r.phase == Phase::Failed && r.job.is_none() {
+                                d.failed_before_send(id, r.message())
+                            } else {
+                                d.finish_speech(id, Err(r.message()))
+                            }
+                        });
+                        if let Err(e) = result {
+                            self.ai.message = e;
+                        }
+                    }
                     m.remember(r);
                     changed = true;
                 }
@@ -827,8 +972,13 @@ impl Studio {
                 }
                 Err(_) => {
                     m.rx = None;
-                    m.active = None;
-                    m.identity = None;
+                    if let Some(key) = m.active.take() {
+                        self.ai.interrupt_speech(
+                            Some(&key),
+                            "Speech interrupted. Check the original operation.",
+                        );
+                    }
+                    self.ai.managed.identity = None;
                     return true;
                 }
             }
@@ -878,7 +1028,23 @@ impl Studio {
             } else if let Some(r) = m.row(&key).cloned() {
                 m.next.remove(&key);
                 if let Ok(ctx) = self.cloud_context() {
-                    self.ai.managed.run(ctx, r, Work::Check);
+                    let audio = self.ai.queue.as_ref().ok().and_then(|queue| {
+                        queue
+                            .data()
+                            .jobs
+                            .iter()
+                            .find(|j| {
+                                j.operation.as_ref() == Some(&key)
+                                    && j.revision == ctx.api.scope
+                                    && j.project == ctx.owner
+                                    && matches!(
+                                        j.state,
+                                        super::State::Running | super::State::Unknown
+                                    )
+                            })
+                            .map(|j| (Box::new(j.clone()), queue.root().to_owned()))
+                    });
+                    self.ai.managed.run(ctx, r, Work::Check(audio));
                     wake(now + 0.1);
                 }
             }
@@ -1027,4 +1193,36 @@ fn restart_waits_for_workers_even_after_parking_or_changing_accounts() {
     }
     managed.available = Some(("key".into(), vec![]));
     assert!(managed.blocks_restart());
+}
+
+#[cfg(test)]
+pub(crate) fn check_speech_disconnect(s: &mut Studio) {
+    let request =
+        r#"[{"capability":"speech.generate.v1","input":{"text":"Interrupted narration"}}]"#;
+    let id = s.ai_command(&["generate"], request).unwrap()["plan"]
+        .as_u64()
+        .unwrap();
+    let project = s.ai_project().unwrap();
+    let queue = s.ai.queue.as_mut().unwrap();
+    assert_eq!(queue.claim(&project).unwrap().unwrap().id, id);
+    queue
+        .change(|data| {
+            data.jobs.last_mut().unwrap().operation = Some("interrupted".into());
+            Ok(())
+        })
+        .unwrap();
+    s.ai.interrupt_speech(Some("different"), "Unrelated worker");
+    assert_eq!(
+        s.ai.data().unwrap().job(id).unwrap().state,
+        super::State::Running
+    );
+    s.ai.managed.active = Some("interrupted".into());
+    s.ai.managed.rx = Some(mpsc::channel().1);
+    assert!(s.drive_generation(0., |_| {}));
+    assert_eq!(
+        s.ai.data().unwrap().job(id).unwrap().state,
+        super::State::Unknown
+    );
+    s.sync_media_account();
+    assert!(s.ai_command(&["generate"], request).is_err());
 }

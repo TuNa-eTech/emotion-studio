@@ -81,7 +81,25 @@ fn send(adapter: &dyn Adapter, key: &str, job: &Job, audio: Option<Audio>, root:
         .and_then(|o| store(root, job, o));
     Event::Completed(job.id, result)
 }
-fn store(root: &Path, job: &Job, o: Output) -> Answer<ResultInfo> {
+// The worker can finish the file before the desktop receives its completion.
+// A recovered operation may adopt that exact file, never replace a different one.
+fn same_audio(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
+    let mut file = crate::file_access::open_file(path)?;
+    if file.metadata()?.len() != bytes.len() as u64 {
+        return Ok(false);
+    }
+    let mut buffer = [0; 16384];
+    for chunk in bytes.chunks(buffer.len()) {
+        let part = &mut buffer[..chunk.len()];
+        file.read_exact(part)?;
+        if part != chunk {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn store(root: &Path, job: &Job, o: Output) -> Answer<ResultInfo> {
     let mut result = ResultInfo {
         text: o.text,
         request_id: o.request_id,
@@ -110,8 +128,15 @@ fn store(root: &Path, job: &Job, o: Output) -> Answer<ResultInfo> {
             }
             _ => return Err("Invalid generated output. Check provider history.".into()),
         };
-        tmp.persist_noclobber(root.join(&filename))
-            .map_err(|_| io)?;
+        let path = root.join(&filename);
+        if let Err(e) = tmp.persist_noclobber(&path)
+            && (e.error.kind() != std::io::ErrorKind::AlreadyExists
+                || job.connection() != EMOTION
+                || job.operation.as_deref() != Some(result.request_id.as_str())
+                || !same_audio(&path, &bytes).unwrap_or(false))
+        {
+            return Err(io.into());
+        }
         result.file = filename;
         result.checksum = checksum;
     }
@@ -241,6 +266,18 @@ impl Studio {
         }
         let project = self.ai_project()?;
         let data = self.ai.data().ok_or("AI storage unavailable")?;
+        if data.jobs.iter().any(|j| {
+            j.plan == plan
+                && j.connection() == EMOTION
+                && self
+                    .account
+                    .wallet
+                    .session
+                    .as_ref()
+                    .is_none_or(|api| api.scope != j.revision)
+        }) {
+            return Err("Sign in with the original Emotion account to use this voiceover.".into());
+        }
         let (paths, items) = placements(data, &project, plan, |o| self.ai.output_path(o))?;
         if timeline && !items.is_empty() {
             if paths.is_empty() {

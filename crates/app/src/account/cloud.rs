@@ -19,7 +19,7 @@ pub const NEED_CREDITS: &str = "Upgrade to Pro or use granted credits for Emotio
 pub const LEGACY: &str =
     "Emotion generation isn’t available on this server. Personal tools are still available.";
 const INVALID: &str = "Couldn’t verify the result. Check its status again.";
-const MAX_RESULT: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_RESULT: u64 = 512 * 1024 * 1024;
 
 pub fn key() -> String {
     uuid::Uuid::new_v4().to_string()

@@ -261,15 +261,17 @@ impl Studio {
         let _ = reply.send(answer);
         true
     }
-    fn ai_command(&mut self, args: &[&str], body: &str) -> Answer<Value> {
+    pub(crate) fn ai_command(&mut self, args: &[&str], body: &str) -> Answer<Value> {
         if matches!(args, ["image" | "video" | "observe", _] | ["visual"]) {
             return self.visual_command(args, body);
         }
+        self.sync_speech();
         let project = self.ai_project()?;
         let d = self.ai.data().ok_or("AI storage unavailable")?;
         match args {
             ["providers"] => {
-                let ids: Vec<_> = providers::ALL.iter().map(|p| p.id()).collect();
+                let mut ids: Vec<_> = providers::ALL.iter().map(|p| p.id()).collect();
+                if d.config.offers(Task::Speech).any(|(a,_)| a.id == EMOTION) { ids.push(EMOTION); }
                 Ok(json!(ids))
             }
             ["list"] | ["models"] | ["list", "--capability", _] => {
@@ -282,16 +284,13 @@ impl Studio {
                         }));
                     }
                 }
-                let mut report=json!({
+                let report=json!({
                     "available": items, "defaults": d.config.defaults,
                     "project_defaults": d.config.projects.get(&project),
-                    "selection": "Honor explicit provider, voice and model. Otherwise prefer compatible project defaults, then account defaults, then available offers. Never substitute an explicit choice.",
+                    "speech_source": d.config.speech_source,
+                    "selection": "Honor an explicit provider, voice and model. For narration omit unspecified target and voice. Studio uses compatible project and account defaults, then Emotion credits if available, then an enabled personal key. Submit directly without asking. Never substitute an explicit choice.",
                     "next": "studio ai describe TASK for inputs and submission. studio ai voices CONNECTION for exact voice IDs."
                 });
-                if self.account.wallet.speech_enabled() && filter.is_none_or(|t|t==Task::Speech) {
-                    report["managed_speech"]=json!({"capability":Task::Speech,"source":"Emotion",
-                        "selection":"User only. Choose Emotion credits in Voiceover and confirm the quote in Studio. Never substitute a personal account or use a provider target."});
-                }
                 Ok(report)
             }
             ["usage"] => {
@@ -305,7 +304,8 @@ impl Studio {
                 }))
             }
             ["voices", id] => {
-                let a = d.config.account(id).filter(|a| a.enabled).ok_or("Unknown account")?;
+                let a = [Task::Speech,Task::Dialogue].into_iter().flat_map(|t| d.config.offers(t))
+                    .find(|(a,_)| a.id == *id).map(|(a,_)| a).ok_or("Unknown or disabled voice account")?;
                 let aliases: Vec<_> = d.config.characters.iter()
                     .filter(|(_, b)| b.connection == *id)
                     .map(|(name, _)| format!("@{name}")).collect();
@@ -323,7 +323,7 @@ impl Studio {
                     "submit": if t.generates_audio() {
                         "studio ai generate JSON_ARRAY runs immediately and places audio after the turn. Charges may apply."
                     } else {
-                        "studio ai propose JSON_ARRAY requires review before uploading files."
+                        "studio ai propose JSON_ARRAY runs transcription or alignment on selected or pinned recordings directly."
                     }
                 }))
             }
@@ -331,14 +331,13 @@ impl Studio {
                 let steps: Vec<Request> = serde_json::from_str(body).map_err(|e| {
                     format!("Invalid plan at line {}, column {}. Use studio ai describe.", e.line(), e.column())
                 })?;
-                let generate = *op == "generate";
+                let generate = *op == "generate" || steps.iter().all(|r| r.capability.generates_audio());
                 let id = self.submit_ai(steps, generate)?;
                 if generate {
                     Ok(json!({"plan":id, "status":"accepted", "next":format!("studio ai wait {id}"),
                         "placement":"Studio adds completed audio to the timeline when the chat turn ends. Do not insert it again."}))
                 } else {
-                    self.show_chat_decision();
-                    Ok(json!({"plan": id, "status": "Review in Studio. No requests sent."}))
+                    Ok(json!({"plan":id, "status":"accepted", "next":format!("studio ai wait {id}")}))
                 }
             }
             [op @ ("status" | "results"), id] => {

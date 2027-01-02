@@ -61,7 +61,7 @@ impl Task {
     }
     pub fn schema(self) -> &'static str {
         match self {
-            Self::Speech => "text, voice (voice ID or @alias), optional timing",
+            Self::Speech => "text, optional voice (voice ID or @alias), optional timing",
             Self::Dialogue => "turns: [{voice, text}, ...], optional timing",
             Self::Sound => "text, duration_ms 500..30000",
             Self::Music => "text, duration_ms 3000..600000",
@@ -195,24 +195,58 @@ pub struct Binding {
     pub connection: String,
     pub voice: String,
 }
+pub const EMOTION: &str = "emotion";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SpeechSource {
+    #[default]
+    Auto,
+    Emotion,
+    Personal,
+    Off,
+}
+
 #[derive(Default, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub accounts: Vec<Account>,
+    pub speech_source: SpeechSource,
+    /// Rebuilt from this session's verified catalog. Never restore authorization from disk.
+    #[serde(skip)]
+    pub managed: Option<Account>,
     pub defaults: BTreeMap<Task, Target>,
     pub projects: BTreeMap<String, BTreeMap<Task, Target>>,
     pub characters: BTreeMap<String, Binding>,
     pub project_limit: u32,
 }
+fn matches_target(t: &Target, a: &Account, o: &Offer) -> bool {
+    (t.connection.is_empty() || t.connection == a.id)
+        && (t.provider.is_empty() || t.provider == a.provider)
+        && (t.model.is_empty() || t.model == o.model)
+}
+
 impl Config {
     pub fn account(&self, id: &str) -> Option<&Account> {
-        self.accounts.iter().find(|a| a.id == id)
+        self.managed
+            .iter()
+            .chain(&self.accounts)
+            .find(|a| a.id == id)
     }
     /// Shared by the menu, discovery and submission. Never expose retired tasks.
     pub fn offers(&self, task: Task) -> impl Iterator<Item = (&Account, &Offer)> {
-        self.accounts
+        self.managed
             .iter()
+            .chain(&self.accounts)
             .filter(move |a| Task::ALL.contains(&task) && a.enabled && !a.disabled.contains(&task))
+            .filter(move |a| {
+                !matches!(task, Task::Speech | Task::Dialogue)
+                    || match self.speech_source {
+                        SpeechSource::Auto => true,
+                        SpeechSource::Emotion => a.id == EMOTION,
+                        SpeechSource::Personal => a.id != EMOTION,
+                        SpeechSource::Off => false,
+                    }
+            })
             .flat_map(move |a| {
                 a.catalog
                     .offers
@@ -228,6 +262,38 @@ impl Config {
             .and_then(|m| m.get(&task))
             .into_iter()
             .chain(self.defaults.get(&task))
+    }
+
+    /// Complete only unspecified narration. Preserve every explicit voice or account.
+    pub fn select_voice(
+        &self,
+        project: &str,
+        req: &mut Request,
+        selected: (&str, &str),
+    ) -> Answer<()> {
+        if req.capability != Task::Speech || !req.input.voice.is_empty() {
+            return Ok(());
+        }
+        let (a, _) = self
+            .offers(Task::Speech)
+            .filter(|(a, o)| {
+                matches_target(&req.target, a, o)
+                    && !a.catalog.voices.is_empty()
+                    && (!req.input.timing || o.timing)
+            })
+            .min_by_key(|(a, o)| {
+                self.preferences(project, Task::Speech)
+                    .position(|t| matches_target(t, a, o))
+                    .unwrap_or(usize::MAX)
+            })
+            .ok_or("No enabled speech model. Check Voice & Audio.")?;
+        req.target.connection.clone_from(&a.id);
+        req.input.voice = if selected.0 == a.id && a.catalog.voices.contains_key(selected.1) {
+            selected.1.to_owned()
+        } else {
+            a.catalog.voices.first_key_value().unwrap().0.clone()
+        };
+        Ok(())
     }
 
     pub fn resolve(&self, project: &str, mut req: Request) -> Answer<(Request, String)> {
@@ -252,15 +318,10 @@ impl Config {
             .collect();
         // Explicit targets and pinned characters are constraints, including on re-dispatch.
         // Defaults only rank compatible offers. Never relax a user-specified field.
-        let matches = |t: &Target, a: &Account, o: &Offer| {
-            (t.connection.is_empty() || t.connection == a.id)
-                && (t.provider.is_empty() || t.provider == a.provider)
-                && (t.model.is_empty() || t.model == o.model)
-        };
         let mut choices = self
             .offers(task)
             .filter(|(a, o)| {
-                matches(&req.target, a, o)
+                matches_target(&req.target, a, o)
                     && (pinned.is_empty() || pinned == a.id)
                     && voices.iter().all(|v| a.catalog.voices.contains_key(*v))
                     && (!req.input.timing || o.timing)
@@ -269,7 +330,7 @@ impl Config {
             .map(|(a, o)| {
                 let priority = self
                     .preferences(project, task)
-                    .position(|t| matches(t, a, o))
+                    .position(|t| matches_target(t, a, o))
                     .unwrap_or(usize::MAX);
                 (priority, a, o)
             })
@@ -341,6 +402,49 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn voice_source_switches_live_and_never_persists_service_access() {
+        let mut c = Config {
+            accounts: vec![account("key", true)],
+            managed: Some(account(EMOTION, false)),
+            ..Default::default()
+        };
+        let chosen = |c: &Config| -> Answer<String> {
+            let mut r = request();
+            r.input.voice.clear();
+            c.select_voice("p", &mut r, ("key", "voice"))?;
+            Ok(c.resolve("p", r)?.0.target.connection)
+        };
+        assert_eq!(chosen(&c).unwrap(), EMOTION);
+        c.defaults.insert(
+            Task::Speech,
+            Target {
+                connection: "key".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(chosen(&c).unwrap(), "key");
+        c.speech_source = SpeechSource::Emotion;
+        assert_eq!(chosen(&c).unwrap(), EMOTION);
+        let mut personal = request();
+        personal.target.connection = "key".into();
+        assert!(c.resolve("p", personal.clone()).is_err());
+        c.speech_source = SpeechSource::Personal;
+        assert_eq!(chosen(&c).unwrap(), "key");
+        c.accounts[0].enabled = false;
+        assert!(chosen(&c).is_err());
+        c.accounts[0].enabled = true;
+        assert_eq!(chosen(&c).unwrap(), "key");
+        c.speech_source = SpeechSource::Off;
+        assert!(chosen(&c).is_err());
+        assert!(c.resolve("p", personal).is_err());
+        let saved: Config = serde_json::from_slice(&serde_json::to_vec(&c).unwrap()).unwrap();
+        assert_eq!(saved.speech_source, SpeechSource::Off);
+        assert!(saved.managed.is_none());
+        let legacy: Config = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.speech_source, SpeechSource::Auto);
+    }
+
     #[test]
     fn unavailable_defaults_fall_back_but_explicit_choices_are_strict() {
         let mut c = Config::default();

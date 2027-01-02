@@ -99,9 +99,11 @@ impl State {
         self.round
     }
 
-    /// An agent's proposal nobody has looked at.
+    /// An automatic check or save did not finish successfully.
     pub fn waits(&self) -> Option<&review::Review> {
-        self.review.as_ref().filter(|r| r.agent && !r.opened)
+        self.review
+            .as_ref()
+            .filter(|r| r.agent && !r.opened && r.is_checked() && !r.saving)
     }
 }
 

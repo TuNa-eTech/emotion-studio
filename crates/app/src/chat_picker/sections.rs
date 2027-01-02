@@ -136,7 +136,6 @@ impl Studio {
             self.dismiss_picker(m.start, tx);
             return;
         }
-        self.chat.local.voices.load(self.chat.waker());
         // Opening from + does not reactivate a typed mention dismissed with Esc.
         self.chat.local.add_open = true;
         self.select_section(Media, tx);
@@ -152,9 +151,6 @@ impl Studio {
         tx.focus("composer", false);
     }
     pub fn select_section(&mut self, section: Section, tx: &mut Tx) {
-        if section == Voices {
-            self.chat.local.voices.load(self.chat.waker());
-        }
         self.chat.local.section = Some(section);
         self.chat.local.page = 0;
         self.chat.marked = 0;
@@ -313,24 +309,27 @@ impl Studio {
                 Action::CaptionStyle(i as i32),
             );
         }
-        for (name, locale) in self.chat.local.voices.items() {
-            let selected =
-                self.chat
-                    .chats
-                    .now()
-                    .steps
-                    .iter()
-                    .any(|step| step.op == Op::Speak && step.voice.as_ref() == Some(name))
-                    || self.chat.attachments.iter().any(
-                        |a| matches!(a, crate::request::Attachment::LocalVoice(v) if v == name),
+        if let Some(data) = self.ai.data() {
+            let mut seen = std::collections::BTreeSet::new();
+            for (account, _) in data.config.offers(emotion_ai_core::Task::Speech) {
+                if !seen.insert(&account.id) {
+                    continue;
+                }
+                for (id, name) in &account.catalog.voices {
+                    let selected = self.chat.attachments.iter().any(|a| {
+                        matches!(a,
+                        crate::request::Attachment::Voice {connection, id: voice, ..}
+                        if connection == &account.id && voice == id)
+                    });
+                    add(
+                        Voices,
+                        name,
+                        &account.label,
+                        if selected { "Added" } else { "Voice" },
+                        Action::Voice(account.id.clone(), id.clone()),
                     );
-            add(
-                Voices,
-                name,
-                locale,
-                if selected { "Added" } else { "Local" },
-                Action::Voice(name.clone()),
-            );
+                }
+            }
         }
         for (group, key, row) in &index.entries {
             list.push(*group, key, Cow::Borrowed(row), query);

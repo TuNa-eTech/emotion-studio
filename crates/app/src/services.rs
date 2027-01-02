@@ -189,6 +189,19 @@ impl Studio {
     pub fn access_locked(&self) -> bool {
         self.is_any_working() || self.chat.local.eleven.busy().is_some()
     }
+    pub fn toggle_eleven(&mut self) {
+        if self.chat.local.eleven.busy().is_some() {
+            return;
+        }
+        self.chat.local.eleven.stop_preview();
+        self.chat.choice.access.eleven ^= true;
+        if !self.chat.choice.access.eleven {
+            self.wipe_secret();
+        }
+        self.ai
+            .sync_primary(&self.chat.choice.access, &self.chat.local.eleven);
+        self.remember_choice();
+    }
     pub fn set_access(&mut self, change: impl FnOnce(&mut Options)) {
         if self.access_locked() {
             return;

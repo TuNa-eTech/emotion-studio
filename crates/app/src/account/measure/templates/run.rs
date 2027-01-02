@@ -258,7 +258,7 @@ fn save(job: &Job, case: &Case) -> Result {
     let start = Instant::now();
     let words = words(job, case);
     let asked = talk(&mut s, &words, case.answer.as_deref(), |_| false);
-    let plan = s.templates.waits().map(|r| r.plan());
+    let plan = s.templates.review.as_ref().map(|r| r.plan());
     let mut result = finish(job, &s, start);
     result.score = grade::save(case, &film, &parts, plan.as_ref(), asked);
     if let Some(plan) = plan {

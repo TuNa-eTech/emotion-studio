@@ -42,13 +42,7 @@ impl Options {
     pub fn setup(&self, op: Op) -> Option<String> {
         match op {
             Op::Eleven => crate::services::validate(self).err(),
-            Op::Speak
-            | Op::Transcribe
-            | Op::Cutout
-            | Op::Clean
-            | Op::AudioFx
-            | Op::Sync
-            | Op::Prompt
+            Op::Transcribe | Op::Cutout | Op::Clean | Op::AudioFx | Op::Sync | Op::Prompt
                 if !cfg!(target_os = "macos") =>
             {
                 Some("This offline tool currently requires macOS.".into())
@@ -85,6 +79,7 @@ pub struct Draft {
     pub notes: Vec<String>,
 }
 pub struct Review {
+    pub automatic: bool,
     pub doc: Arc<Project>,
     pub draft: Draft,
     pub plan: Plan,
@@ -92,6 +87,9 @@ pub struct Review {
 }
 #[derive(Default)]
 pub struct Local {
+    // Only live tool calls enter this queue. Restored drafts never execute themselves.
+    pub agent_jobs: std::collections::VecDeque<Draft>,
+    pub agent_export: bool,
     pub review: Option<Review>,
     pub outgoing: Option<Message>,
     pub notice: Option<String>,
@@ -103,7 +101,6 @@ pub struct Local {
     pub expanded_tools: bool,
     pub filter: usize,
     pub add_open: bool,
-    pub voices: crate::chat_jobs::Voices,
     pub section: Option<crate::chat_picker::Section>,
     pub references: std::cell::RefCell<crate::chat_picker::ReferenceIndex>,
     pub page: usize,
@@ -116,6 +113,8 @@ pub struct Local {
 }
 impl Local {
     pub fn reset(&mut self) {
+        self.agent_jobs.clear();
+        self.agent_export = false;
         self.job = None;
         self.review = None;
         self.outgoing = None;
@@ -180,6 +179,29 @@ impl Studio {
             return true;
         }
         self.chat.local.notice = None;
+        if let [step] = now.steps.as_slice()
+            && matches!(step.op, Op::Speak | Op::Eleven)
+        {
+            let eleven = step.op == Op::Eleven;
+            let request = self.request(words.clone());
+            let frame = self
+                .chat
+                .attachments
+                .iter()
+                .find_map(Attachment::time)
+                .map_or(request.frame, |t| t.frame);
+            match self.submit_voice(words, frame, eleven) {
+                Ok(plan) => {
+                    self.chat.chats.now_mut().steps.clear();
+                    self.chat.attachments.clear();
+                    self.clear_composer();
+                    self.chat.local.notice = Some(format!("Voiceover queued · Plan {plan}"));
+                    self.save_chats();
+                }
+                Err(error) => self.local_error(error),
+            }
+            return true;
+        }
         let mut request = self.request(words);
         request.attachments = std::mem::take(&mut self.chat.attachments);
         let mut range = self.timeline.region.clone();
@@ -258,6 +280,7 @@ impl Studio {
         match local_tools::prepare(&doc, &draft, |id| self.media.is_missing(id)) {
             Ok(plan) => {
                 self.chat.local.review = Some(Review {
+                    automatic: false,
                     doc,
                     draft,
                     plan,
@@ -311,6 +334,49 @@ impl Studio {
         self.chat.local.background = false;
     }
     pub fn apply_review(&mut self, tx: &mut Tx) {
+        self.apply_local(Some(tx))
+    }
+
+    pub(crate) fn drive_agent_jobs(&mut self) -> bool {
+        if self.chat.is_working() || self.chat.local.job.is_some() || self.is_importing() {
+            return false;
+        }
+        if let Some(review) = &self.chat.local.review {
+            if !review.automatic {
+                return false;
+            }
+        } else {
+            let Some(draft) = self.chat.local.agent_jobs.pop_front() else {
+                return false;
+            };
+            let doc = self.history.project().clone();
+            let plan = match local_tools::prepare(&doc, &draft, |id| self.media.is_missing(id)) {
+                Ok(plan) if !plan.export && !plan.jobs.is_empty() => plan,
+                Ok(_) => return true,
+                Err(e) => {
+                    self.local_error(e);
+                    return true;
+                }
+            };
+            self.chat.local.review = Some(Review {
+                automatic: true,
+                doc,
+                draft,
+                plan,
+                product: None,
+            });
+        }
+        if !self.projects.verify_trust_folder() {
+            self.chat.local.agent_jobs.clear();
+            self.chat.local.review = None;
+            self.local_error("The project folder changed. Tool stopped.");
+            return true;
+        }
+        self.apply_local(None);
+        true
+    }
+
+    fn apply_local(&mut self, tx: Option<&mut Tx>) {
         if self.locked() || self.chat.local.job.is_some() {
             return;
         }
@@ -339,7 +405,12 @@ impl Studio {
                         self.poll_job();
                     }
                 }
-                Err(e) => self.local_error(e),
+                Err(e) => {
+                    if tx.is_none() {
+                        self.chat.local.review = None;
+                    }
+                    self.local_error(e);
+                }
             }
             return;
         }
@@ -349,6 +420,7 @@ impl Studio {
                 || !self.chat.composer.text.is_empty())
         {
             self.chat.local.background = true;
+            r.automatic = false;
             self.chat.local.review = Some(r);
             return self.local_error("Save the current draft before loading proposed steps.");
         }
@@ -363,7 +435,9 @@ impl Studio {
             }
         }
         let now = self.chat.chats.now_mut();
-        if let Some(i) = now.pending.iter().position(|d| d == &r.draft) {
+        if !r.automatic
+            && let Some(i) = now.pending.iter().position(|d| d == &r.draft)
+        {
             now.pending.remove(i);
         }
         if r.draft.request.words.is_empty() {
@@ -399,19 +473,17 @@ impl Studio {
         self.chat.away = false;
         self.chat.local.notice = None;
         self.save_chats();
-        tx.scroll_to_bottom("messages");
-        if r.plan.export {
-            self.open_export(tx)
+        if let Some(tx) = tx {
+            tx.scroll_to_bottom("messages");
+            if r.plan.export {
+                self.open_export(tx)
+            }
         }
     }
     pub fn stop_local(&mut self) {
         if let Some(job) = &self.chat.local.job {
             job.stop();
-            self.local_error(if job.status() == Op::Eleven.label() {
-                "Stopping… The submitted request may still be charged."
-            } else {
-                "Stopping…"
-            })
+            self.local_error("Stopping…")
         }
     }
     /// Goes on with a tool that runs for this project.
@@ -451,20 +523,7 @@ impl Studio {
                     }
                 }
                 Err(e) => {
-                    // A rejected or absent key can be repaired without rebuilding the request.
-                    // Retrying still requires a new Allow once.
-                    if self
-                        .chat
-                        .local
-                        .review
-                        .as_ref()
-                        .is_some_and(|r| r.plan.jobs.contains(&Op::Eleven))
-                        && crate::services::key_error(&e)
-                    {
-                        self.chat.local.needs_key = true;
-                    } else {
-                        self.chat.local.review = None;
-                    }
+                    self.chat.local.review = None;
                     self.local_error(e)
                 }
             }

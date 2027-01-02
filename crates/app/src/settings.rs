@@ -56,7 +56,7 @@ impl Section {
                 "Run captions, edit suggestions and image cutouts on this device."
             }
             Models => "Offline model tools currently require macOS.",
-            Voice => "Connect ElevenLabs or Gemini to create audio in Chat.",
+            Voice => "Use Emotion credits or your own API key to create audio in Chat.",
             #[cfg(target_os = "macos")]
             About => "Emotion Studio for macOS",
             #[cfg(target_os = "linux")]
@@ -134,7 +134,11 @@ pub const ITEMS: &[Item] = &[
     Item(Models, "Cutout", "u2net onnx background removal tach nen"),
     Item(Models, "Media runtime", "python ffmpeg"),
     Item(Models, "Language runtime", "llama"),
-    Item(Voice, "System voice", "say giong doc"),
+    Item(
+        Voice,
+        "Voice source",
+        "emotion credits personal narration giong doc",
+    ),
     Item(
         Voice,
         "ElevenLabs",
@@ -612,6 +616,7 @@ mod tests {
             ("cập nhật", "Software updates"),
             ("automatic downloads", "Automatic downloads"),
             ("api key", "ElevenLabs"),
+            ("voice source", "Voice source"),
             ("gemini", "Google Gemini"),
             ("keychain", "Local key storage"),
             ("remove key", "Local key storage"),

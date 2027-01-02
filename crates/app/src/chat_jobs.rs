@@ -67,81 +67,6 @@ pub(crate) fn valid_voice(name: &str) -> bool {
             .all(|c| c.is_alphanumeric() || " ()-'.’".contains(c))
 }
 
-// Query the local speech synthesizer only once, off the UI thread. No audio is played.
-#[derive(Default)]
-pub struct Voices {
-    loaded: Option<Vec<(String, String)>>,
-    pending: Option<mpsc::Receiver<Vec<(String, String)>>>,
-}
-impl Voices {
-    pub fn items(&self) -> &[(String, String)] {
-        self.loaded.as_deref().unwrap_or_default()
-    }
-    pub fn load(&mut self, wake: Option<rune::Waker>) {
-        if self.loaded.is_some() || self.pending.is_some() || !cfg!(target_os = "macos") {
-            return;
-        }
-        if rune::is_headless() {
-            self.loaded = Some(system_voices());
-            return;
-        }
-        let (send, receive) = mpsc::channel();
-        self.pending = Some(receive);
-        std::thread::spawn(move || {
-            let _ = send.send(system_voices());
-            if let Some(w) = wake {
-                w()
-            }
-        });
-    }
-    pub fn poll(&mut self) -> bool {
-        let Some(rx) = &self.pending else {
-            return false;
-        };
-        let Ok(voices) = rx.try_recv() else {
-            return false;
-        };
-        self.loaded = Some(voices);
-        self.pending = None;
-        true
-    }
-}
-
-fn system_voices() -> Vec<(String, String)> {
-    let Ok(data) = Command::new("/usr/bin/sandbox-exec")
-        .args([
-            "-p",
-            "(version 1)(allow default)(deny network*)",
-            "/usr/bin/say",
-            "-v",
-            "?",
-        ])
-        .env_clear()
-        .env("LANG", "en_US.UTF-8")
-        .output()
-    else {
-        return vec![];
-    };
-    parse_voices(&String::from_utf8_lossy(&data.stdout))
-}
-fn parse_voices(text: &str) -> Vec<(String, String)> {
-    let mut voices = text
-        .lines()
-        .filter_map(|line| {
-            let (name, locale) = line
-                .split_once('#')?
-                .0
-                .trim()
-                .rsplit_once(char::is_whitespace)?;
-            let name = name.trim();
-            valid_voice(name).then(|| (name.to_owned(), locale.to_owned()))
-        })
-        .collect::<Vec<_>>();
-    voices.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
-    voices.dedup();
-    voices
-}
-
 pub struct Job {
     receive: mpsc::Receiver<Result<Product, String>>,
     stop: Arc<AtomicBool>,
@@ -163,12 +88,8 @@ impl Job {
         match self.receive.try_recv() {
             Err(mpsc::TryRecvError::Empty) => None,
             Err(_) => Some(Err("Worker stopped.".into())),
-            Ok(Ok(product)) if self.stop.load(Ordering::Acquire) => {
-                Some(Err(if self.label == Eleven.label() {
-                    format!("Stopped. {} Check provider history.", product.report)
-                } else {
-                    "Stopped. Nothing applied.".into()
-                }))
+            Ok(Ok(_)) if self.stop.load(Ordering::Acquire) => {
+                Some(Err("Stopped. Nothing applied.".into()))
             }
             Ok(result) => Some(result),
         }
@@ -180,9 +101,6 @@ impl Job {
         wake: Option<rune::Waker>,
     ) -> Result<Self, String> {
         let op = r.plan.jobs.first().copied().unwrap_or(Still);
-        if op == Eleven {
-            crate::services::validate(&access)?
-        }
         let (mut doc, draft, frames) = (r.doc.clone(), r.draft.clone(), r.plan.frames.clone());
         if !frames.is_empty() {
             for edit in &r.plan.edits {
@@ -461,35 +379,8 @@ fn run(
             )?;
             out.media = Some(path);
         }
-        Speak => {
-            let input = dir.join("voice.txt");
-            let path = dir.join("Voiceover.wav");
-            std::fs::write(&input, words).map_err(io)?;
-            let mut args: Vec<&OsStr> = vec![
-                "--file-format=WAVE".as_ref(),
-                "--data-format=LEI16@22050".as_ref(),
-            ];
-            if let Some(name) = &step.voice {
-                if !valid_voice(name) {
-                    return Err("Invalid system voice name.".into());
-                }
-                args.extend([OsStr::new("-v"), OsStr::new(name)]);
-            }
-            args.extend([
-                "-o".as_ref(),
-                path.as_os_str(),
-                "-f".as_ref(),
-                input.as_os_str(),
-            ]);
-            w.call("say", &args, None)?;
-            out.media = Some(path)
-        }
-        Eleven => {
-            let (bytes, id) = crate::services::voice(&access, words, &stop)?;
-            let path = dir.join("ElevenLabs.mp3");
-            std::fs::write(&path, bytes).map_err(io)?;
-            out.report = format!("Provider request {id}. ");
-            out.media = Some(path);
+        Speak | Eleven => {
+            return Err("Use Voiceover in Chat with Emotion or a personal API key.".into());
         }
         Sync => {
             let [first, second] = clips.as_slice() else {
@@ -695,20 +586,6 @@ fn align(a: &[f64], b: &[f64]) -> Result<i32, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn voice_list_keeps_multiword_names_and_removes_duplicate_locales() {
-        let voices = parse_voices(
-            "Linh (Vietnamese (Vietnam)) vi_VN # Xin chào\nLinh (Vietnamese (Vietnam)) vi_VN # Chào\nSam   en_US # Hi\ninvalid",
-        );
-        assert_eq!(
-            voices,
-            vec![
-                ("Sam".into(), "en_US".into()),
-                ("Linh (Vietnamese (Vietnam))".into(), "vi_VN".into())
-            ]
-        );
-        assert!(!valid_voice("../other"));
-    }
     #[test]
     fn refuse_wrong_or_removed_model_before_starting_worker() {
         let dir = tempfile::tempdir().unwrap();

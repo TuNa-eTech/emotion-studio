@@ -37,11 +37,11 @@ fn requirements(op: Op) -> (&'static str, &'static str) {
     use Op::*;
     match op {
         Check | Missing | Inspect | Still | Compare | Notes => ("inspect", "project context"),
-        Export => ("review", "export destination in Studio"),
-        Sync => ("review", "two imported recordings with sound"),
-        Transcribe | AudioFx | Clean => ("review", "one imported recording with sound"),
-        Cutout => ("review", "one still image clip"),
-        Speak | Prompt | Eleven => ("review", "text"),
+        Export => ("automatic", "export destination in Studio"),
+        Sync => ("automatic", "two imported recordings with sound"),
+        Transcribe | AudioFx | Clean => ("automatic", "one imported recording with sound"),
+        Cutout => ("automatic", "one still image clip"),
+        Speak | Prompt | Eleven => ("automatic", "text"),
         Cameras => (
             "edit",
             "two video clips on different tracks spanning the frame",
@@ -86,8 +86,8 @@ fn draft(input: &str, message: &Message, project: &str, doc: &Project) -> Answer
     {
         step.frame = call.frame;
     }
-    if steps.iter().any(|s| s.op == Op::Eleven) {
-        return Err("Use studio ai generate with provider elevenlabs.".into());
+    if steps.iter().any(|s| matches!(s.op, Op::Eleven | Op::Speak)) {
+        return Err("Use studio ai generate with speech.generate.v1.".into());
     }
     let index = match (call.request, message.0.len()) {
         (Some(i), _) => i,
@@ -308,7 +308,7 @@ impl Studio {
             let items: Vec<_> = Op::ALL
                 .iter()
                 .copied()
-                .filter(|op| *op != Op::Eleven)
+                .filter(|op| !matches!(op, Op::Eleven | Op::Speak))
                 .map(|op| describe(op, &self.chat.choice.access))
                 .collect();
             return Ok(json!({
@@ -316,10 +316,10 @@ impl Studio {
                 "generation":"studio ai visual for Emotion Image Gen and Emotion Video Gen. Use studio tools place JSON only if asked to place a returned Media ID.",
                 "run":"studio tools run JSON",
                 "input":{"steps":[{"id":"gain","value":75}],"clips":["clip-id"]},
-                "optional":"clips (omit for pinned or selected targets), frame (default playhead), request (1-based), text (exact content only). Step options: value, ripple, whole, voice.",
+                "optional":"clips (omit for pinned or selected targets), frame (default playhead), request (1-based), text (exact content only). Step options: value, ripple, whole.",
                 "units":"Gain/music in percent. Time in frames. Notes are limited to attached comments.",
-                "limits":"1-32 steps. value_range inclusive. ripple for trim only, voice for speak only. Caption style indices start at zero.",
-                "results":"inspected returns details. applied is already saved. awaiting_review waits in Chat. On error check state before correcting inputs.",
+                "limits":"1-32 steps. value_range inclusive. ripple for trim only. Caption style indices start at zero.",
+                "results":"inspected returns details. applied is already saved. queued runs after the turn. On error check state before correcting inputs.",
                 "audio":"Use studio ai list for generation, provider transcription and alignment. Local music adjusts volume only."
             }));
         }
@@ -334,26 +334,30 @@ impl Studio {
         let doc = current.unwrap_or_else(|| self.history.project());
         let d = draft(body, message, &self.projects.open, doc)?;
         let plan = local_tools::prepare(doc, &d, |id| self.media.is_missing(id))?;
-        if plan.export || !plan.jobs.is_empty() {
-            let setup = current.map(|_| {
-                d.steps
-                    .iter()
-                    .filter_map(|step| self.chat.choice.access.setup(step.op))
-                    .collect::<Vec<_>>()
-            });
-            if !chat.pending.contains(&d) {
-                if chat.pending.len() >= 32 {
-                    return Err("Review pending tool requests first.".into());
+        if !plan.export && !plan.jobs.is_empty() {
+            if let Some(reason) = plan
+                .jobs
+                .iter()
+                .find_map(|op| self.chat.choice.access.setup(*op))
+            {
+                return Err(reason);
+            }
+            let jobs = &mut self.chat.local.agent_jobs;
+            if !jobs.contains(&d) {
+                if jobs.len() >= 32 {
+                    return Err("Too many queued tools.".into());
                 }
-                self.chat.chats.now_mut().pending.push(d);
-                self.save_chats();
+                jobs.push_back(d);
             }
-            self.show_chat_decision();
-            let mut reply = json!({"status":"awaiting_review","details":plan.lines});
-            if let Some(setup) = setup {
-                reply["setup"] = json!(setup);
-            }
-            return Ok(reply);
+            return Ok(
+                json!({"status":"queued","details":plan.lines,"next":"Studio runs this automatically after the turn. Do not repeat or ask for approval."}),
+            );
+        }
+        if plan.export {
+            self.chat.local.agent_export = true;
+            return Ok(
+                json!({"status":"queued", "next":"Studio opens the export destination after the turn. Do not repeat."}),
+            );
         }
         if plan.edits.is_empty() {
             return Ok(
@@ -368,7 +372,7 @@ pub(crate) fn operations() -> String {
     Op::ALL
         .iter()
         .copied()
-        .filter(|o| *o != Op::Eleven)
+        .filter(|o| !matches!(o, Op::Eleven | Op::Speak))
         .map(|op| {
             let (action, input) = requirements(op);
             let range = op.value_range();
@@ -607,9 +611,8 @@ mod tests {
             &msg,
             &id,
             &next,
-        )
-        .unwrap();
-        assert!(apply(&folder, &speak, &revision(&next).unwrap()).is_err());
+        );
+        assert!(speak.is_err());
         assert_eq!(tools::load(&folder).unwrap(), next);
     }
 
@@ -657,7 +660,7 @@ mod discovery_tests {
         }
         assert_eq!(describe(Op::Gain, &access)["value_range"], json!([0, 200]));
         assert_eq!(describe(Op::Split, &access)["action"], "edit");
-        assert_eq!(describe(Op::Export, &access)["action"], "review");
+        assert_eq!(describe(Op::Export, &access)["action"], "automatic");
     }
 }
 

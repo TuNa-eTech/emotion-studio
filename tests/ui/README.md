@@ -23,11 +23,12 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | generation-quoted, generation-mismatch | Submit through Chat. Refuse an insertion inferred from quoted sign text or a request for audio when the actual result is a video. Verify the imported project stays unchanged. |
 | generation-reattach | Pin a Preview frame, interrupt submission and expire the upload. Reattach a frame after confirmed absence, confirm the new quote and check one Media result. |
 | generation-recover, generation-failed | Inspect explicit recovery for a missing POST and verify that terminal success and failure offer New request. |
+| generation-voice-source-small | Select Off in Voice & Audio without leaving the app. |
 | generation-no-speech, generation-speech, generation-speech-tool | Check the Voiceover source from the Chat ability and Tools. Require verified availability, explicit selection, prompt focus and a priced action before spending. |
 | template-home-small, template-empty-small, template-list-small, template-details-small | At 860 × 560, reach the templates from Home and the sidebar, whose last place stays on screen. Check the empty list, a saved template with its slots, the old Brand kit by name and an older version. |
 | template-form-small, template-files-small | Fill a template with eight slots. Scroll to the last and type in it. Empty fields are not shown as errors. A dropped picture goes to the first slot that takes one. Create project stays off until nothing is missing. |
 | template-review-small, template-save-small | Save the Demo project as a template from the command palette or the page. Nothing is on disk before Save, which the space bar presses. |
-| template-agent-small, template-proposal-small | A disposable agent proposes a template with the real `studio template` commands while Always allow is on. Chat offers Review, and nothing is saved. The review shows the agent's name for it. |
+| template-agent-small, template-proposal-small | A disposable agent queues a new template with the real `studio template` commands. Verify exactly one additional template and no review button, including after more polling. |
 | home, search | Opening the page or command palette focuses its input. |
 | dna-style, dna-pin | Find Bếp using `@Bep`, supply the matching dish and use a rule once at 860 × 560 or pin its version for the project. |
 | dna-author, dna-sources, dna-proposal | At 860 × 560, publish a multilingual group with a conditional rule, select a project observation and accept it, or approve one simulated proposal in a disposable folder. |
@@ -38,12 +39,12 @@ Review `out/verification/ui/<case>/` for the Rune script, stderr log, final elem
 | dna-lesson | Enable suggestions, pin the style, change aspect ratio and verify the suggestion stays separate from the draft and published version. |
 | dna-agent | Send an offline edit, undo it, check the original project and verify the next turn starts without the previous style or session. |
 | chat-setup-small, chat-setup-details-small | An unavailable agent shows its status. Expand Setup instructions by keyboard to see and copy the command. |
-| chat-permissions-small, chat-confirm-once-small | At 860 × 560, focus the single Always allow switch in Chat agents. Turn it off with Enter, scroll back to Chat and approve one send. Verify the stub receives `acceptEdits` and the separate action prompt stays reachable. |
-| chat-allow-small | At 860 × 560, turn off Always allow. Choose Always allow when sending, then send a second message directly. Check both requests reach the stub once and expand the full file path without answering the agent's permission request. |
-| chat-permission-small, chat-permissionreply-small | Send with Always allow on by default. Verify the stub receives `acceptEdits`. Deliver a permission request and a choice together through the offline CLI stub. Show the file name and both buttons with the full path folded. Decline, select Blue and verify the two independent replies. |
-| chat-permission-command-small, chat-permission-details-small, chat-permission-next-small | Keep the command hidden in the pending step and prompt. Open details to read the exact command at 860 × 560 with both actions still accessible. Allow once answers only that request. The next request starts folded. No command runs. |
-| emotion-notice-small, emotion-notice-large | Show the first-send data sharing and credit notice above a long request, within the visible review area at both sizes. |
-| emotion-choices, emotion-choose, emotion-showreview | Scroll to the last of ten options, select it, confirm with Done and answer the following question. Open a pending export and verify the action is reachable without executing it. |
+| chat-permissions-small, chat-confirm-once-small | At 860 × 560, turn Always allow off with Enter and approve one send. The stub receives `acceptEdits`. Only the color choice waits for an answer. |
+| chat-allow-small | Turn off Always allow, turn it back on when sending, and send a second message directly. Both requests reach the stub exactly once. |
+| chat-permission-small, chat-permissionreply-small | Send a permission request and a choice together. The file request receives an automatic answer. Select Blue and verify both protocol replies. |
+| chat-permission-command-small | Verify the command and following read receive separate automatic replies without showing approval buttons. The offline stub runs no shell command. |
+| emotion-notice-small, emotion-notice-large | Turn off Always allow and verify the first-send data and credit notice stays visible above a long request at both sizes. |
+| emotion-choices, emotion-choose, emotion-review | Scroll to the last of ten options, select it, confirm with Done and answer the following question. An export request opens the destination dialog without a Chat review. |
 | chat-copy | Select a paragraph of an answer, copy it with ⌘C while the timeline has clips, and paste it into the message. |
 | chat-reply | At 860 × 560, check Always allow fits beside history, new conversation and collapse. Code is folded, wording stays in sight with its own copy button, and Show goes to the changed clip. |
 | chat-retry | At 860 × 560, focus Always allow, turn it off with Enter and choose Allow once. Verify Claude still receives `acceptEdits`. Retry a failed turn that may have been billed. Studio asks first, then waits for a fresh send approval. |

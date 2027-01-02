@@ -1,6 +1,6 @@
 use super::*;
 use crate::{ai::providers::ALL, services::vault::PRIMARY};
-use emotion_ai_core::{Binding, Target, Task};
+use emotion_ai_core::{Binding, SpeechSource, Target, Task};
 use emotion_ai_runtime::Data;
 use rune_kit::TextInput;
 mod usage;
@@ -102,6 +102,68 @@ fn tabs(s: &Studio, k: &Kit) -> El {
     }
     bar
 }
+fn voice_source(s: &Studio, source: SpeechSource, k: &Kit) -> El {
+    use SpeechSource::*;
+    let (id, hint) = match source {
+        Auto => (
+            "auto",
+            "Automatic follows your defaults, then uses Emotion credits or an enabled personal key. Voiceover runs immediately and may incur charges.",
+        ),
+        Emotion => (
+            "emotion",
+            "Voiceover uses Emotion credits. Studio stops if the service is unavailable.",
+        ),
+        Personal => (
+            "personal",
+            "Voiceover uses an enabled personal API key. Your provider may charge you directly.",
+        ),
+        Off => (
+            "off",
+            "New voiceovers are off. Requests already sent may still finish and incur charges.",
+        ),
+    };
+    let items = [
+        ("auto", "Automatic"),
+        ("emotion", "Emotion credits"),
+        ("personal", "Personal API keys"),
+        ("off", "Off"),
+    ]
+    .map(|(key, name)| (key.into(), name.into()))
+    .into();
+    let picker = select("voice-source", "Voice source", items, id, k, |s, id| {
+        let source = match id {
+            "auto" => Auto,
+            "emotion" => Emotion,
+            "personal" => Personal,
+            "off" => Off,
+            _ => return,
+        };
+        s.ai.config(|c| {
+            c.speech_source = source;
+            Ok(())
+        });
+        if matches!(source, Emotion | Auto) {
+            s.account.wallet.refresh();
+        }
+    });
+    let wallet = &s.account.wallet;
+    let status = if wallet.speech_enabled() {
+        "Emotion speech is available."
+    } else {
+        "Emotion speech is unavailable for this account."
+    };
+    let refresh = btn("refresh-speech", "Refresh", k, |s, _| {
+        s.account.wallet.refresh()
+    })
+    .disabled(wallet.busy() || wallet.session.is_none());
+    let card = card_body().child(picker).child(label(hint, k)).child(
+        buttons()
+            .child(label(status, k).min_w(0.).grow(1.))
+            .child(refresh),
+    );
+    anchor(s, "Voice source", tile(k).w_full().child(card), k)
+}
+
 pub fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
     let mut rows = vec![tabs(s, k)];
     if s.ai.tab == 0 && !s.ai.message.is_empty() {
@@ -116,6 +178,9 @@ pub fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
         (1, Some(d)) => rows.extend(usage::view(s, d, project, k)),
         (1, None) => rows.push(label("Audio usage is unavailable.", k)),
         (_, data) => {
+            if let Some(d) = data {
+                rows.push(voice_source(s, d.config.speech_source, k));
+            }
             rows.push(label("Personal connections use your own account. Your provider may charge separately. No Emotion credits or trial requests are used.",k));
             rows.push(voice::connection(s, k));
             if let Some(d) = data {

@@ -25,6 +25,6 @@ items=$(/usr/bin/awk 'NR > 1 && $1 ~ /^[A-Z]+$/ {
 }' "$HOME/facts")
 printf '{"name":"Weekly intro","about":"A short opening.","length":"fixed","items":{%s}}' "$items" \
     | studio template save --stdin > "$HOME/saved"
-/usr/bin/grep -qi 'review' "$HOME/saved"
-echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"The template waits for your review."}}}'
+/usr/bin/grep -qi 'automatically check and save' "$HOME/saved"
+echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Studio will save Weekly intro."}}}'
 echo '{"type":"result","is_error":false}'

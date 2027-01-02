@@ -710,9 +710,8 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     if local.background {
         return None;
     }
-    let r = local.review.as_ref()?;
+    let r = local.review.as_ref().filter(|r| !r.automatic)?;
     let setup = s.review_setup();
-    let external = r.plan.jobs.contains(&Op::Eleven) && r.product.is_none() && setup.is_none();
     let mut content = scroll().children(r.plan.lines.iter().map(|line| {
         col()
             .w_full()
@@ -727,38 +726,6 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
     }
     if let Some(reason) = &setup {
         content = content.child(detail(reason, k));
-    } else if external {
-        let o = &s.chat.choice.access;
-        content=content.child(detail(format!("ElevenLabs · {} · {}. One request sends the approved text and may use credits even if cancelled.",o.model_name(),o.voice_name()),k));
-        if o.speech.selected.len() > 1 {
-            content = content.child(
-                key("Switch model…", "review-voice-model", k, |s, t| {
-                    let a = &s.chat.choice.access;
-                    let menu = PopupMenu::new().items(
-                        a.speech
-                            .selected
-                            .iter()
-                            .filter_map(|id| a.speech.model(id))
-                            .map(|m| {
-                                PopupItem::new(m.id.clone(), m.name.clone())
-                                    .checked(m.id == a.voice_model())
-                            }),
-                    );
-                    t.popup_menu(menu, "review-voice-model", |s: &mut Studio, id, _| {
-                        if let Some(id) = id {
-                            s.set_access(|a| a.speech.select(id, true))
-                        }
-                    });
-                })
-                .disabled(s.access_locked()),
-            );
-        }
-        content = content.child(
-            key("Voice settings…", "review-voice-settings", k, |s, t| {
-                s.chat_settings(Some(Op::Eleven), t)
-            })
-            .disabled(s.access_locked()),
-        );
     } else if !r.plan.edits.is_empty() {
         content = content.child(small(
             format!("{} edits · one Undo step", r.plan.edits.len()),
@@ -802,9 +769,7 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
             }))
             .child(action("Stop", "cancel-job", k, |s, _| s.stop_local()))
     } else {
-        let launch = if external {
-            "Allow once"
-        } else if let Some(p) = &r.product {
+        let launch = if let Some(p) = &r.product {
             if p.media.is_some() {
                 "Add to Media"
             } else if !p.proposal.is_empty() {
@@ -844,24 +809,15 @@ pub fn overlay(s: &Studio, menu: Option<Menu>, k: &Kit) -> Option<El> {
                 })
             } else {
                 action(launch, "apply-tools", k, Studio::apply_review)
-                    .disabled(external && local.eleven.busy().is_some())
             })
     };
     Some(
-        section(
-            if external {
-                "Review external request"
-            } else {
-                "Review local steps"
-            },
-            k,
-        )
-        .child(content)
-        .child(buttons),
+        section("Review local steps", k)
+            .child(content)
+            .child(buttons),
     )
 }
-// Generated clips place themselves. Only explicit drafts and uploads need
-// consent here, where the person can see what the agent is about to send.
+// New requests run directly. Historical drafts and interrupted jobs must not replay.
 fn audio_notice(s: &Studio, k: &Kit) -> Option<El> {
     use emotion_ai_runtime::State;
     let data = s.ai.data()?;
@@ -1181,7 +1137,7 @@ fn workflows(s: &Studio, k: &Kit) -> El {
         if let Ok(steps) = &steps {
             for step in steps {
                 let kind = match step.op {
-                    Op::Eleven => "External · Allow once required",
+                    Op::Eleven | Op::Speak => "Voice & Audio",
                     Op::Prompt | Op::Transcribe | Op::Cutout => "Local model",
                     _ => "Local",
                 };

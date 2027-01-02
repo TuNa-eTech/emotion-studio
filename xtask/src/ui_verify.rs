@@ -14,6 +14,7 @@ mod templates;
 const ARCHIVE: &str = "Brand kit.zip";
 const SELECT_EMOTION: &[&str] = &["agent", "menu:emotion", "wait-save"];
 const EMOTION_NOTICE: &[&str] = &[
+    "always-allow",
     "agent",
     "menu:emotion",
     "wait-save",
@@ -28,7 +29,6 @@ const SEND_EMOTION: &[&str] = &[
     "composer",
     "type:Rename this project",
     "send",
-    "allow-agent",
     "wait-save",
 ];
 const REQUEST_IMAGES: &[&str] = &[
@@ -38,7 +38,6 @@ const REQUEST_IMAGES: &[&str] = &[
     "composer",
     "type:Make two images of a sunrise",
     "send",
-    "allow-agent",
     "wait-save",
 ];
 const EMOTION_ABILITY: &[&str] = &[
@@ -51,7 +50,6 @@ const EMOTION_ABILITY: &[&str] = &[
     "composer",
     "type:Morning and afternoon",
     "send",
-    "allow-agent",
     "wait-save",
 ];
 const EMOTION_REVIEW: &[&str] = &[
@@ -61,7 +59,6 @@ const EMOTION_REVIEW: &[&str] = &[
     "composer",
     "type:Export my video",
     "send",
-    "allow-agent",
     "wait-save",
 ];
 const CONTINUED: &[&str] = &[
@@ -71,7 +68,6 @@ const CONTINUED: &[&str] = &[
     "composer",
     "type:Rename this project",
     "send",
-    "allow-agent",
     "wait-save",
     "stop",
     "wait-save",
@@ -263,7 +259,6 @@ const CASES: &[(&str, &[&str])] = &[
     ("emotion-servicecheck-small", REQUEST_IMAGES),
     ("emotion-servicecheck-large", REQUEST_IMAGES),
     ("emotion-review-small", EMOTION_REVIEW),
-    ("emotion-showreview-small", EMOTION_REVIEW),
     ("emotion-choices-small", SEND_EMOTION),
     ("emotion-choose-small", SEND_EMOTION),
     ("emotion-choose-large", SEND_EMOTION),
@@ -317,7 +312,6 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Check the opening",
             "send",
             "wait-proposal",
-            "permission-details",
         ],
     ),
     (
@@ -331,34 +325,7 @@ const CASES: &[(&str, &[&str])] = &[
     ),
     (
         "chat-permission-command-small",
-        &[
-            "composer",
-            "type:Check the workspace",
-            "send",
-            "wait-proposal",
-        ],
-    ),
-    (
-        "chat-permission-details-small",
-        &[
-            "composer",
-            "type:Check the workspace",
-            "send",
-            "wait-proposal",
-            "permission-details",
-        ],
-    ),
-    (
-        "chat-permission-next-small",
-        &[
-            "composer",
-            "type:Check the workspace",
-            "send",
-            "wait-proposal",
-            "permission-details",
-            "allow",
-            "wait-save",
-        ],
+        &["composer", "type:Check the workspace", "send", "wait-save"],
     ),
     (
         "chat-permissionreply-small",
@@ -367,8 +334,6 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Check the opening",
             "send",
             "wait-proposal",
-            "refuse",
-            "wait-save",
             "option-Blue",
             "wait-save",
         ],
@@ -406,7 +371,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "option-Blue",
             "wait-save",
@@ -421,7 +385,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "stop",
             "wait-save",
@@ -430,6 +393,7 @@ const CASES: &[(&str, &[&str])] = &[
     (
         "emotion-back-small",
         &[
+            "always-allow",
             "agent",
             "menu:emotion",
             "wait-save",
@@ -449,7 +413,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "undo-turn",
             "wait-save",
@@ -476,7 +439,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "option-Blue",
             "wait-save",
@@ -491,7 +453,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "stop",
             "wait-save",
@@ -500,6 +461,7 @@ const CASES: &[(&str, &[&str])] = &[
     (
         "emotion-back-large",
         &[
+            "always-allow",
             "agent",
             "menu:emotion",
             "wait-save",
@@ -519,7 +481,6 @@ const CASES: &[(&str, &[&str])] = &[
             "composer",
             "type:Rename this project",
             "send",
-            "allow-agent",
             "wait-save",
             "undo-turn",
             "wait-save",
@@ -605,8 +566,8 @@ const CASES: &[(&str, &[&str])] = &[
             "type:Save this as a template",
             "send",
             "wait-proposal",
-            "review-template",
-            "wait-proposal",
+            "wait-save",
+            "wait-save",
         ],
     ),
     ("search", &["search"]),
@@ -644,6 +605,10 @@ const CASES: &[(&str, &[&str])] = &[
         &["plans-credits", "top-up-usd", "key:cmd+a", "type:101"],
     ),
     ("generation-wallet", &["settings", "nav-Billing"]),
+    (
+        "generation-voice-source-small",
+        &["settings", "nav-Voice", "voice-source", "menu:off"],
+    ),
     (
         "generation-no-speech",
         &["composer", "type:#voiceover", "key:Enter", "wait-save"],
@@ -1739,9 +1704,6 @@ fn check_home(
     if matches!(name, "emotion-images-small" | "emotion-servicecheck-small") {
         full.extend(["scroll-messages-up", "wait-save"]);
     }
-    if name.starts_with("emotion-showreview-") {
-        full.extend(["review-0", "wait-save"]);
-    }
     if name.starts_with("emotion-choose-") || name.starts_with("emotion-choices-") {
         full.extend(["scroll-choices", "wait-save"]);
         if name.starts_with("emotion-choose-") {
@@ -1952,7 +1914,6 @@ fn check_home(
                 "dnaspent" | "brandspent" => "spent",
                 "abilityundo" => "ability",
                 "choose" | "choices" => "choices",
-                "showreview" => "review",
                 "dnalength" | "brandlength" => "length",
                 "images" | "servicecheck" | "ability" | "review" | "free" | "low" | "spent"
                 | "lost" | "disabled" | "paused" | "offline" => case,
@@ -2175,6 +2136,14 @@ fn check_home(
         "generation-no-speech" => {
             rect("attachment-0")?;
             ensure!(gone("speech-source"));
+        }
+        "generation-voice-source-small" => {
+            rect("voice-source")?;
+            ensure!(
+                find("voice-source")
+                    .is_some_and(|n| n["label"].as_str().is_some_and(|v| v.contains("Off")))
+            );
+            ensure!(nodes.iter().all(|n| n["text"] != "System voice"));
         }
         "generation-speech-tool" => {
             rect("speech-voice")?;
@@ -2614,11 +2583,7 @@ fn check_home(
                 "expected one project setting shared by all agents"
             );
         }
-        "chat-confirm-once-small"
-        | "chat-allow-small"
-        | "chat-permission-small"
-        | "chat-permission-command-small"
-        | "chat-permission-details-small" => {
+        "chat-confirm-once-small" | "chat-allow-small" | "chat-permission-small" => {
             let sent = fs::read_to_string(home.path().join("requests"))?;
             let turns: Vec<_> = sent.lines().collect();
             if name == "chat-allow-small" {
@@ -2626,76 +2591,31 @@ fn check_home(
             } else {
                 ensure!(turns.len() == 1);
             }
-            let command = matches!(
-                name,
-                "chat-permission-command-small" | "chat-permission-details-small"
-            );
-            let prompt = if command {
-                "Check the workspace"
-            } else {
-                "Check the opening"
-            };
-            ensure!(turns.last().is_some_and(|t| t.contains(prompt)));
-            ensure!(gone("allow-agent"));
-            let [_, y, _, height] = rect("asking")?;
-            for id in ["permission-details", "allow", "refuse"] {
-                let [_, top, _, h] = rect(id)?;
-                ensure!(top >= y && top + h <= y + height);
-            }
-            ensure!(gone("option-Blue"));
             ensure!(
-                !home.path().join("decisions").exists(),
-                "opening details answered the request"
+                turns
+                    .last()
+                    .is_some_and(|t| t.contains("Check the opening"))
             );
-            let shows = |words: &str| {
-                nodes
-                    .iter()
-                    .any(|n| n["text"].as_str().is_some_and(|t| t.contains(words)))
-            };
-            let expanded = steps.contains(&"permission-details");
-            ensure!(find("permission-details").is_some_and(|n| n["focusable"] == true));
-            if command {
-                ensure!(shows("Allow Claude to run a task on your Mac?"));
-                ensure!(shows("could change files"));
-                ensure!(
-                    shows("echo permission-sample") == expanded
-                        && shows("studio still 0 && echo permission-sample") == expanded,
-                    "unexpected command visibility"
-                );
-            } else {
-                ensure!(
-                    shows("Allow Claude to edit “notes.txt”?"),
-                    "missing file name"
-                );
-                ensure!(
-                    shows("drafts/opening/notes.txt") == expanded,
-                    "unexpected file path visibility"
-                );
-            }
+            ensure!(gone("allow-agent") && gone("allow") && gone("refuse"));
+            rect("option-Blue")?;
         }
-        "chat-permission-next-small" => {
-            let response: Value =
-                serde_json::from_slice(&fs::read(home.path().join("decisions"))?)?;
-            let reply = &response["response"];
-            ensure!(reply["request_id"] == "check-command");
-            ensure!(reply["response"]["behavior"] == "allow");
+        "chat-permission-command-small" => {
+            ensure!(gone("asking") && gone("allow") && gone("refuse"));
+            let replies = fs::read_to_string(home.path().join("decisions"))?;
+            let responses: Vec<Value> = replies
+                .lines()
+                .map(serde_json::from_str)
+                .collect::<Result<_, _>>()?;
+            ensure!(responses.len() == 2);
+            let first = &responses[0]["response"];
+            ensure!(first["request_id"] == "check-command");
+            ensure!(first["response"]["behavior"] == "allow");
             ensure!(
-                reply["response"]["updatedInput"]["command"]
+                first["response"]["updatedInput"]["command"]
                     == "studio still 0 && echo permission-sample"
             );
-            ensure!(find("permission-details").is_some_and(|n| n["label"] == "Show details"));
-            ensure!(
-                nodes
-                    .iter()
-                    .any(|n| n["text"] == "Allow Claude to read “story.txt”?")
-            );
-            ensure!(!nodes.iter().any(|n| {
-                n["text"]
-                    .as_str()
-                    .is_some_and(|s| s.contains("drafts/next/"))
-            }));
-            rect("allow")?;
-            rect("refuse")?;
+            ensure!(responses[1]["response"]["request_id"] == "check-next");
+            ensure!(responses[1]["response"]["response"]["behavior"] == "allow");
         }
         "chat-permissionreply-small" => {
             let replies = fs::read_to_string(home.path().join("decisions"))?;
@@ -2705,7 +2625,7 @@ fn check_home(
                 .collect::<Result<_, _>>()?;
             ensure!(responses.len() == 2 && gone("asking"));
             ensure!(responses[0]["response"]["request_id"] == "check-permission");
-            ensure!(responses[0]["response"]["response"]["behavior"] == "deny");
+            ensure!(responses[0]["response"]["response"]["behavior"] == "allow");
             ensure!(responses[1]["response"]["request_id"] == "pick-color");
             ensure!(
                 responses[1]["response"]["response"]["updatedInput"]["answers"]["Which color?"]
@@ -3363,7 +3283,7 @@ fn check_home(
                     "emotion-action"
                 }
                 "notice" => {
-                    ensure!(gone("trust-project"));
+                    rect("trust-project")?;
                     let [_, top, _, height] = rect("review-steps")?;
                     let [_, y, _, h] = rect("send-notice")?;
                     ensure!(y >= top && y + h <= top + height, "consent out of sight");
@@ -3410,10 +3330,9 @@ fn check_home(
                     }
                 }
                 "ability" | "edit" => "undo-turn",
-                "review" => "review-0",
-                "showreview" => {
-                    rect("later")?;
-                    "apply-tools"
+                "review" => {
+                    ensure!(gone("review-0") && gone("apply-tools"));
+                    "export-dialog-dialog"
                 }
                 "choices" => {
                     let [_, top, _, h] = rect("question-body-0")?;

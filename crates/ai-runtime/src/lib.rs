@@ -36,6 +36,8 @@ pub struct Job {
     pub project: String,
     pub request: Request,
     pub revision: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operation: Option<String>,
     pub source: String,
     pub fingerprint: String,
     pub state: State,
@@ -132,6 +134,7 @@ impl Data {
                 project: project.into(),
                 request,
                 revision,
+                operation: None,
                 source,
                 fingerprint,
                 state: State::Review,
@@ -155,6 +158,25 @@ impl Data {
             }
             r.validate()?;
         }
+        self.reserve_new(project, requests)
+    }
+
+    /// The desktop verifies the selected project recordings before calling this.
+    pub fn process_recordings(
+        &mut self,
+        project: &str,
+        requests: Vec<(Request, String)>,
+    ) -> Answer<u64> {
+        for (r, source) in &requests {
+            if !matches!(r.capability, Task::Transcribe | Task::Align) || source.is_empty() {
+                return Err("Submit recording tasks separately from generated audio.".into());
+            }
+            r.validate()?;
+        }
+        self.reserve_new(project, requests)
+    }
+
+    fn reserve_new(&mut self, project: &str, requests: Vec<(Request, String)>) -> Answer<u64> {
         let start = self.jobs.len();
         let plan = self.append_plan(project, requests)?;
         let result = self.reserve_generation(project, plan, start);
@@ -259,7 +281,7 @@ impl Data {
         job.state = State::Cancelled;
         Ok(())
     }
-    fn candidate(&self, project: &str) -> Option<u64> {
+    fn candidate(&self, project: &str, managed_busy: bool) -> Option<u64> {
         let running: BTreeSet<_> = self
             .jobs
             .iter()
@@ -271,7 +293,10 @@ impl Data {
         }
 
         for j in &self.jobs {
-            if j.project != project || j.state != State::Queued || running.contains(j.connection())
+            if j.project != project
+                || j.state != State::Queued
+                || running.contains(j.connection())
+                || (managed_busy && j.connection() == EMOTION)
             {
                 continue;
             }
@@ -309,7 +334,10 @@ impl Data {
         Ok(())
     }
     pub fn next(&mut self, project: &str) -> Option<Job> {
-        let id = self.candidate(project)?;
+        self.next_available(project, false)
+    }
+    fn next_available(&mut self, project: &str, managed_busy: bool) -> Option<Job> {
+        let id = self.candidate(project, managed_busy)?;
         let reason = self.dispatch_check(self.job(id)?).err();
         let j = self.job_mut(id).ok()?;
         if let Some(reason) = reason {
@@ -331,6 +359,23 @@ impl Data {
         j.state = State::Failed;
         j.reason = reason;
         Ok(())
+    }
+    /// A lookup of the original operation can resolve an interrupted request.
+    pub fn finish_speech(&mut self, id: u64, result: Answer<ResultInfo>) -> Answer<()> {
+        let j = self.job_mut(id)?;
+        if j.connection() != EMOTION
+            || j.operation.is_none()
+            || result
+                .as_ref()
+                .is_ok_and(|o| Some(&o.request_id) != j.operation.as_ref())
+        {
+            return Err("Mismatched speech result.".into());
+        }
+        if j.state == State::Unknown && result.is_ok() {
+            j.state = State::Running;
+            j.reason.clear();
+        }
+        self.complete(id, result)
     }
     pub fn complete(&mut self, id: u64, result: Answer<ResultInfo>) -> Answer<()> {
         let j = self.job_mut(id)?;
@@ -468,10 +513,16 @@ impl Queue {
     }
     /// Avoid cloning or writing the journal while all workers are busy.
     pub fn claim(&mut self, project: &str) -> Answer<Option<Job>> {
-        if self.data.candidate(project).is_none() {
+        self.claim_available(project, false)
+    }
+    pub fn set_managed(&mut self, account: Option<Account>) {
+        self.data.config.managed = account;
+    }
+    pub fn claim_available(&mut self, project: &str, managed_busy: bool) -> Answer<Option<Job>> {
+        if self.data.candidate(project, managed_busy).is_none() {
             return Ok(None);
         }
-        self.change(|d| Ok(d.next(project)))
+        self.change(|d| Ok(d.next_available(project, managed_busy)))
     }
     pub fn change<T>(&mut self, f: impl FnOnce(&mut Data) -> Answer<T>) -> Answer<T> {
         let mut next = self.data.clone();
@@ -557,6 +608,73 @@ mod tests {
         assert!(d.jobs[0].request.validate().is_err());
         assert!(d.config.resolve("p", step("one").0).is_ok());
     }
+    #[test]
+    fn changing_source_stops_queued_speech_and_preserves_the_original_operation() {
+        let mut d = fixture();
+        let mut account = d.config.accounts[0].clone();
+        account.id = EMOTION.into();
+        account.provider = EMOTION.into();
+        account.catalog.offers = vec![Offer::new(Task::Speech, "default", false, 1)];
+        account.catalog.voices.insert("echo".into(), "Echo".into());
+        d.config.managed = Some(account);
+        let mut speech = step(EMOTION);
+        speech.0.capability = Task::Speech;
+        speech.0.input = Input {
+            text: "Hello".into(),
+            voice: "echo".into(),
+            ..Default::default()
+        };
+        let mut second = speech.clone();
+        second.0.input.text = "Next".into();
+        let id = d.generate("p", vec![speech.clone(), second]).unwrap();
+        assert!(d.next_available("p", true).is_none());
+        assert_eq!(d.next("p").unwrap().id, id);
+        d.job_mut(id).unwrap().operation = Some("original".into());
+        d.config.speech_source = SpeechSource::Personal;
+        d.finish_speech(id, Err("Lost response".into())).unwrap();
+        let blocked = d.next("p").unwrap();
+        assert_eq!(blocked.state, State::Failed);
+        assert!(!blocked.submitted);
+        d.config.speech_source = SpeechSource::Auto;
+        assert!(d.generate("p", vec![speech]).is_err());
+        let result = |key: &str| {
+            Ok(ResultInfo {
+                request_id: key.into(),
+                ..Default::default()
+            })
+        };
+        assert!(d.finish_speech(id, result("wrong")).is_err());
+        assert_eq!(d.job(id).unwrap().state, State::Unknown);
+        d.finish_speech(id, result("original")).unwrap();
+        assert_eq!(d.job(id).unwrap().state, State::Ready);
+        assert!(d.next("p").is_none());
+    }
+
+    #[test]
+    fn selected_recordings_run_separately_without_releasing_saved_drafts() {
+        let mut d = fixture();
+        let draft = d.propose("p", vec![step("one")]).unwrap();
+        d.config.accounts[0]
+            .catalog
+            .offers
+            .push(Offer::new(Task::Transcribe, "stt", false, 0));
+        let mut recording = step("one");
+        recording.0.capability = Task::Transcribe;
+        recording.0.input = Input {
+            asset: "audio".into(),
+            ..Default::default()
+        };
+        assert!(d.process_recordings("p", vec![recording.clone()]).is_err());
+        recording.1 = "captured audio".into();
+        assert!(
+            d.process_recordings("p", vec![recording.clone(), step("two")])
+                .is_err()
+        );
+        let id = d.process_recordings("p", vec![recording]).unwrap();
+        assert_eq!(d.next("p").unwrap().id, id);
+        assert_eq!(d.job(draft).unwrap().state, State::Review);
+    }
+
     #[test]
     fn automatic_generation_reserves_only_the_new_batch_and_waits_for_all_outputs() {
         let mut d = fixture();

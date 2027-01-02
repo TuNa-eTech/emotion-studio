@@ -79,7 +79,7 @@ impl Studio {
         Some(wallet::storage(api).ok()?.join("emotion-consent.json"))
     }
     pub fn needs_consent(&self) -> bool {
-        self.chat.choice.agent == Agent::Emotion && self.first_emotion()
+        self.chat.choice.agent == Agent::Emotion && !self.project_trusted() && self.first_emotion()
     }
     pub fn first_emotion(&self) -> bool {
         !self

@@ -206,7 +206,6 @@ impl Record {
     }
     pub fn report(&self) -> Value {
         // Keep the journal's Review variant compatible with existing installs.
-        // Only editor tools can return awaiting_review for a user decision.
         let (state, next) = match self.phase {
             Phase::Review => (
                 "ServiceCheck".into(),

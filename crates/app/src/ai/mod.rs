@@ -6,6 +6,7 @@ pub(crate) mod jobs;
 pub(crate) mod managed;
 mod media;
 pub mod providers;
+mod speech;
 use crate::{
     services::vault::{self, PRIMARY},
     studio::Studio,
@@ -333,18 +334,47 @@ impl Studio {
             .clone()
             .ok_or("Cannot identify the project folder.".into())
     }
+    /// Only a recording the person attached or selected in this turn may leave the project.
+    fn selected_recording(&self, id: &str) -> bool {
+        use crate::{chat::Item, request::Attachment};
+        let Some(w) = &self.chat.working else {
+            return false;
+        };
+        let Some(Item::You(message)) = self.chat.chats.now().items.get(w.asked) else {
+            return false;
+        };
+        let source = |clip: &str| w.before.clip(clip).and_then(|c| c.content.asset()) == Some(id);
+        message.0.iter().any(|r| {
+            r.picks.iter().any(|p| source(&p.clip))
+                || r.attachments.iter().any(|pin| match pin {
+                    Attachment::Asset { id: pinned, .. } => pinned == id,
+                    Attachment::Timeline(t) => t.ids().any(source),
+                    _ => false,
+                })
+        })
+    }
+
     fn submit_ai(&mut self, requests: Vec<Request>, generate: bool) -> Answer<u64> {
+        self.sync_speech();
         let project = self.ai_project()?;
         if requests.len() > 32 {
             return Err("Limit plans to 32 steps.".into());
         }
         let mut steps = vec![];
-        for r in requests {
+        for mut r in requests {
+            self.ai
+                .data()
+                .ok_or("AI storage unavailable")?
+                .config
+                .select_voice(&project, &mut r, (PRIMARY, &self.chat.choice.access.voice))?;
             if generate && !r.capability.generates_audio() {
                 return Err("Use studio ai propose for uploads.".into());
             }
             r.validate()?;
             let source = if r.capability.input_audio() {
+                if !self.selected_recording(&r.input.asset) {
+                    return Err("Use an audio asset selected or attached to this message, or use local transcription.".into());
+                }
                 let a = media::source(self.history.project(), &self.media.files, &r.input.asset)?;
                 format!("{} · {}", a.1, r.input.asset)
             } else {
@@ -356,10 +386,17 @@ impl Studio {
             let plan = if generate {
                 d.generate(&project, steps)?
             } else {
-                d.propose(&project, steps)?
+                d.process_recordings(&project, steps)?
             };
             for j in d.jobs.iter().filter(|j| j.plan == plan) {
-                providers::find(&j.request.target.provider)?.validate(&j.request)?;
+                if j.connection() == EMOTION {
+                    self.account
+                        .wallet
+                        .catalog
+                        .validate(&speech::intent(&j.request)?, false)?;
+                } else {
+                    providers::find(&j.request.target.provider)?.validate(&j.request)?;
+                }
             }
             Ok(plan)
         })?;
@@ -402,11 +439,12 @@ impl Studio {
         if rune::is_headless() {
             return news;
         }
-        let Some(project) = self.projects.trust_key.as_deref() else {
+        self.sync_speech();
+        let Some(project) = self.projects.trust_key.clone() else {
             return news;
         };
         while let Ok(queue) = self.ai.queue.as_mut() {
-            let job = match queue.claim(project) {
+            let job = match queue.claim_available(&project, self.ai.managed.submission_busy()) {
                 Ok(Some(job)) => job,
                 Ok(None) => break,
                 Err(e) => {
@@ -416,6 +454,14 @@ impl Studio {
             };
             news = true;
             if job.state != State::Running {
+                continue;
+            }
+            if job.connection() == EMOTION {
+                if let Err(reason) = self.start_speech(&job)
+                    && let Err(e) = self.ai.receive(Event::NotSent(job.id, reason))
+                {
+                    self.ai.message = e;
+                }
                 continue;
             }
             let root = queue.root().to_owned();
@@ -434,7 +480,7 @@ impl Studio {
             && !self.chat.is_working()
             && !self.media.importer.is_importing(&self.projects.open)
             && self.chat.local.job.is_none()
-            && let Some((plan, ready)) = self.ai.next_placement(project)
+            && let Some((plan, ready)) = self.ai.next_placement(&project)
         {
             self.ai.auto_place.remove(&plan);
             if ready && self.projects.verify_trust_folder() {

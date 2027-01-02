@@ -35,7 +35,7 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
     let (ops, generate) = editor.operations(held);
     tools.push(Tool{name:"run_tool",label:"Editor tools",kind:StepKind::Edit,
         definition:json!({"type":"function","function":{"name":"run_tool",
-        "description":format!("Supply 1–32 steps with id and optional value, ripple (trim), whole or voice (speak). Time in frames, gain in percent. Request numbers start at 1. Use pinned targets or clips. Only awaiting_review from run_tool needs a decision in Chat. Arrange imported assets with edit_project. For a single explicit placement, supply place instead of steps. {ops}"),
+        "description":format!("Supply 1–32 steps with id and optional value, ripple (trim), whole. Time in frames, gain in percent. Request numbers start at 1. Use pinned targets or clips. Queued tools run automatically after the turn. Arrange imported assets with edit_project. For a single explicit placement, supply place instead of steps. {ops}"),
         "parameters":{"type":"object","additionalProperties":false,"properties":{
             "steps":{"type":"array","items":{"type":"object"}},"text":{"type":"string"},"request":{"type":"integer"},"frame":{"type":"integer"},"clips":{"type":"array","items":{"type":"string"}},
             "place":{"type":"object","required":["operation","media","action"],"properties":{"action":{"enum":["insert","replace","append"]},"clip":{"type":"string"},"frame":{"type":"integer"},"operation":{"type":"string"},"media":{"type":"string"}}}
@@ -44,7 +44,7 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
     });
     tools.push(Tool{name:"template",label:"Video template",kind:StepKind::Edit,
         definition:json!({"type":"function","function":{"name":"template",
-        "description":"Video templates: save this video as one, or fill one with new footage and words. Read guide topic template first. facts lists the parts of this video. save takes the choices in body and waits for review. list, then show with id. fill takes body with template and slots, dry true for the report only.",
+        "description":"Video templates: save this video as one, or fill one with new footage and words. Read guide topic template first. facts lists the parts of this video. save checks and stores a new template. list, then show with id. fill takes body with template and slots, dry true for the report only.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
           "action":{"enum":["facts","save","list","show","fill"]},"id":{"type":"string"},"body":{"type":"object"}}}}}),
         run:template});
@@ -57,7 +57,7 @@ pub(crate) fn extend(tools: &mut Vec<Tool>, editor: &mut dyn Editor, held: u64) 
     if generate {
         tools.push(Tool{name:"generate",label:"Media",kind:StepKind::Other,
           definition:json!({"type":"function","function":{"name":"generate",
-          "description":"Media costs extra. Use list then describe (id=task) or voices (id=connection). generate and propose take a JSON array in body. wait (up to 30 seconds), status and results take id=plan. visual lists choices and pins for image/video (id=one-based request number, body=options). Call once with the full requested image count in body.count. observe takes id=operation. wait also accepts an operation ID. Never substitute providers, accounts or models, approve quotes, or resend uncertain submissions. ServiceCheck is tracked by Studio. It needs no user approval.",
+          "description":"Media costs extra. Narration runs directly. Use generate with body [{capability: speech.generate.v1, input: {text: ...}}]. Omit unspecified voice and target. Studio chooses the enabled source and places audio after the turn. Never use device voices or ask for approval. Use list then describe (id=task) or voices (id=connection). generate and propose take a JSON array in body. wait (up to 30 seconds), status and results take id=plan. visual lists choices and pins for image/video (id=one-based request number, body=options). Call once with the full requested image count in body.count. observe takes id=operation. wait also accepts an operation ID. Never substitute providers, accounts or models, approve quotes, or resend uncertain submissions. ServiceCheck is tracked by Studio. It needs no user approval.",
           "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
           "action":{"enum":["providers","list","models","describe","voices","usage","generate","propose","wait","status","results","visual","image","video","observe"]},"id":{"type":"string"},"body":{"type":["object","array"]}}}}}),
           run:media});

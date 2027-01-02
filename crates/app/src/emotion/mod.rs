@@ -371,8 +371,7 @@ impl crate::studio::Studio {
         }
         let (tx, rx) = mpsc::channel();
         self.chat.emotion.result = Some(rx);
-        let (bridge, editor) =
-            crate::ai::bridge::Bridge::native(folder, self.chat.waker(), self.offers_media());
+        let (bridge, editor) = crate::ai::bridge::Bridge::native(folder, self.chat.waker(), true);
         self.ai.bridge = Some(bridge);
         let ffmpeg = crate::models::runtime::binary(&self.chat.choice.access.runtimes, "ffmpeg")
             .filter(|p| p.is_file());

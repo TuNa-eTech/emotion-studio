@@ -203,6 +203,7 @@ pub struct Wallet {
     payment: Payment,
     busy: Option<mpsc::Receiver<Answer<News>>>,
     refresh_at: Option<f64>,
+    catalog_at: Option<f64>,
     pub(super) email: Option<String>,
 }
 pub(super) enum News {
@@ -215,12 +216,14 @@ pub(super) enum News {
         history: Answer<Vec<Entry>>,
         payment: Answer<Payment>,
     },
+    Catalog(Box<(Answer<Access>, Answer<Catalog>)>),
     Older(Vec<Entry>),
     Browser(String, bool),
     PurchaseRejected(String),
 }
 pub enum Action {
     Refresh,
+    Catalog,
     Older,
     Pro,
     TopUp,
@@ -461,6 +464,23 @@ impl Wallet {
         Ok((usd, usd.checked_mul(o.credits_per_usd).ok_or(UNEXPECTED)?))
     }
 
+    // A background refresh must honor a revocation even if the other endpoint
+    // is offline. Never replace a checkout message with a transient network error.
+    pub(super) fn update_catalog(&mut self, access: Answer<Access>, catalog: Answer<Catalog>) {
+        if access.as_ref().is_err_and(|e| e == SIGN_IN)
+            || catalog.as_ref().is_err_and(|e| e == SIGN_IN)
+        {
+            self.error = Some(SIGN_IN.into());
+            return;
+        }
+        if let Ok(access) = access {
+            self.access = Some(access);
+        }
+        if let Ok(catalog) = catalog {
+            self.catalog = catalog;
+        }
+    }
+
     pub fn speech_enabled(&self) -> bool {
         self.session.is_some()
             && self.access.as_ref().is_some_and(Access::can_generate)
@@ -511,7 +531,9 @@ impl Wallet {
         if matches!(action, Action::TopUp | Action::Pro) {
             self.payment = Payment::Opening;
         }
-        self.error = None;
+        if !matches!(action, Action::Catalog) {
+            self.error = None;
+        }
         self.refresh_at = None;
         std::thread::spawn(move || {
             let result = (|| {
@@ -520,6 +542,10 @@ impl Wallet {
                     None => Session::connect(&email)?,
                 };
                 match action {
+                    Action::Catalog => Ok(News::Catalog(Box::new((
+                        api.get("ai/access"),
+                        api.get("ai/catalog"),
+                    )))),
                     Action::Refresh => {
                         let payment =
                             storage(&api).and_then(|dir| payment(&api, &dir.join("checkout.json")));
@@ -585,6 +611,18 @@ impl Wallet {
                 tx.wake_at(at);
             }
         }
+        // Pick up CMS model switches even when the billing page stays closed.
+        // Do not disturb active purchases or replace the paged transaction history.
+        if !self.busy()
+            && self.refresh_at.is_none()
+            && let Some(at) = self.catalog_at
+        {
+            if now >= at {
+                self.begin(Action::Catalog);
+            } else {
+                tx.wake_at(at);
+            }
+        }
         let Some(rx) = &self.busy else {
             return false;
         };
@@ -612,6 +650,10 @@ impl Wallet {
                 if tx.open_url_redacted(&url).is_err() {
                     self.error = Some("Couldn’t open your browser.".into());
                 }
+            }
+            Ok(News::Catalog(snapshot)) => {
+                let (access, catalog) = *snapshot;
+                self.update_catalog(access, catalog);
             }
             Ok(News::Older(rows)) => {
                 self.more = rows.len() == 20;
@@ -652,7 +694,10 @@ impl Wallet {
         } else if self.pending() && self.refresh_at.is_none() {
             self.refresh_at = Some(now + 5.);
         }
-        if let Some(t) = self.refresh_at {
+        if !rune::is_headless() && self.session.is_some() {
+            self.catalog_at = Some(now + 60.);
+        }
+        if let Some(t) = self.refresh_at.or(self.catalog_at) {
             tx.wake_at(t);
         }
         true

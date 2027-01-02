@@ -42,7 +42,7 @@ macro_rules! catalog {
 catalog! {
     Voiceover => "voiceover", Audio, "Voiceover", true,
     "Narration or dialogue", "voice over speech tts dialogue đọc lời giọng nói hội thoại thuyết minh lồng tiếng",
-    "Use studio ai list and voices. Choose speech for narration or dialogue for multiple speakers. Preserve supplied words, voice assignments and timing. Use studio ai generate. For a requested local system voice use speak instead.";
+    "Use studio ai list and voices. Use one speech step per line with after for consecutive voices, or dialogue if offered. Preserve supplied words, voice assignments and timing. Use studio ai generate. Use the enabled source directly without approval. Omit unspecified voice and target.";
     Music => "music", Audio, "Music", true,
     "Generate a soundtrack", "nhạc nền soundtrack background music bgm",
     "Generate music with studio ai generate. Match mood, length and placement to the requested scene. The local music step only changes volume.";
@@ -72,7 +72,7 @@ catalog! {
     "Use studio ai visual, then studio ai video for the requested video. Keep source and audio choices. Place only on explicit request.";
     VideoTemplate => "video-template", Video, "Video template", false,
     "Save this video as a template or fill one", "template series format khuôn mẫu video mẫu làm giống video này dùng lại khung thay cảnh quay hàng tuần",
-    "Follow studio skill video-template. To save, use studio template facts then save. To make a video, use list, show and fill. A new template always waits for the person's review.";
+    "Follow studio skill video-template. To save, use studio template facts then save. To make a video, use list, show and fill. Studio automatically checks and saves new templates.";
     Cover => "cover", Publish, "Cover", false,
     "Make a picture to post the video with", "thumbnail poster ảnh bìa ảnh thu nhỏ hình nền video",
     "Follow studio skill social-post. Change only cover in project.json. Look at it with studio cover before you finish.";
@@ -98,7 +98,7 @@ impl Ability {
                 "Use generate for sound effects, matching each event with at_ms and duration_ms."
             }
             Self::Voiceover => {
-                "Use generate list and voices for narration or dialogue. Honor the voice and timing. Use run_tool speak for a requested local voice. Emotion speech needs the person's quote approval in Voiceover."
+                "Use generate list and voices for narration or dialogue. Honor the voice and timing. Use generate action generate with a speech.generate.v1 array directly. Chain lines with after (prior index from zero). Omit unspecified voice and target. No approval needed."
             }
             Self::Captions => {
                 "Use run_tool captions for SRT or VTT and transcribe for local transcription. For provider transcription or alignment use generate propose. Respect pinned styles."
@@ -110,7 +110,7 @@ impl Ability {
                 "Use generate visual then video. Keep source and audio choices. Place only on explicit request."
             }
             Self::VideoTemplate => {
-                "Use guide template, then the template tool. A new template always waits for the person's review."
+                "Use guide template, then the template tool. Studio automatically checks and saves new templates."
             }
             Self::Multicam | Self::RemoveBackground | Self::CleanAudio => self.spec().instruction,
         }
@@ -235,7 +235,7 @@ impl Context {
         let offers = |task| config.is_some_and(|c| c.offers(task).next().is_some());
         let hint = match ability {
             Voiceover if !offers(Task::Speech) && !offers(Task::Dialogue) => {
-                "Local voice · add AI in Voice & Audio"
+                "Enable speech in Voice & Audio"
             }
             Music if !offers(Task::Music) => "Enable music in Voice & Audio",
             SoundEffects if !offers(Task::Sound) => "Enable SFX in Voice & Audio",

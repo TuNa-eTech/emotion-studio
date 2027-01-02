@@ -605,6 +605,7 @@ impl Studio {
             Some(Found::Missing(_)) | None => return self.give_back_queue(),
         }
         if self.is_importing()
+            || !self.chat.local.agent_jobs.is_empty()
             || self.review.photos.saving > 0
             || self.chat.local.job.is_some()
             || self.chat.local.review.is_some()
@@ -746,14 +747,14 @@ impl Studio {
     /// Takes in what the agent did. Returns whether something on screen changed.
     pub fn poll_chat(&mut self) -> bool {
         // What is the same for all projects.
-        let news = self.poll_service() | self.chat.local.voices.poll() | self.chat.poll_found();
+        let news = self.poll_service() | self.chat.poll_found();
         let news = news | self.poll_job() | self.poll_emotion();
-        news | self.follow_turn()
+        news | self.follow_turn() | self.drive_agent_jobs()
     }
 
     /// The same for a project that is not on screen, without what is there once for all.
     pub(crate) fn poll_turn(&mut self) -> bool {
-        self.poll_job() | self.settle_bills() | self.follow_turn()
+        self.poll_job() | self.settle_bills() | self.follow_turn() | self.drive_agent_jobs()
     }
 
     fn follow_turn(&mut self) -> bool {
@@ -851,6 +852,18 @@ impl Studio {
                 session.of = of.or(session.of);
             }
             Event::Asks(ask) => {
+                if agent == Agent::Claude
+                    && let Some(reply) =
+                        ask.project_reply(&self.projects.library().folder(&self.projects.open))
+                {
+                    if !self.projects.verify_trust_folder() {
+                        return self.stop_agent();
+                    }
+                    if let Some(working) = &self.chat.working {
+                        working.run.answer(&ask, &reply);
+                    }
+                    return;
+                }
                 if self.chat.asking.as_ref().is_none_or(|a| a.ask != ask)
                     && !self.chat.queued_asks.contains(&ask)
                 {
@@ -1003,6 +1016,8 @@ impl Studio {
         let chat = self.chat.chats.now_mut();
         let went_well = how.is_ok() && wrong.is_none();
         if !went_well {
+            self.chat.local.agent_jobs.clear();
+            self.chat.local.agent_export = false;
             self.ai.managed.cancel_batch(chat.items.get(asked));
         }
         if let Some(wrong) = wrong {
@@ -1065,6 +1080,7 @@ impl Studio {
             place,
         });
         chat.is_up_to_date(agent);
+        self.finish_template_proposal(went_well && verified);
         self.save_chats();
         // What waits for the person is still there after the turn.
         if self.pages.news != News::Waiting {
@@ -1168,7 +1184,10 @@ impl Studio {
         while rune::is_headless()
             && !self.off_screen
             && self.chat.is_working()
-            && self.chat.asking.is_none()
+            // A stopped question cannot receive an answer. Give its worker time to exit
+            // before taking the headless snapshot, even when rendering outruns the worker.
+            && (self.chat.asking.is_none()
+                || (self.chat.emotion.stopping && clock.elapsed().as_secs() < 5))
         {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.poll_scenes();

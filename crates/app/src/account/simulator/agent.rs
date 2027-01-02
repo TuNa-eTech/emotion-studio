@@ -183,6 +183,21 @@ pub(super) fn answer(
             body["references"] = json!([{"reference":1,"role":"reference"}]);
         }
         json!({"role":"assistant","content":"","tool_calls":[tool("one","generate",json!({"action":"image","id":"1","body":body}))]})
+    } else if first && mode == "emotion-speech" {
+        let speech = json!({"capability":"speech.generate.v1","input":{"text":"Chào buổi sáng"},"at_ms":2000});
+        json!({"role":"assistant","content":"","tool_calls":[tool("speak","generate",json!({"action":"generate","body":[speech]}))]})
+    } else if mode == "emotion-speech" && log.calls == 2 {
+        let result: Value = serde_json::from_str(messages.last()?["content"].as_str()?).ok()?;
+        let plan = result["plan"].as_u64()?.to_string();
+        json!({"role":"assistant","content":"","tool_calls":[tool("listen","generate",json!({"action":"wait","id":plan}))]})
+    } else if mode == "emotion-speech" {
+        let result: Value = serde_json::from_str(messages.last()?["content"].as_str()?).ok()?;
+        let answer = if result[0]["state"] == "Ready" {
+            "Narration ready."
+        } else {
+            "Narration failed."
+        };
+        json!({"role":"assistant","content":answer})
     } else if first && matches!(mode, "emotion-media" | "emotion-place") {
         json!({"role":"assistant","content":"","tool_calls":[tool("one","generate",json!({"action":"image","id":"1","body":{"capability":"image.generate.v1","prompt":"A sunrise"}}))]})
     } else if mode == "emotion-background" {
@@ -228,7 +243,7 @@ pub(super) fn answer(
     } else if first && mode == "emotion-review" {
         json!({"role":"assistant","content":"","tool_calls":[tool("one","run_tool",json!({"steps":[{"id":"export"}]}))]})
     } else if mode == "emotion-review" {
-        json!({"role":"assistant","content":"Review the export in Chat."})
+        json!({"role":"assistant","content":"Choose where to export."})
     } else if first && !(mode == "emotion-broken" && log.calls > 1) {
         json!({"role":"assistant","content":"","tool_calls":[{"id":"one","type":"function","function":{"name":name,"arguments":args.to_string()}}]})
     } else {
@@ -820,6 +835,114 @@ mod studio_tests {
         s.toggle_always_allow();
     }
 
+    fn agent_speech(s: &mut Studio) {
+        let server = Mock::start("speech-lost");
+        s.account = fixture_account(&server);
+        s.sync_media_account();
+        let offers = s
+            .ai_command(&["list", "--capability", "speech.generate.v1"], "")
+            .unwrap();
+        assert_eq!(offers["available"][0]["connection"], "emotion", "{offers}");
+        assert!(s.ai_command(&["voices", "emotion"], "").unwrap()["voices"]["alloy"].is_string());
+        assert!(!crate::agent_tools::operations().contains("speak ("));
+        use emotion_ai_core::SpeechSource;
+        let batch = json!([
+            {"capability":"speech.generate.v1","input":{"text":"Xin chào"},"at_ms":1000},
+            {"capability":"speech.generate.v1","input":{"text":"Tiếp theo","voice":"nova"},"after":0}
+        ]).to_string();
+        for source in [SpeechSource::Off, SpeechSource::Personal] {
+            s.ai.config(|c| {
+                c.speech_source = source;
+                Ok(())
+            });
+            assert!(s.ai_command(&["voices", "emotion"], "").is_err());
+            assert!(s.ai_command(&["generate"], &batch).is_err());
+        }
+        assert!(server.log.lock().unwrap().submissions.is_empty());
+        s.ai.config(|c| {
+            c.speech_source = SpeechSource::Emotion;
+            Ok(())
+        });
+        let before = s.history.project().clips.len();
+        let result = s.ai_command(&["propose"], &batch).unwrap();
+        assert_eq!(result["status"], "accepted");
+        let plan = result["plan"].as_u64().unwrap().to_string();
+        assert!(s.ai_command(&["generate"], &batch).is_err());
+        for tick in 0..1000 {
+            s.drive_ai();
+            s.drive_generation(f64::from(tick), |_| {});
+            s.poll_media();
+            if s.history.project().clips.len() == before + 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let report = s.ai_command(&["results", &plan], "").unwrap();
+        assert_eq!(report[0]["state"], "Ready", "{report} {}", s.ai.message);
+        assert_eq!(report[1]["state"], "Ready", "{report}");
+        let log = server.log.lock().unwrap();
+        assert_eq!(log.submissions.len(), 2);
+        assert_eq!(log.attempts, 2);
+        assert!(log.lookups.len() >= 2);
+        assert_eq!(
+            log.submissions[0]["request"]["input"],
+            json!({"text":"Xin chào", "voice":"alloy"})
+        );
+        assert_eq!(log.submissions[1]["request"]["input"]["voice"], "nova");
+        assert!(log.uploads.is_empty());
+        assert_eq!(
+            s.history.project().clips.len(),
+            before + 2,
+            "{:?}",
+            s.chat.local.notice
+        );
+        s.undo();
+        assert_eq!(s.history.project().clips.len(), before);
+        s.account.wallet.access.as_mut().unwrap().enabled = false;
+        assert!(s.ai_command(&["voices", "emotion"], "").is_err());
+        s.account.wallet.access.as_mut().unwrap().enabled = true;
+        assert!(s.ai_command(&["voices", "emotion"], "").is_ok());
+        let catalog = std::mem::take(&mut s.account.wallet.catalog);
+        assert!(s.ai_command(&["voices", "emotion"], "").is_err());
+        s.account.wallet.catalog = catalog;
+        assert!(s.ai_command(&["voices", "emotion"], "").is_ok());
+        drop(log);
+        crate::ai::managed::check_speech_disconnect(s);
+
+        // Switch the same live Studio to a personal connection. Inspect the real
+        // provider's validated request before dispatch, without opening the vault.
+        use emotion_ai_core::{Account, Catalog, Offer, Task};
+        s.ai.config(|c| {
+            c.accounts.push(Account {
+                id: "personal".into(),
+                provider: "gemini".into(),
+                label: "Personal".into(),
+                revision: "fixture".into(),
+                enabled: true,
+                disabled: Default::default(),
+                request_limit: 1,
+                catalog: Catalog {
+                    voices: [("Kore".into(), "Kore".into())].into(),
+                    offers: vec![Offer::new(Task::Speech, "gemini-flash-tts", false, 1)],
+                },
+            });
+            c.speech_source = SpeechSource::Personal;
+            Ok(())
+        });
+        assert!(s.ai_command(&["voices", "emotion"], "").is_err());
+        assert!(s.ai_command(&["voices", "personal"], "").is_ok());
+        let body = json!([{"capability":"speech.generate.v1","input":{"text":"Chào bạn"}}]);
+        let result = s.ai_command(&["generate"], &body.to_string()).unwrap();
+        let id = result["plan"].as_u64().unwrap();
+        let job = s.ai.data().unwrap().job(id).unwrap();
+        assert_eq!(job.connection(), "personal");
+        assert_eq!(job.request.input.voice, "Kore");
+        assert_eq!(job.state, emotion_ai_runtime::State::Queued);
+        let project = s.ai_project().unwrap();
+        s.ai.change(|d| d.cancel(&project, id)).unwrap();
+        assert_eq!(server.log.lock().unwrap().submissions.len(), 2);
+    }
+
     #[test]
     fn emotion_studio_turns() {
         // Isolate the desktop constructor and its preferences in a child process.
@@ -975,6 +1098,7 @@ mod studio_tests {
             "emotion-broken",
             "refuse-insufficient_credit",
             "emotion-comments",
+            "emotion-speech",
             "emotion-media",
             "emotion-place",
             "emotion-images",
@@ -1000,7 +1124,7 @@ mod studio_tests {
                 emotion_library::save_project(&lib.folder(&id), &doc).unwrap();
                 s.open_project(&id);
             }
-            if mode == "emotion-place" {
+            if matches!(mode, "emotion-place" | "emotion-speech") {
                 let id = s
                     .projects
                     .library()
@@ -1008,9 +1132,11 @@ mod studio_tests {
                     .unwrap();
                 s.open_project(&id);
             }
-            if images || matches!(mode, "emotion-place" | "emotion-media") {
+            if images || matches!(mode, "emotion-place" | "emotion-media" | "emotion-speech") {
                 s.sync_media_account();
             }
+            // The previous scenario may have deliberately revoked automatic sends.
+            s.set_project_trusted(true);
             s.choose_agent(Agent::Emotion);
             s.new_chat();
             s.refresh_emotion();
@@ -1037,6 +1163,8 @@ mod studio_tests {
                     "Dùng hình này để tạo ra 2 hình người mặc đồ rồi dựng đoạn mở đầu video"
                 } else if images {
                     "Dùng hình này để tạo ra 2 hình người mặc đồ"
+                } else if mode == "emotion-speech" {
+                    "Đọc Chào buổi sáng ở giây thứ hai"
                 } else if mode == "emotion-place" {
                     "Generate and insert at 12 seconds"
                 } else {
@@ -1045,15 +1173,13 @@ mod studio_tests {
                 .to_owned(),
             );
             s.send();
-            assert!(s.needs_consent());
-            assert!(server.log.lock().unwrap().opens.is_empty());
+            assert!(s.chat.local.outgoing.is_none());
+            assert!(s.chat.is_working());
             if mode == "emotion-ready" {
                 s.refresh_emotion();
                 s.poll_emotion();
                 assert!(s.emotion_entry().is_some());
             }
-            s.allow_agent_turn();
-            assert!(s.chat.is_working());
             assert!(!s.needs_consent());
             if matches!(mode, "emotion-question" | "emotion-review") {
                 s.panels.set_open(crate::layout::Panel::Chat, false);
@@ -1178,6 +1304,38 @@ mod studio_tests {
                 } else if mode == "emotion-pricechange" {
                     assert!(response.contains("Saved 1 of 2"), "{response}");
                 }
+                continue;
+            }
+            if mode == "emotion-speech" {
+                for i in 0..1600 {
+                    s.poll_bridge();
+                    s.poll_chat();
+                    s.drive_ai();
+                    s.drive_generation(f64::from(i), |_| {});
+                    s.poll_media();
+                    assert!(s.chat.asking.is_none() && s.chat.chats.now().pending.is_empty());
+                    if !s.chat.is_working() && s.history.project().clips.len() > before.clips.len()
+                    {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                let log = server.log.lock().unwrap();
+                assert_eq!(log.submissions.len(), 1, "{}", s.ai.message);
+                assert_eq!(log.calls, 3);
+                assert!(!s.chat.is_working());
+                let chat = s.chat.chats.now();
+                assert!(!chat.went_wrong(chat.outcomes[0].items.clone()));
+                let doc = s.history.project();
+                assert_eq!(doc.clips.len(), before.clips.len() + 1);
+                let added = doc
+                    .clips
+                    .iter()
+                    .find(|c| before.clip(&c.id).is_none())
+                    .unwrap();
+                assert_eq!(added.start, 2 * doc.fps);
+                s.undo();
+                assert_eq!(s.history.project().clips, before.clips);
                 continue;
             }
             if mode == "emotion-place" {
@@ -1331,8 +1489,8 @@ mod studio_tests {
             });
             assert_eq!(server.log.lock().unwrap().opens.len(), 1);
             if mode == "emotion-review" {
-                assert!(s.panels.chat_open && s.panels.prefers_chat, "review hidden");
-                assert_eq!(s.chat.chats.now().pending.len(), 1);
+                assert!(s.chat.local.agent_export);
+                assert!(s.chat.chats.now().pending.is_empty());
                 assert_eq!(s.history.project(), &before);
             }
             if matches!(mode, "emotion-budget" | "emotion-resume") {
@@ -1385,5 +1543,6 @@ mod studio_tests {
                 assert_eq!(s.history.project(), &before);
             }
         }
+        agent_speech(&mut s);
     }
 }

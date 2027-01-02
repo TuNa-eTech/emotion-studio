@@ -22,7 +22,7 @@ pub enum Action {
     Dna(emotion_library::dna::Pin),
     Review(crate::review::Mode),
     CaptionStyle(i32),
-    Voice(String),
+    Voice(String, String),
     Here,
     Frame,
     Clips(Vec<String>),
@@ -539,9 +539,6 @@ impl Studio {
             self.chat.marked = 0;
         }
         if let Key::Text(t) = &event.key {
-            if t == "@" {
-                self.chat.local.voices.load(self.chat.waker())
-            }
             if ["@", "#", "/"].contains(&t.as_str()) {
                 self.chat.unlisted = None;
                 self.chat.local.page = 0;
@@ -643,18 +640,18 @@ impl Studio {
                     .retain(|a| !matches!(a, Attachment::CaptionStyle(_)));
                 Attachment::CaptionStyle(style)
             }
-            Action::Voice(voice) if self.chat.chats.now().steps.is_empty() => {
+            Action::Voice(connection, id) => {
                 self.chat
                     .attachments
-                    .retain(|a| !matches!(a, Attachment::LocalVoice(_)));
-                Attachment::LocalVoice(voice)
+                    .retain(|a| !matches!(a, Attachment::LocalVoice(_) | Attachment::Voice { .. }));
+                Attachment::Voice {
+                    connection,
+                    id,
+                    name: row.title,
+                }
             }
             Action::CaptionStyle(style) => {
                 self.configure_step(Op::Captions, |step| step.value = style);
-                return;
-            }
-            Action::Voice(voice) => {
-                self.configure_step(Op::Speak, |step| step.voice = Some(voice));
                 return;
             }
             Action::Here => Attachment::Timeline(Box::new(self.timeline_reference())),

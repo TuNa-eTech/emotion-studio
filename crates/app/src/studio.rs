@@ -417,6 +417,20 @@ impl Studio {
             tx.wake_after(Duration::from_secs(10));
         }
         redraw |= self.poll_ai(tx);
+        if self.chat.local.agent_export
+            && !self.chat.is_working()
+            && !self.is_importing()
+            && self.chat.local.agent_jobs.is_empty()
+            && self.chat.local.job.is_none()
+            && self.ai.auto_place.is_empty()
+            && self.exporter.status().is_none()
+        {
+            self.chat.local.agent_export = false;
+            if self.projects.verify_trust_folder() {
+                self.open_export(tx);
+                redraw = true;
+            }
+        }
         redraw |= self.poll_account(now, tx);
         redraw |= self.poll_managed(now, tx);
         let (news, wake) = self.poll_desks(now);

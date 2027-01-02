@@ -289,7 +289,7 @@ fn answer(
                 item("image.generate.v1", false),
                 item("image.edit.v1", false),
             ];
-            if matches!(mode, "speech" | "manual") {
+            if matches!(mode, "speech" | "speech-lost" | "emotion-speech" | "manual") {
                 items.push(json!({"capability":"speech.generate.v1","quality":"Standard","isDefault":true,
                     "aspectRatios":[],"resolutions":[],"durationsMs":[],"maxReferences":0,"roles":[],"maxCount":1,"allowAudio":false}));
             }
@@ -389,7 +389,9 @@ fn answer(
             }
             let mut quote = fx["quote"].clone();
             if data["request"]["capability"] == "speech.generate.v1" {
-                if !matches!(mode, "speech" | "manual") || data.get("plannedAssets").is_some() {
+                if !matches!(mode, "speech" | "speech-lost" | "emotion-speech" | "manual")
+                    || data.get("plannedAssets").is_some()
+                {
                     return json(422, json!({"error":{"code":"unsupported_options"}}));
                 }
                 quote["quality"] = "Standard".into();
@@ -444,7 +446,9 @@ fn answer(
                 return json(422, json!({"error":{"code":"invalid_asset"}}));
             }
             seen.submissions.push(data);
-            if matches!(mode, "lost" | "video" | "long") || (images && seen.attempts == 2) {
+            if matches!(mode, "lost" | "video" | "long" | "speech-lost")
+                || (images && seen.attempts == 2)
+            {
                 return None;
             }
             job["status"] = "queued".into();
@@ -1446,6 +1450,24 @@ mod tests {
                 .authorize(&request, &row, &ctx.project, &imported)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn partial_catalog_refresh_respects_revocations_and_keeps_checkout_messages() {
+        let server = Mock::start("speech");
+        let mut w = fixture_account(&server).wallet;
+        assert!(w.speech_enabled());
+        w.error = Some("Checkout failed".into());
+        let mut access: crate::account::wallet::Access =
+            w.session.as_ref().unwrap().get("ai/access").unwrap();
+        access.enabled = false;
+        w.update_catalog(Ok(access), Err("offline".into()));
+        assert!(!w.speech_enabled());
+        w.access.as_mut().unwrap().enabled = true;
+        assert!(w.speech_enabled());
+        w.update_catalog(Err("offline".into()), Ok(Default::default()));
+        assert!(!w.speech_enabled());
+        assert_eq!(w.error.as_deref(), Some("Checkout failed"));
     }
 
     #[test]

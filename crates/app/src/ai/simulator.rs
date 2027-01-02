@@ -121,6 +121,45 @@ fn dispatch(queue: &mut Queue, adapter: &Simulator, project: &str) {
 }
 
 #[test]
+fn interrupted_speech_cache_accepts_only_the_same_verified_audio() {
+    let temp = tempfile::tempdir().unwrap();
+    let (mut queue, adapter) = setup(temp.path(), Reply::Sound, 1);
+    let (mut step, source) = request("Narration");
+    step.capability = Task::Speech;
+    step.input.voice = "personal-voice".into();
+    step.input.duration_ms = 0;
+    queue
+        .change(|d| d.generate("p", vec![(step, source)]))
+        .unwrap();
+    let mut job = queue.claim("p").unwrap().unwrap();
+    let (_, bytes) = adapter
+        .generate("", &job.request, None)
+        .unwrap()
+        .file
+        .unwrap();
+    job.request.target.connection = EMOTION.into();
+    job.request.target.provider = EMOTION.into();
+    job.operation = Some("original".into());
+    let file = temp.path().join("staged.wav");
+    std::fs::write(&file, &bytes).unwrap();
+    let checksum = digest(&bytes);
+    let cache = || crate::ai::speech::cache(&job, queue.root(), &file, &checksum[..16], "original");
+    let first = cache().unwrap();
+    // The worker wrote the file, but Studio lost its reply before updating the journal.
+    assert!(crate::ai::speech::cache(&job, queue.root(), &file, &checksum[..16], "other").is_err());
+    let second = cache().unwrap();
+    assert_eq!(second.file, first.file);
+    assert_eq!(second.checksum, checksum);
+    assert_eq!(second.duration_ms, first.duration_ms);
+    let stored = queue.root().join(first.file);
+    let mut changed = bytes;
+    *changed.last_mut().unwrap() ^= 1;
+    std::fs::write(&stored, &changed).unwrap();
+    assert!(cache().is_err());
+    assert_eq!(std::fs::read(&stored).unwrap(), changed);
+}
+
+#[test]
 fn personal_speech_never_falls_back_or_submits_twice() {
     for reply in [Reply::Sound, Reply::Timeout, Reply::Unauthorized] {
         let temp = tempfile::tempdir().unwrap();

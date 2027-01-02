@@ -47,7 +47,7 @@ catalog! {
     Board=>("storyboard","Storyboard","Create","One editable scene per line",90),
     Captions=>("captions","Import captions","Create","Paste SRT or VTT · phụ đề",0),
     Transcribe=>("transcribe","Transcribe","Model","Local Whisper to captions · chép lời",0),
-    Speak=>("speak","Voiceover","Create","System voice on this device · đọc lời",0),
+    Speak=>("speak","Voiceover","Create","Emotion or personal API key · đọc lời",0),
     Clean=>("clean","Clean sound","Mix","Denoise the selected take to a new file",0),
     AudioFx=>("audio-fx","Audio FX","Mix","Normalize a new copy of the take",0),
     Cutout=>("cutout","Remove background","Model","Local ONNX mask for an image",0),
@@ -662,8 +662,9 @@ pub fn prepare(doc: &Project, d: &Draft, missing: impl Fn(&str) -> bool) -> Resu
                 }
                 format!("{name} · {moment}")
             }
-            Prompt | Eleven | Speak | Transcribe | Cutout | AudioFx | Clean | Sync => {
-                if matches!(step.op, Speak | Eleven | Prompt) && d.request.words.trim().is_empty() {
+            Speak | Eleven => return Err("Send Voiceover as a separate step in Chat.".into()),
+            Prompt | Transcribe | Cutout | AudioFx | Clean | Sync => {
+                if step.op == Prompt && d.request.words.trim().is_empty() {
                     return Err("Type the text to process".into());
                 }
                 if matches!(step.op, Transcribe | AudioFx | Clean | Cutout | Sync) {

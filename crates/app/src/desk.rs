@@ -67,6 +67,8 @@ pub struct Desk {
     away: bool,
     // Tools in the chat
     review: Option<Review>,
+    agent_jobs: VecDeque<crate::chat_local::Draft>,
+    agent_export: bool,
     outgoing: Option<Message>,
     notice: Option<String>,
     job: Option<Job>,
@@ -94,6 +96,8 @@ impl Desk {
         self.working.is_some()
             || !self.queue.is_empty()
             || self.job.is_some()
+            || !self.agent_jobs.is_empty()
+            || self.review.as_ref().is_some_and(|r| r.automatic)
             || self.unsaved
             || !self.bills.is_empty()
             || !self.auto_place.is_empty()
@@ -102,7 +106,10 @@ impl Desk {
 
     /// Whether the person would miss it: a question, or an answer that was not seen yet.
     fn holds_something(&self) -> bool {
-        self.news != News::None || self.review.is_some() || self.outgoing.is_some()
+        self.agent_export
+            || self.news != News::None
+            || self.review.is_some()
+            || self.outgoing.is_some()
     }
 
     /// Another program changed the document while nobody looked. The steps to undo are of the one
@@ -179,6 +186,8 @@ impl Studio {
             unlisted: None,
             away: false,
             review: None,
+            agent_jobs: Default::default(),
+            agent_export: false,
             outgoing: None,
             notice: None,
             job: None,
@@ -235,6 +244,8 @@ impl Studio {
             unlisted,
             away,
             review,
+            agent_jobs,
+            agent_export,
             outgoing,
             notice,
             job,
@@ -287,6 +298,8 @@ impl Studio {
         swap(away, &mut chat.away);
         let local = &mut chat.local;
         swap(review, &mut local.review);
+        swap(agent_jobs, &mut local.agent_jobs);
+        swap(agent_export, &mut local.agent_export);
         swap(outgoing, &mut local.outgoing);
         swap(notice, &mut local.notice);
         swap(job, &mut local.job);

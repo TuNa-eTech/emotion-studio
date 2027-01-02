@@ -160,17 +160,14 @@ pub(super) fn check(
             ensure!(find("review-save").is_none());
             rect("template-use-ad")?;
         }
-        "template-agent-small" => {
-            rect("review-template")?;
+        "template-agent-small" | "template-proposal-small" => {
             rect("send")?;
             ensure!(shows("Weekly intro"));
-            ensure!(saved()? == 1, "An agent saved a template by itself");
-        }
-        "template-proposal-small" => {
-            rect("review-save")?;
-            ensure!(enabled("review-save"));
-            ensure!(holds("review-name", "Weekly intro"));
-            ensure!(saved()? == 1, "An agent saved a template by itself");
+            ensure!(find("review-template").is_none() && find("review-save").is_none());
+            ensure!(
+                saved()? == 2,
+                "A single checked copy should be saved automatically"
+            );
         }
         _ => anyhow::bail!("no assertions for {name}"),
     }

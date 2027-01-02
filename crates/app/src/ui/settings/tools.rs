@@ -151,7 +151,7 @@ pub(super) fn agents(s: &Studio, k: &Kit) -> Vec<El> {
             k,
         ),
         note(
-            "AI handles routine edits in this project. It can share data with its provider and use credits. Some actions still need your approval.",
+            "Agents run commands in the project sandbox. They can share project data with their AI provider and use credits when you send a message.",
             k,
         ),
         group("Your agents", items, k),

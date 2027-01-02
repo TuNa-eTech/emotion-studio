@@ -130,10 +130,9 @@ pub(super) fn connection(s: &Studio, k: &Kit) -> El {
     }
     head = head.children(saved.then(|| {
         workspace::toggle("toggle-eleven", "Enable ElevenLabs", a.eleven, k, |s| {
-            s.chat.local.eleven.stop_preview();
-            s.set_access(|a| a.eleven ^= true)
+            s.toggle_eleven()
         })
-        .disabled(busy)
+        .disabled(p.busy().is_some())
     }));
     let footer = row()
         .w_full()
@@ -497,21 +496,6 @@ pub(super) fn content(s: &Studio, k: &Kit, over: &mut Vec<El>) -> Vec<El> {
             k,
         ));
     }
-    #[cfg(target_os = "macos")]
-    rows.push(group(
-        "On this device",
-        vec![setting(
-            s,
-            "System voice",
-            label(
-                "Use Voiceover in Chat with a macOS voice. No API key required.",
-                k,
-            ),
-            small("Local", k).color(k.c.icon_accent),
-            k,
-        )],
-        k,
-    ));
     rows
 }
 
